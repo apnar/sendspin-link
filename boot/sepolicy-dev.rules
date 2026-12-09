@@ -1,0 +1,21 @@
+# For the Fire OS rescue mode only: applied with magiskpolicy (Magisk v30.7's) to your system's /sepolicy; stage0
+# binds the result over /sepolicy.  This user build's init ignores androidboot.selinux=permissive
+# (ALLOW_PERMISSIVE_SELINUX off), so the policy itself has to allow root adb (adbd with ro.secure=0 switches itself to
+# u:r:su:s0 and exits when that is refused; these allow lines are echo-dot-assist's for the Echo Show 5) and the
+# overlay's init.fosflags.sh setting properties and the network.
+permissive adbd
+permissive su
+permissive fosflags
+allow adbd adbd process setcurrent
+allow adbd su process { transition dyntransition }
+allow su su process setcurrent
+allow domain su binder { call transfer }
+allow domain su fd use
+allow domain su process sigchld
+allow domain su fifo_file { read write getattr ioctl append lock map open }
+allow domain su file { read write getattr ioctl append lock map open }
+allow domain su unix_stream_socket { connectto read write getattr ioctl shutdown }
+# With only these three permissive there was still no adb and no address, and stage0's kernel-log copier (kernel
+# domain) was cut off when init loaded the policy: every domain permissive (this policy exists only in the tethered
+# boot; a stock boot never sees it)
+permissive *

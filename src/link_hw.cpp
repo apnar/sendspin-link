@@ -1,0 +1,285 @@
+// sendspin-link: the Echo Link's own hardware (link_hw.h says what each part is and how it was found)
+#include "link_hw.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace {
+
+constexpr long AOUT_CAL = 249;  // Amazon's HAL: -3 dB of the DAC's full scale, our 100 %
+
+bool read_flag(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return false;
+    int v = 0;
+    bool ok = std::fscanf(f, "%d", &v) == 1;
+    std::fclose(f);
+    return ok && v != 0;
+}
+
+int open_input(const char* want) {
+    DIR* d = opendir("/dev/input");
+    if (!d) return -1;
+    int found = -1;
+    while (dirent* e = readdir(d)) {
+        if (std::strncmp(e->d_name, "event", 5) != 0) continue;
+        std::string p = std::string("/dev/input/") + e->d_name;
+        int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) continue;
+        char name[64] = "";
+        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+        if (std::strcmp(name, want) == 0) { found = fd; break; }
+        ::close(fd);
+    }
+    closedir(d);
+    if (found < 0) std::fprintf(stderr, "controls: no input device \"%s\"\n", want);
+    return found;
+}
+
+}  // namespace
+
+LinkHw::~LinkHw() {
+    run_.store(false);
+    if (controls_.joinable()) controls_.join();
+    if (knob_fd_ >= 0) ::close(knob_fd_);
+    if (keys_fd_ >= 0) ::close(keys_fd_);
+}
+
+void LinkHw::route_init() {
+    // As Amazon's HAL leaves them after its first playback and capture (diffed on the Link, tinymix)
+    ctl_.set_enum("CS42526 RXP GPO Mode Ctrl 1", "GPO Drive High");
+    ctl_.set_enum("CS42526 RXP GPO Mode Ctrl 2", "GPO Drive High");
+    ctl_.set_bool("O03 I05 Switch", true);
+    ctl_.set_bool("O04 I06 Switch", true);
+    ctl_.set_bool("O09 I03 Switch", true);
+    ctl_.set_bool("O10 I04 Switch", true);
+    ctl_.set_enum("DAIBT Mux", "MRG");
+    ctl_.set_bool("I2S O03_O04 Switch", true);
+    ctl_.set_bool("INT ADDA O03_O04 Switch", true);
+    ctl_.set_bool("MRG BT O02 Switch", true);
+    ctl_.set_int("CS42526 ADC Gain", {23});
+    apply_volume();
+    // The white LEDs are scaled by the AW9120's global brightness, 0 until Amazon's LED HAL sets it (ledcontroller,
+    // stopped in the tethered boot); 100 as ledcontroller leaves it
+    if (FILE* f = std::fopen("/sys/class/leds/aw9120_led/brightness", "w")) { std::fputs("100", f); std::fclose(f); }
+}
+
+void LinkHw::set_volume(uint8_t volume, bool muted) {
+    volume_.store(volume > 100 ? 100 : volume);
+    muted_.store(muted);
+    apply_volume();
+}
+
+void LinkHw::apply_volume() {
+    // 40 log10: 50 % = -12 dB, 25 % = -24 dB, 10 % = -40 dB, 1 % = -80 dB (a line output's usual taper; refine
+    // with a measured curve)
+    uint8_t v = volume_.load();
+    long value = 0;
+    if (!muted_.load() && v > 0) {
+        double db = 40.0 * std::log10(v / 100.0);
+        long steps = std::lround(-db * 2.0);
+        value = AOUT_CAL - steps;
+        if (value < 1) value = 1;
+    }
+    ctl_.set_int("CS42526 Volume Control AOUT1", {value});
+    ctl_.set_int("CS42526 Volume Control AOUT3", {value});
+    ctl_.set_int("CS42526 Volume Control AOUT2", {headphones_ ? value : 0L});
+}
+
+const char* LinkHw::name(Input i) {
+    switch (i) {
+        case Input::OPTICAL: return "optical";
+        case Input::COAX: return "coax";
+        default: return "RCA";
+    }
+}
+
+bool LinkHw::poll_input() {
+    auto now = std::chrono::steady_clock::now();
+    if (now < next_poll_) return false;
+    next_poll_ = now + std::chrono::seconds(1);
+
+    bool hp = read_flag("/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged");
+    if (hp != headphones_) {
+        headphones_ = hp;
+        std::fprintf(stderr, "output: headphones %s\n", hp ? "plugged" : "unplugged");
+        apply_volume();
+    }
+
+    Input want = Input::RCA;
+    switch (mode_) {
+        case InputMode::RCA: want = Input::RCA; break;
+        case InputMode::OPTICAL: want = Input::OPTICAL; break;
+        case InputMode::COAX: want = Input::COAX; break;
+        case InputMode::AUTO:
+            if (read_flag("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged")) want = Input::OPTICAL;
+            else if (read_flag("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged")) want = Input::COAX;
+            break;
+    }
+    if (input_set_ && want == input_) return false;
+    apply_input(want);
+    return true;
+}
+
+void LinkHw::apply_input(Input i) {
+    if (i == Input::RCA) {
+        ctl_.set_enum("CS8422 I2S Rxn Input Sel", "I2S Input");
+    } else {
+        ctl_.set_enum("CS8422 Rxn Input Sel", i == Input::OPTICAL ? "RX0" : "RX1");
+        ctl_.set_enum("CS8422 I2S Rxn Input Sel", "Rxn Input");
+    }
+    ctl_.set_bool("CS8422 SDOUT1 Mute", false);    // the SRC's output, which PCM 2 records
+    input_ = i;
+    input_set_ = true;
+    std::fprintf(stderr, "input: %s\n", name(i));
+}
+
+bool LinkHw::leds_write(const uint8_t* bytes, int n) {
+    int fd = ::open("/sys/class/leds/aw9120_led/echoux", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[8 + 2 * 13] = "solid ";
+    size_t len = 6;
+    for (int i = 0; i < n; i++) len += std::snprintf(buf + len, sizeof buf - len, "%02x", bytes[i]);
+    if (n == 0) buf[len++] = '0';
+    bool ok = ::write(fd, buf, len) == static_cast<ssize_t>(len);
+    ::close(fd);
+    return ok;
+}
+
+namespace {
+
+// The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its
+// maximum; there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10,
+// 9, 8, 7, 4 o'clock (seen on the Link, 2026-12-09: slot 9 is the odd one, at 4 o'clock)
+constexpr int RING[10] = {8, 7, 6, 5, 4, 3, 2, 1, 9, 0};
+
+// The ring as a bar for a volume, filling clockwise: whole LEDs full, the last one dimmed by what is left over
+void volume_bar(uint8_t volume, uint8_t* b) {
+    double lit = volume / 10.0;
+    for (int i = 0; i < 10; i++) {
+        double part = lit - i;
+        b[3 + RING[i]] = part >= 1 ? 0xff : part > 0 ? static_cast<uint8_t>(0x20 + part * 0xdf) : 0;
+    }
+    if (volume == 0) b[3 + RING[0]] = 0x10;    // a glimmer at 7 o'clock: at zero, not off
+}
+
+uint8_t ramp(long t, long from, long to, int a, int b) {   // a -> b linearly over [from, to]
+    if (t <= from) return static_cast<uint8_t>(a);
+    if (t >= to) return static_cast<uint8_t>(b);
+    return static_cast<uint8_t>(a + (b - a) * (t - from) / (to - from));
+}
+
+}  // namespace
+
+void LinkHw::leds_play(Anim a) {
+    anim_ = a;
+    anim_start_ = std::chrono::steady_clock::now();
+    leds_tick();
+}
+
+void LinkHw::leds_volume(uint8_t volume, bool now) {
+    anim_volume_ = volume;
+    if (!now && (anim_ == Anim::READY || anim_ == Anim::CONNECTED)) return;   // "ready" ends on the volume anyway
+    leds_play(Anim::VOLUME);
+}
+void LinkHw::leds_ready(uint8_t volume) { anim_volume_ = volume; leds_play(Anim::READY); }
+void LinkHw::leds_connected() {
+    if (anim_ == Anim::READY) connected_pending_ = true;
+    else leds_play(Anim::CONNECTED);
+}
+
+void LinkHw::leds_tick() {
+    if (anim_ == Anim::NONE) return;
+    auto now = std::chrono::steady_clock::now();
+    if (now - last_frame_ < std::chrono::milliseconds(30)) return;     // ~30 frames a second at most
+    long t = std::chrono::duration_cast<std::chrono::milliseconds>(now - anim_start_).count();
+    uint8_t b[13] = {};
+    switch (anim_) {
+        case Anim::VOLUME:
+            if (t >= 2000) { leds_off(); return; }
+            volume_bar(anim_volume_, b);
+            break;
+        case Anim::READY:
+            // 0.5 s: the ring fills round, the button rising (teal); 0.2 s all bright; 0.6 s fading; then the volume
+            if (t < 500) {
+                for (int i = 0; i < 10; i++) b[3 + RING[i]] = ramp(t, i * 50, i * 50 + 50, 0, 0xff);   // round, clockwise
+                b[0] = b[2] = ramp(t, 0, 500, 0, 0x60);
+            } else if (t < 700) {
+                for (int i = 0; i < 10; i++) b[3 + i] = 0xff;
+                b[0] = b[2] = 0x60;
+                b[1] = 0x30;
+            } else if (t < 1300) {
+                for (int i = 0; i < 10; i++) b[3 + i] = ramp(t, 700, 1300, 0xff, 0);
+                b[0] = b[2] = ramp(t, 700, 1300, 0x60, 0);
+            } else {
+                if (connected_pending_) { connected_pending_ = false; leds_play(Anim::CONNECTED); }
+                else leds_volume(anim_volume_);
+                return;
+            }
+            break;
+        case Anim::CONNECTED: {
+            // two quick pulses of the whole ring and the button
+            bool on = (t < 120) || (t >= 260 && t < 380);
+            if (t >= 600) { leds_volume(anim_volume_); return; }   // then the volume, as after "ready"
+            if (on) {
+                for (int i = 0; i < 10; i++) b[3 + i] = 0x50;
+                b[0] = b[2] = 0x40;
+            }
+            break;
+        }
+        default:
+            return;
+    }
+    last_frame_ = now;
+    if (last_valid_ && std::memcmp(b, last_, sizeof b) == 0) return;
+    std::memcpy(last_, b, sizeof b);
+    last_valid_ = true;
+    leds_write(b, 13);
+}
+
+void LinkHw::leds_off() {
+    anim_ = Anim::NONE;
+    std::memset(last_, 0, sizeof last_);
+    last_valid_ = true;
+    leds_write(nullptr, 0);
+}
+
+bool LinkHw::start_controls() {
+    knob_fd_ = open_input("volumectrl@0");
+    keys_fd_ = open_input("gpio-keys");
+    if (knob_fd_ < 0 && keys_fd_ < 0) return false;
+    run_.store(true);
+    controls_ = std::thread([this] { controls_run(); });
+    return true;
+}
+
+void LinkHw::controls_run() {
+    pollfd fds[2] = {{knob_fd_, POLLIN, 0}, {keys_fd_, POLLIN, 0}};
+    while (run_.load()) {
+        if (poll(fds, 2, 250) <= 0) continue;
+        for (int k = 0; k < 2; k++) {
+            if (fds[k].fd < 0 || !(fds[k].revents & POLLIN)) continue;
+            input_event ev[16];
+            ssize_t n = ::read(fds[k].fd, ev, sizeof ev);
+            for (ssize_t i = 0; n > 0 && i < n / static_cast<ssize_t>(sizeof ev[0]); i++) {
+                const input_event& e = ev[i];
+                if (e.type == EV_SYN) continue;
+                if (verbose_) std::fprintf(stderr, "controls: %s type %u code %u value %d\n",
+                                           k ? "button" : "knob", e.type, e.code, e.value);
+                // REL_X, one event per step of a smooth knob (no detents); the driver's +1 is counter-clockwise, and
+                // clockwise is volume up (2026-12-09)
+                if (k == 0 && e.type == EV_REL && (e.code == REL_X || e.code == REL_Y)) knob_ -= e.value;
+                if (k == 1 && e.type == EV_KEY && e.value == 1) presses_++;
+            }
+        }
+    }
+}

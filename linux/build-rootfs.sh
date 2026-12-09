@@ -1,0 +1,40 @@
+#!/bin/sh
+# Builds the Linux rootfs for the Echo Link: Alpine's armv7 minirootfs (sha256-checked), its packages through Alpine's
+# own static apk (signature-checked against the minirootfs's keys), our overlay (overlay/), the static sendspin-link
+# (build-link/, cmake/toolchain-link.cmake).  Output: linux/out/rootfs.tar (owners kept: build as root).
+# Installed on the Link into /data/sendspin-linux/root; stage0 (the tethered image) boots it.
+#
+#   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
+#
+# SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
+# only way in is the Fire OS rescue mode.
+set -e
+[ -n "$SSH_KEY" ] && [ -f "$SSH_KEY" ] || { echo "SSH_KEY=<public key file> is required" >&2; exit 2; }
+H=$(cd "$(dirname "$0")" && pwd)
+ALPINE=3.25
+MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
+MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
+APK_STATIC=apk-tools-static-3.0.11-r0.apk
+PACKAGES="dropbear dropbear-scp alsa-utils"
+D=$H/dl R=$H/rootfs O=$H/out
+mkdir -p $D $O
+[ -f $D/$MINI ] || curl -fsSL -o $D/$MINI https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/$MINI
+echo "$MINI_SHA  $D/$MINI" | sha256sum -c -
+if [ ! -x $D/apk-static/sbin/apk.static ]; then
+    curl -fsSL -o $D/$APK_STATIC https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64/$APK_STATIC
+    mkdir -p $D/apk-static && tar -xzf $D/$APK_STATIC -C $D/apk-static 2>/dev/null
+fi
+rm -rf $R && mkdir -p $R && tar -xzf $D/$MINI -C $R
+K=$R/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub
+openssl dgst -sha256 -verify $K -signature $D/apk-static/sbin/apk.static.SIGN.RSA.sha256.alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub \
+    $D/apk-static/sbin/apk.static
+printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' $ALPINE $ALPINE > $R/etc/apk/repositories
+# --no-scripts: they would run armv7 binaries here; these packages need none
+$D/apk-static/sbin/apk.static --root $R --arch armv7 --keys-dir $R/etc/apk/keys --no-scripts --update-cache add $PACKAGES
+cp -a $H/overlay/. $R/
+install -d -m 700 $R/root/.ssh
+install -m 600 "$SSH_KEY" $R/root/.ssh/authorized_keys
+install -m 755 $H/../build-link/sendspin-link.stripped $R/usr/local/bin/sendspin-link
+mkdir -p $R/data $R/run $R/tmp
+tar --numeric-owner -C $R -cf $O/rootfs.tar .
+ls -la $O/rootfs.tar

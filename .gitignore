@@ -1,0 +1,11 @@
+build-*/
+build*/
+linux/dl/
+linux/out/
+linux/rootfs/
+ref/
+toolchain/
+/-
+linux/regpeek/*
+!linux/regpeek/regpeek.c
+!linux/regpeek/Makefile

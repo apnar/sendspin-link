@@ -1,0 +1,63 @@
+#!/bin/sh
+# sendspin-link Linux on the Echo Link: everything Android's init and daemons did that this device needs.
+# stage0 (the tethered image's /init) mounted userdata at /data, put this rootfs (/data/sendspin-linux/root) at /,
+# and left the boot animation running (a child named link-leds).  The kernel is Amazon's own 4.4.22.
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+L=/run/link-boot.log
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=0755,size=1m dev /dev     # no devtmpfs in this kernel: mdev makes the nodes from sysfs
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=0755 run /run
+mount -t tmpfs tmpfs /tmp
+mdev -s
+echo /sbin/mdev > /proc/sys/kernel/hotplug
+exec > $L 2>&1
+echo "link-boot $(cat /proc/uptime)"
+
+# The hardware watchdog, armed by the bootloader: Android's watchdogd kicked /dev/watchdog every 20 s against a
+# 30 s timeout (/proc/wdk: "enabled timeout 1 30"); first, before anything that could take long
+watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
+
+# Settings of this Link, kept on userdata so a new rootfs keeps them (all optional):
+#   HOSTNAME=echo-link                         also the mDNS name (<HOSTNAME>.local)
+#   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1    a static address; without ADDRESS: DHCP
+#   NTP="pool.ntp.org"                         time servers
+HOSTNAME=echo-link NTP="pool.ntp.org"
+[ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
+hostname "$HOSTNAME"
+echo "$HOSTNAME" > /run/hostname
+ip link set lo up
+# Ethernet (star-eth, built into Amazon's kernel)
+ip link set eth0 up
+if [ -n "$ADDRESS" ]; then
+    ip addr add "$ADDRESS" dev eth0
+    [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY"
+    echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
+    echo "network: $ADDRESS (static)"
+else
+    udhcpc -i eth0 -b -t 10 -x hostname:"$HOSTNAME"    # stays running and renews; in the background after 10 tries
+    echo "network: DHCP"
+fi
+P=""; for s in $NTP; do P="$P -p $s"; done
+ntpd $P                                          # the clock starts wherever the RTC is; Sendspin keeps its own time
+syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (no SysV shm in this kernel: -C fails)
+dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
+
+# Healthy: the network and the daemon up after 30 s -> stage0's failed-boot count back to 0 (three failed Linux
+# boots in a row and stage0 boots the rooted Fire OS instead, with adb); the boot's log into swdl + 28 MiB, where a
+# BROM session reads it (tools/brom-swdl-log.py) whatever became of the network
+(
+    sleep 30
+    if ip addr show eth0 | grep -q "inet " && pidof sendspin-link > /dev/null; then
+        echo 0 > /data/sendspin-linux/boots && sync
+        echo "healthy $(cat /proc/uptime)"
+    else
+        echo "NOT healthy $(cat /proc/uptime)"
+    fi
+    { echo DIAGLOG; date; cat $L; echo "== ip"; ip addr; ip route; echo "== ps"; ps; echo "== dmesg"; dmesg | tail -n 300
+      echo "== log"; tail -n 50 /data/local/sendspin-link/log; echo DIAGEND; } > /run/diag.txt 2>&1
+    dd if=/run/diag.txt of=/dev/mmcblk0p12 bs=4096 seek=7168 count=512 conv=notrunc 2>/dev/null
+) &
+echo "link-boot done $(cat /proc/uptime)"

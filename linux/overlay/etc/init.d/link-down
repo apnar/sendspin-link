@@ -1,0 +1,6 @@
+#!/bin/sh
+# at shutdown: the daemon ends (SIGTERM from init), the LEDs dark, the disks synced
+killall sendspin-link 2>/dev/null; sleep 1
+echo "solid 0" > /sys/class/leds/aw9120_led/echoux 2>/dev/null
+sync
+umount -r /data 2>/dev/null

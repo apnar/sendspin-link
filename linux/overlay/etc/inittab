@@ -1,0 +1,5 @@
+# sendspin-link Linux on the Echo Link: busybox init
+::sysinit:/etc/init.d/link-boot
+::respawn:/usr/local/bin/sendspin-link-run
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/link-down
