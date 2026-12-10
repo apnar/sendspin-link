@@ -13,7 +13,11 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 - a **Sendspin source**: whatever is plugged into its inputs (a turntable, a radio, a TV) becomes a **Live Input**
   in Music Assistant that you can play on any speaker or group in the house;
 - a proper device again: the **knob** sets the volume (shown on its ring of LEDs), the **action button** plays and
-  pauses, and it announces itself on the network.
+  pauses, and it announces itself on the network;
+- part of **Home Assistant**: it shows up as an ESPHome device, its settings and status are entities, and Music
+  Assistant **pairs with it by itself**, nothing to copy;
+- configurable from a **settings page** in the browser: inputs and their priority, RCA outputs fixed or
+  volume-controlled, volume limits, knob, button and lights, the network.
 
 It runs a small **Alpine Linux** on **Amazon's own kernel**: 19 MB of RAM in use, up in about a second, no Android
 left. Everything about the hardware was found on a running Link and in its firmware, and is written down in
@@ -74,12 +78,20 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
         └──────── Live Input (source@v1, FLAC 48 kHz) ◀────────┘                       ▲     ▲      ▲
                                                                                     RCA in  optical coax
  knob, button ──evdev──▶ sendspin-link ──▶ volume, play/pause      LED ring ◀── sysfs (AW9120)
+
+ Home Assistant ──ESPHome native API (Noise)──▶ sendspin-link ◀──HTTP── browser (settings page)
+        └── hands the Sendspin pairing token to Music Assistant, which pairs by itself
 ```
 
 - **sendspin-link** ([docs/daemon.md](docs/daemon.md)): one C++ daemon on the official
   [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) library (player, source and controller roles), talking
   only to the kernel: raw ALSA ioctls for output, capture and the mixer, sysfs for the LEDs and plug detects, evdev
-  for the knob and button, its own small mDNS responder. One static binary.
+  for the knob and button, its own small mDNS responder (`_sendspin._tcp` and `_esphomelib._tcp`). It also serves
+  the settings page and the ESPHome API itself. One static binary.
+- **Settings** ([docs/settings.md](docs/settings.md)): the page, its files on userdata, the network's
+  try-then-confirm changes, the password, the JSON API.
+- **Home Assistant** ([docs/home-assistant.md](docs/home-assistant.md)): the ESPHome device, its entities, the
+  encryption key Home Assistant sets, Music Assistant's pairing through it.
 - **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script that does what
   Android's init used to (the watchdog, device nodes, the network), Dropbear for SSH.
 - **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): the preloader patcher, the entry trampoline, stage0 and
@@ -137,15 +149,21 @@ python3 boot/stage0/build_bootimg.py --stock boot_b.bin --init init --out swdl.i
 ```
 
 There are also an Android build of the daemon (the Fire OS rescue mode, NDK r27c) and a PC build with stand-ins
-for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.md#building).
+for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.md#building). The PC build also runs
+the settings page (port 8080) and the ESPHome API test:
+
+```sh
+cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host
+pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendspin-link
+```
 
 ## Repository layout
 
 ```
 src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
                         volume, inputs, LEDs, knob/button), settings (the settings files), web_ui + web_page.h
-                        (the settings page), esphome_api (Home Assistant), mdns_responder (Linux), mdns_android + opensl_output (Fire OS),
-                        latency_probe (-L), host_audio.h (PC stand-ins)
+                        (the settings page), esphome_api (Home Assistant), mdns_responder (Linux), mdns_android
+                        + opensl_output (Fire OS), latency_probe (-L), host_audio.h (PC stand-ins)
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 linux/build-rootfs.sh   builds the Alpine root
