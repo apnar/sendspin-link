@@ -1,3 +1,4 @@
+/* pinmodes: every GPIO's pin-mux mode (the MT8167 GPIO block's MODE registers) through /dev/mem */
 #include <stdio.h>
 #include <fcntl.h>
 #include <sys/mman.h>

@@ -1,3 +1,4 @@
+/* afepoke OFF MASK VALUE: read-modify-write one AFE register (0x11140000 + OFF) through /dev/mem */
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>

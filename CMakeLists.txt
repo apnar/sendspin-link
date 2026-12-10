@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(sendspin-link CXX C)
 
 # sendspin-cpp with only the roles the Echo Link uses: player (line/S/PDIF out), source (line in), controller
-# (the knob and button, later).  Opus stays on (the player takes Opus streams; the source can encode it).
+# (the action button).  Opus stays on (the player takes Opus streams; the source can encode it).
 set(SENDSPIN_ENABLE_METADATA OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_ENABLE_ARTWORK OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_ENABLE_COLOR OFF CACHE BOOL "" FORCE)
@@ -28,15 +28,18 @@ add_executable(sendspin-link ${SL_SOURCES})
 target_include_directories(sendspin-link PRIVATE src sendspin-cpp/examples/common)
 target_compile_features(sendspin-link PRIVATE cxx_std_20)
 target_compile_definitions(sendspin-link PRIVATE SENDSPIN_LINK_VERSION="${SL_VERSION}")
+target_link_libraries(sendspin-link PRIVATE sendspin)
 if(SL_TARGET STREQUAL "link")
     target_compile_definitions(sendspin-link PRIVATE SL_LINK_HW=1)
-endif()
-if(SL_TARGET STREQUAL "link")
     # fully static (musl, libc++): runs on any rootfs, Alpine's included
-    target_link_libraries(sendspin-link PRIVATE sendspin)
     target_link_options(sendspin-link PRIVATE -static)
-else()
-    target_link_libraries(sendspin-link PRIVATE sendspin)
+    # and stripped beside it (sendspin-link.stripped: what linux/build-rootfs.sh installs), when zig is the toolchain
+    if(CMAKE_CXX_COMPILER MATCHES "zig-cxx")
+        add_custom_command(TARGET sendspin-link POST_BUILD
+            COMMAND ${CMAKE_SOURCE_DIR}/cmake/zig-objcopy.sh --strip-all $<TARGET_FILE:sendspin-link>
+                    $<TARGET_FILE:sendspin-link>.stripped
+            COMMENT "stripping sendspin-link")
+    endif()
 endif()
 
 # libFuzzer harnesses for the parsers that take network input (fuzz/, clang only)

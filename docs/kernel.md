@@ -56,7 +56,9 @@ switches to the Alpine root in `/data/sendspin-linux/root` ([linux.md](linux.md)
 
 Development: `kernel/kexec-into.sh [--dtb]` starts a freshly built kernel on a running Link through kexec (no
 bootloader, no button; `LINK=root@<address>`, `SSH_KEY=...`). `kernel/watch-mainline.sh` on the tether host captures
-the USB gadget's console. `kernel/tools/` has small register and I2C tools used while porting.
+the USB gadget's console. `kernel/tools/` has small register and I2C tools used while porting (each says its use in
+its first line; build them static for aarch64, e.g. `aarch64-linux-gnu-gcc -static -O2 -o memr memr.c`; they need
+`/dev/mem`, which the kernel config allows).
 `kernel/mkpatch.sh` regenerates a patch from the tree (`BASE=` for files an earlier patch creates).
 
 ## Hardware notes

@@ -32,7 +32,7 @@ p7  expdb     10 MiB     p15 cache      32 MiB
 p8  misc     0.5 MiB     p16 userdata   1.5 GiB  ext4, not encrypted
 ```
 
-The preloader is on `mmcblk0boot0`. System-as-root: `system_<slot>` is mounted at `/`.
+The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot>` is mounted at `/`.
 
 ## Audio
 

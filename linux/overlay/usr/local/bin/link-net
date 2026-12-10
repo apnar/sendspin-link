@@ -32,8 +32,6 @@
 # has, to /data/sendspin-linux/wifi/firmware.  Loaded only when Wi-Fi is wanted (or scanned for), never unloaded.
 # Alpine's wpa_supplicant joins with it: WPA2-PSK and WPA3 (SAE, with PMF); with the passphrase known a network is
 # offered both ways and wpa_supplicant takes the strongest the access point allows.
-# On the mainline kernel the driver is MediaTek's gen4 driver as lidar-mainline and pinna ported it, built with the
-# kernel (/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko), on the same firmware files.
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 C=/data/sendspin-linux/network.conf
 W=/data/sendspin-linux/wifi

@@ -1,7 +1,9 @@
 #!/bin/sh
-# mkfull.sh: out/boot-mainline-full.img from the current build (kernel + DTB + initramfs, in the stock boot_b layout).
+# mkfull.sh: out/boot-mainline-full.img from the current build (kernel + DTB + initramfs, behind the header of the
+# unit's own stock boot image: STOCK_BOOT=<boot_a or boot_b dump>).
 # The initramfs carries the build's modules (out/link-modules) in /lib/modules; its init copies them to userdata.
 set -e
+[ -n "$STOCK_BOOT" ] && STOCK_BOOT=$(realpath "$STOCK_BOOT")     # (a relative path, before the cd)
 cd "$(dirname "$0")"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp -a initramfs "$T/initramfs"
@@ -10,11 +12,11 @@ mkdir -p "$T/initramfs/lib/modules" && cp out/link-modules/*.ko "$T/initramfs/li
 # e2fsck for the userdata check before it is mounted: Alpine's aarch64 build (dl/apk/e2fs, signature-verified
 # packages), with its libraries and musl's loader
 E=dl/apk/e2fs/x
-[ -x $E/sbin/e2fsck ] || { echo "mkfull.sh: no e2fsck in $E (unpack dl/apk/e2fs/*.apk there)" >&2; exit 1; }
+[ -x $E/sbin/e2fsck ] || { echo "mkfull.sh: no e2fsck in $E (run ./fetch.sh)" >&2; exit 1; }
 mkdir -p "$T/initramfs/sbin" "$T/initramfs/lib" "$T/initramfs/usr/lib" "$T/initramfs/etc"
 cp -L $E/sbin/e2fsck "$T/initramfs/sbin/"
 # kexec (static aarch64, from kexec-tools: out/kexec)
-[ -x out/kexec ] || { echo "mkfull.sh: no out/kexec (kexec-tools, static aarch64)" >&2; exit 1; }
+[ -x out/kexec ] || { echo "mkfull.sh: no out/kexec (run ./fetch.sh)" >&2; exit 1; }
 cp out/kexec "$T/initramfs/sbin/kexec"
 cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/"
 cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/libc.musl-aarch64.so.1"

@@ -20,7 +20,8 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
   volume-controlled, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or WPA3).
 
 It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
-knob and Wi-Fi: about 20 MB of RAM in use, up in a few seconds, nothing of Android or Fire OS left. Everything about
+knob and Wi-Fi: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only the Wi-Fi
+chip's firmware, copied from the Link's own system partition). Everything about
 the hardware was found on a running Link, in its firmware and in Amazon's GPL source, and is written down in
 [`docs/`](docs/).
 
@@ -37,14 +38,14 @@ the hardware was found on a running Link, in its firmware and in Amazon's GPL so
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
 | Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
 | Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
-| Reboots | **work**: a software reboot restarts through kexec, back in Linux in about 15 s; only a power cut needs the tethered boot again |
+| Reboots | **work**: a software reboot restarts through kexec, back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
 | Optical/coax outputs | **work** (verified by loopback), unattenuated |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
 | Volume knob, action button, LED ring | **work** |
-| Headphone detection | built (the headphone output is muted while unplugged); **not yet checked with a plug** |
+| Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi country, optional password; CPU, temperature and throttling readings |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
@@ -147,12 +148,13 @@ cd sendspin-link
 # the daemon for Linux on the Link (zig 0.13: clang + libc++ + musl, fully static)
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-ZIG=/path/to/zig cmake --build build-link
+ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped, for the root)
 
 # the Alpine root (downloads Alpine's minirootfs and packages, checks their hashes and signatures)
 sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 
-# the kernel and its boot image (aarch64-linux-gnu-gcc; downloads and checks Linux, busybox, e2fsprogs, kexec-tools)
+# the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, make, flex, bison, bc, libssl-dev;
+# downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
 cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
 
@@ -161,8 +163,8 @@ python3 boot/patch_preloader.py boot0.bin lk_b.bin preloader-patched.bin      # 
 python3 boot/build_tramp.py tramp.bin
 ```
 
-There is also a PC build of the daemon with stand-ins for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.md#building). The PC build also runs
-the settings page (port 8080) and the ESPHome API test:
+A PC build of the daemon, with stand-ins for the hardware, runs against a real Music Assistant, serves the settings
+page (port 8080) and runs the ESPHome API test ([docs/daemon.md](docs/daemon.md#building)):
 
 ```sh
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host
@@ -205,7 +207,8 @@ partition, and the drivers ported from Amazon's GPL kernel source are GPL-2.0. U
 
 - [Sendspin](https://github.com/Sendspin) and [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp), and
   [Music Assistant](https://github.com/music-assistant), for the protocol, the library and the server.
-- R0rt1z2, for the MediaTek BROM work and the Echo unlocks this builds on (kamakiri, amonet, kaeru).
+- xyz and k4y0z, for the MediaTek BROM exploits amonet and kamakiri; R0rt1z2, for the Echo unlocks built on them,
+  his kamakiri fork and kaeru.
 - [TECHO5](https://github.com/HuskerMinion/techo5) and [techo5-dot](https://github.com/HuskerMinion/techo5-dot),
   whose Alpine-on-Echo design for the Echo Dot 3 confirmed the approach and saved several dead ends.
 - [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) and [pinna](https://github.com/elsbrock/pinna),
@@ -218,5 +221,6 @@ partition, and the drivers ported from Amazon's GPL kernel source are GPL-2.0. U
 
 ## License
 
-MIT for this project's own code ([LICENSE](LICENSE)); `kernel/` (patches, device tree, configuration) is GPL-2.0.
+MIT for this project's own code ([LICENSE](LICENSE)); `kernel/` (patches, device tree, configuration) is GPL-2.0
+([kernel/COPYING](kernel/COPYING)).
 Third-party components keep their licenses: [THIRD-PARTY.md](THIRD-PARTY.md).

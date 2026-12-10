@@ -1,7 +1,7 @@
 # Third-party components
 
 sendspin-link's own code is MIT ([LICENSE](LICENSE)), except `kernel/`, whose patches, device tree and kernel
-configuration are GPL-2.0 (they are changes to Linux). It builds on the following; each keeps its own license.
+configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/COPYING)). It builds on the following; each keeps its own license.
 
 | Component | How it is used | License |
 |---|---|---|

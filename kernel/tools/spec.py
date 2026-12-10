@@ -1,3 +1,5 @@
+"""spec.py WAV [START]: the strongest tones, level and L/R correlation of a 32-bit capture (48 kHz) from START, for
+loopback tests (host side, numpy)."""
 import sys,wave,numpy as np
 w=wave.open(sys.argv[1]); ch=w.getnchannels(); d=np.frombuffer(w.readframes(w.getnframes()),dtype='<i4').reshape(-1,ch)/2**31
 a=int(sys.argv[2]) if len(sys.argv)>2 else 60000

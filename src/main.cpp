@@ -1,4 +1,4 @@
-// sendspin-link: a Sendspin player and line-in source for the Amazon Echo Link (MT8516), on sendspin-cpp, under
+// sendspin-link: a Sendspin player and line-in source for the Amazon Echo Link (MT8167), on sendspin-cpp, under
 // Linux (the mainline kernel, an Alpine userspace).
 //
 // Player role: decoded audio straight to ALSA at the stream's own rate (alsa_output), the CS42526's hardware
@@ -66,11 +66,6 @@ using namespace sendspin;
 
 static std::atomic<bool> g_quit{false};
 static void on_signal(int) { g_quit.store(true); }
-
-// Linux on the Link (not a PC): the network is ours to set, init respawns us
-#ifdef SL_LINK_HW
-#define SL_LINUX 1
-#endif
 
 static int64_t mono_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -257,7 +252,7 @@ static bool write_file(const std::string& path, const std::string& data, unsigne
     return ok;
 }
 
-// The interface link-net uses (eth0, wlan0) and Wi-Fi's signal (dBm, /proc/net/wireless; 0: none)
+// The interface link-net uses (eth0, wlan0) and Wi-Fi's signal (dBm, from iw; 0: none)
 static std::string net_iface() {
     std::string s;
     if (FILE* f = fopen("/run/link-net.iface", "r")) {
@@ -349,28 +344,12 @@ static std::string wifi_security() {
     return "WPA2";
 }
 static int wifi_signal() {
-    FILE* f = fopen("/proc/net/wireless", "r");
-    if (!f) {
-        // the mainline kernel has no wireless extensions: iw's "signal: -44 dBm"
-        FILE* p = popen("iw dev wlan0 link 2>/dev/null", "r");
-        if (!p) return 0;
-        char line[256];
-        int sig = 0;
-        while (fgets(line, sizeof line, p)) sscanf(line, " signal: %d", &sig);
-        pclose(p);
-        return sig;
-    }
+    FILE* p = popen("iw dev wlan0 link 2>/dev/null", "r");      // "signal: -44 dBm"
+    if (!p) return 0;
     char line[256];
     int sig = 0;
-    while (fgets(line, sizeof line, f)) {
-        char ifc[32];
-        int status;
-        float link, level;
-        // the level in dBm; Amazon's MT76x8 driver gives it as an unsigned byte (205 = -51 dBm)
-        if (sscanf(line, " %31[^:]: %x %f %f", ifc, &status, &link, &level) == 4 && !strcmp(ifc, "wlan0"))
-            sig = level > 0 ? static_cast<int>(level) - 256 : static_cast<int>(level);
-    }
-    fclose(f);
+    while (fgets(line, sizeof line, p)) sscanf(line, " signal: %d", &sig);
+    pclose(p);
     return sig;
 }
 
@@ -557,11 +536,10 @@ static void usage(const char* p) {
             "  -d DIR        state folder: identity and pairing (default /data/local/sendspin-link)\n"
             "  -s URL        also dial this server (ws://host:port/sendspin)\n"
             "  -p PORT       our WebSocket port (default %u)\n"
-            "  -o OUTPUT     alsa (the only one: straight to the DACs, the stream's own rate)\n"
-            "  -l MS         output latency below the output, ms (default 0.3 for alsa: the DAC's share of the measured\n"
-            "                round trip, -L)\n"
-            "  -c DEVICE     line-in capture: ALSA PCM device on card 0 (default 2, the Link's MultiMedia1_Capture);\n"
-            "                -1 = no source role\n"
+            "  -l MS         output latency below the output, ms (default 0.3: the DAC's share of the measured round\n"
+            "                trip, -L)\n"
+            "  -c DEVICE     line-in capture: ALSA PCM device on card 0 (default 1, \"Line In Capture\"); -1 = no\n"
+            "                source role\n"
             "  -i INPUT      auto (default: optical or coax when plugged, else RCA), rca, optical or coax\n"
             "  -t DBFS       signal-present threshold (default -50)\n"
             "  -k STEP       volume points per knob step (default 2)\n"
@@ -570,28 +548,27 @@ static void usage(const char* p) {
             "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)\n"
             "                (-n, -i, -t, -k: defaults; the state folder's settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
-            "  -H HOST       mDNS host name, Linux build (default echo-link: echo-link.local)\n"
+            "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
             "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n",
             p, SendspinClientConfig::DEFAULT_SERVER_PORT, DEFAULT_WEB_PORT);
 }
 
 int main(int argc, char** argv) {
-    std::string name = "Echo Link", state = "/data/local/sendspin-link", server, output = "alsa", input = "auto",
+    std::string name = "Echo Link", state = "/data/local/sendspin-link", server, input = "auto",
                 mdns_host = "echo-link", netconf = "/data/sendspin-linux/network.conf";
     unsigned port = SendspinClientConfig::DEFAULT_SERVER_PORT, web_port = DEFAULT_WEB_PORT, esphome_port = 6053;
     double latency_ms = -1;
-    int capdev = 2, knob_step = 2;
+    int capdev = 1, knob_step = 2;
     double threshold = -50.0;
     int verbose = 0;
     bool mdns = true, probe = false;
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:o:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {
+    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {
         switch (c) {
             case 'n': name = optarg; break;
             case 'd': state = optarg; break;
             case 's': server = optarg; break;
             case 'p': port = static_cast<unsigned>(atoi(optarg)); break;
-            case 'o': output = optarg; break;
             case 'l': latency_ms = atof(optarg); break;
             case 'c': capdev = atoi(optarg); break;
             case 'i': input = optarg; break;
@@ -607,8 +584,7 @@ int main(int argc, char** argv) {
             default: usage(argv[0]); return c == 'h' ? 0 : 2;
         }
     }
-    if (output != "alsa") { usage(argv[0]); return 2; }
-    (void)mdns_host;     // the Linux build's
+    (void)mdns_host;     // the Link build's
     // alsa: the DAC's own delay below the DMA.  Measured on the Link (sendspin-link -L, line out wired to line in,
     // 2026-12-09): 1.745 ms round trip beyond the driver's figures, the DAC, the ADC and the CS8422's SRC together;
     // 0.3 ms of it taken as the DAC's (a delta-sigma DAC's filter: tenths of a millisecond), the rest the capture's
@@ -638,7 +614,7 @@ int main(int argc, char** argv) {
     }
     name = cfg.name;
     if (!cfg.line_in) capdev = -1;
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
     { NetworkSettings n; n.hostname = mdns_host; network_load(n, netconf); mdns_host = n.hostname; }
 #endif
     std::mutex cfg_mu;                       // cfg, status: the main loop and the web thread
@@ -647,8 +623,8 @@ int main(int argc, char** argv) {
     Status status;
     // Warnings only by default: at INFO the library logs the Pairing PSK it provisions on first boot
     SendspinClient::set_log_level(verbose >= 2 ? LogLevel::DEBUG : verbose ? LogLevel::INFO : LogLevel::WARN);
-    fprintf(stderr, "sendspin-link %s: \"%s\", state %s, port %u, output %s\n", SENDSPIN_LINK_VERSION, name.c_str(),
-            state.c_str(), port, output.c_str());
+    fprintf(stderr, "sendspin-link %s: \"%s\", state %s, port %u\n", SENDSPIN_LINK_VERSION, name.c_str(),
+            state.c_str(), port);
 
     SendspinClientConfig config;
     config.name = name;
@@ -778,7 +754,7 @@ int main(int argc, char** argv) {
         false;
 #endif
     const bool has_net =
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         true;
 #else
         false;
@@ -884,7 +860,7 @@ int main(int argc, char** argv) {
             if (z.rfind("TZif", 0) == 0 && e != std::string::npos) tz_now = z.substr(e + 1, z.size() - e - 2);
         }
     }
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
     if (!tz_now.empty()) { setenv("TZ", tz_now.c_str(), 1); tzset(); }
 #endif
     auto want_time = [&] {
@@ -892,7 +868,7 @@ int main(int argc, char** argv) {
         return cfg.time_source != "ntp";
     };
     auto ha_time = [&](uint32_t epoch, const std::string& tz) {
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         // whole seconds, cut off where Home Assistant read its clock: half a second later on average
         timespec now{};
         clock_gettime(CLOCK_REALTIME, &now);
@@ -954,7 +930,7 @@ int main(int argc, char** argv) {
                        false
 #endif
         ] { return ha_entities(has_hw,
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
                                                 true
 #else
                                                 false
@@ -964,14 +940,14 @@ int main(int argc, char** argv) {
         ah.command = ha_command;
         ah.sendspin_client_id = [&] { return client_id_str; };
         ah.pairing_token = [&] { return pairing_token_str; };
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         ah.want_time = want_time;
         ah.time = ha_time;
 #endif
         api = std::make_unique<EsphomeApi>(static_cast<uint16_t>(esphome_port), state + "/esphome-key", ah);
         if (!api->start()) api.reset();
     }
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
     // The device for Home Assistant's zeroconf discovery: the node name as the instance, as ESPHome announces it
     if (api && announce) {
         std::string friendly;
@@ -999,7 +975,7 @@ int main(int argc, char** argv) {
         std::string nm;
         { std::lock_guard<std::mutex> l(cfg_mu); st = status; nm = cfg.name; }
         long pending = 0;
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         if (FILE* f = fopen("/run/link-net.pending", "r")) {
             long end = 0;
             if (fscanf(f, "%ld", &end) == 1) pending = end - uptime_s();
@@ -1225,7 +1201,7 @@ int main(int argc, char** argv) {
         }
         int knob_step_now = 2;
         std::string button_now = "play_pause";
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         // the Wi-Fi signal and security fork iw and wpa_cli: read here, outside the settings lock (a slow wpa_cli
         // must not hold up the page), with the status's 250 ms cadence and at most every 5 s
         static auto wifi_read_at = std::chrono::steady_clock::time_point{};
@@ -1267,7 +1243,7 @@ int main(int argc, char** argv) {
                 status.input = cap ? LinkHw::name(hw.input()) : "off";
                 status.headphones = hw.headphones();
 #endif
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
                 { std::lock_guard<std::mutex> tl(time_mu); status.clock_source = clock_by_ha ? "Home Assistant" : "NTP"; }
                 status.iface = iface_now;
                 status.wifi_signal = wifi_sig_now;
@@ -1276,7 +1252,7 @@ int main(int argc, char** argv) {
 #endif
             }
         }
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         // The clock's hand-over (time_source): ntp keeps ntpd; ha never runs it; auto takes Home Assistant's time while
         // a keyed connection is there and gives the clock back to ntpd when none was for HA_GONE
         if (auto now = std::chrono::steady_clock::now(); now >= next_clock_check) {
@@ -1344,7 +1320,7 @@ int main(int argc, char** argv) {
             told_any = true;
             for (uint32_t k : keys) api->publish(k);
         }
-#ifdef SL_LINUX
+#ifdef SL_LINK_HW
         // The host name changed (a network change confirmed, or reverted back): start again, for the mDNS name
         if (auto now = std::chrono::steady_clock::now(); now >= next_host_check) {
             next_host_check = now + std::chrono::seconds(5);

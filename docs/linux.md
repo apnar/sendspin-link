@@ -58,7 +58,7 @@ About 25 MB installed.
    with `udhcpc` (which stays running and renews) or a static address from `network.conf`, `ntpd` unless Home
    Assistant keeps the clock ([settings.md](settings.md#time)); then `link-net watch` in the background, which
    switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes;
-4. `syslogd` to `/run/messages` (the kernel has no SysV IPC, so busybox's ring-buffer mode fails), `klogd`;
+4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
 5. `dropbear` on port 22, keys only;
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written into
    `swdl`'s spare space at 28 MiB, readable through BROM even when the network never came up.

@@ -8,8 +8,9 @@ the I-cache can hold stale ones.  Jumping straight to 0x201000 hung the Link in 
 instructions.  The stub: interrupts off, SVC mode; clean+invalidate the whole D-cache by set/way; invalidate the
 I-cache, branch predictor and TLB; MMU and caches off; branch to 0x201000.  With it the Link boots (2026-12-09).
 
-Usage:  build_tramp.py [OUT]     (default tramp.bin; prints its disassembly)
+Usage:  build_tramp.py [OUT]     (default: tramp.bin beside this script)
 """
+import os
 import sys
 from keystone import Ks, KS_ARCH_ARM, KS_MODE_ARM
 
@@ -93,7 +94,7 @@ finished:
 """
 
 def main():
-    dst = sys.argv[1] if len(sys.argv) > 1 else __file__.rsplit('/', 1)[0] + '/tramp.bin'
+    dst = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tramp.bin')
     ks = Ks(KS_ARCH_ARM, KS_MODE_ARM)
     enc, _ = ks.asm(SRC, TRAMP_ADDR)
     blob = bytes(enc)

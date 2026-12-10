@@ -1,3 +1,4 @@
+/* i2cscan BUS [ADDR REG]: list the addresses that answer on /dev/i2c-BUS, or read one register */
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>

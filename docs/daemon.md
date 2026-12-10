@@ -19,10 +19,9 @@ sendspin-link [options]
   -d DIR        state folder: identity, pairing, volume (default /data/local/sendspin-link)
   -s URL        also dial this server (ws://host:port/sendspin)
   -p PORT       our WebSocket port (default 8928)
-  -o OUTPUT     alsa (the only one: straight to the DACs, the stream's own rate)
   -l MS         output latency below the output, ms (default 0.3: the DAC's share of the measured round trip)
-  -c DEVICE     line-in capture: ALSA PCM device on card 0 (the run script passes the "Line In Capture"
-                device's number); -1 = no source role
+  -c DEVICE     line-in capture: ALSA PCM device on card 0 (default 1, "Line In Capture"; the run script finds
+                it by name); -1 = no source role
   -i INPUT      auto (default: optical or coax while plugged, else RCA), rca, optical or coax
   -t DBFS       signal-present threshold (default -50)
   -k STEP       volume points per knob step (default 2)
@@ -30,7 +29,7 @@ sendspin-link [options]
   -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)
   -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)
   -m            no mDNS announcement
-  -H HOST       mDNS host name, Linux build (default echo-link: echo-link.local)
+  -H HOST       mDNS host name (default echo-link: echo-link.local)
   -L            measure the analog round trip with the line out wired to the line in, then exit
   -v            info logging (-vv debug); info shows the Pairing PSK on first boot
 ```
@@ -135,8 +134,7 @@ git submodule update --init
 # Linux on the Link (zig 0.13 as the cross compiler: clang, libc++ and musl in one)
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-ZIG=/path/to/zig cmake --build build-link
-$ZIG objcopy --strip-all build-link/sendspin-link build-link/sendspin-link.stripped
+ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link, and .stripped beside it
 
 # A PC (stand-ins: a simulated output clock, a 440 Hz tone as the line in)
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host

@@ -6,9 +6,7 @@ export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 L=/run/link-boot.log
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-# the kernel makes the device nodes (devtmpfs); mdev only where a kernel has none
-mount -t devtmpfs devtmpfs /dev 2>/dev/null ||
-    { mount -t tmpfs -o mode=0755,size=1m dev /dev; mdev -s; echo /sbin/mdev > /proc/sys/kernel/hotplug; }
+mount -t devtmpfs devtmpfs /dev                 # the kernel makes the device nodes
 mkdir -p /dev/pts /dev/shm
 mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=0755 run /run
@@ -27,7 +25,7 @@ watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 # page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up
 link-net watch >> /run/link-net.log 2>&1 &
-syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (the kernel has no SysV shm: -C fails)
+syslogd -O /run/messages -s 256 -b 1 && klogd   # to a file in /run, kept small (256 kB and one rotation)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 
 # After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's log into

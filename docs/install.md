@@ -13,9 +13,9 @@ was brought up on one Echo Link, and every step assumes you can recover from a m
 - To build:
   - Python 3 with `keystone-engine` (and `capstone` to look at the result).
   - zig 0.13 and CMake (the daemon).
-  - `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel).
+  - `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel; `fetch.sh` assumes an x86_64 host).
   - `openssl`, `curl`, `xz`.
-- [Music Assistant](https://www.music-assistant.io/) 2.10 or later with its Sendspin player provider, and its
+- [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
   *Sendspin Source* plugin for the line input.
 
 ## 1. Back up
@@ -30,8 +30,8 @@ next steps take their inputs from them.
 git submodule update --init
 
 # the boot chain's RAM patches (applied by the BROM step at every boot)
-python3 boot/patch_preloader.py backup/boot0.bin backup/lk_b.bin out/preloader-patched.bin
-python3 boot/build_tramp.py out/tramp.bin
+python3 boot/patch_preloader.py backup/boot0.bin backup/lk_b.bin preloader-patched.bin
+python3 boot/build_tramp.py tramp.bin
 
 # the kernel and its boot image (docs/kernel.md)
 kernel/fetch.sh
@@ -41,8 +41,7 @@ STOCK_BOOT=backup/boot_b.bin kernel/mkfull.sh            # -> kernel/out/boot-ma
 # the daemon and the Linux root (docs/linux.md)
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-ZIG=/path/to/zig cmake --build build-link
-$ZIG objcopy --strip-all build-link/sendspin-link build-link/sendspin-link.stripped
+ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped)
 sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh            # -> linux/out/rootfs.tar
 ```
 

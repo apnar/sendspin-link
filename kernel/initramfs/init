@@ -1,9 +1,9 @@
 #!/bin/busybox sh
-# Echo Link, mainline kernel, stage 1: the initramfs.  Brings up what a blind first boot needs to be seen, then hands
-# over to the same Alpine root the Amazon-kernel boot uses (/data/sendspin-linux/root).
+# Echo Link: the boot image's initramfs.  Brings up what a blind boot needs to be seen, checks and mounts userdata,
+# then hands over to the Alpine root (/data/sendspin-linux/root).
 #   - the USB gadget (CDC ACM + ECM, built into the kernel) on the micro-USB to the tether host: a root shell on
 #     ttyGS0 and 192.168.7.2/24 on usb0 (SSH there too once the Alpine root's dropbear runs)
-#   - eth0 with the Link's own MAC (lk passes it as star_eth.default_eth_mac= for Amazon's driver)
+#   - eth0 with the Link's own MAC (lk passes it on the command line as star_eth.default_eth_mac=)
 #   - its log into swdl + 24 MiB (1 MiB), for a BROM read when nothing else answers
 # Holding /data/sendspin-linux/mainline-stay (or "link.stay" on the command line) keeps it here, with the shells.
 /bin/busybox --install -s /bin

@@ -70,8 +70,8 @@ void LinkHw::route_init() {
 }
 
 void LinkHw::set_led_brightness(int pct) {
-    // The white LEDs are scaled by the AW9120's global brightness (0..255), 0 until Amazon's LED HAL sets it
-    // (ledcontroller, stopped in the tethered boot; it leaves 100, the settings' default 40 %)
+    // The white LEDs are scaled by the AW9120's global brightness (0..255); the driver starts at 0 (the settings'
+    // default 40 % is the 100 Amazon's own software used)
     pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
     if (FILE* f = std::fopen("/sys/class/leds/aw9120_led/brightness", "w")) {
         std::fprintf(f, "%d", (pct * 255 + 50) / 100);
@@ -165,7 +165,7 @@ void LinkHw::apply_input(Input i) {
         ctl_.set_enum("CS8422 Rxn Input Sel", i == Input::OPTICAL ? "RX0" : "RX1");
         ctl_.set_enum("CS8422 I2S Rxn Input Sel", "Rxn Input");
     }
-    ctl_.set_bool("CS8422 SDOUT1 Mute", false);    // the SRC's output, which PCM 2 records
+    ctl_.set_bool("CS8422 SDOUT1 Mute", false);    // the SRC's output, which the line-in capture records
     input_ = i;
     input_set_ = true;
     std::fprintf(stderr, "input: %s\n", name(i));

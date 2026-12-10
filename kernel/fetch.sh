@@ -2,11 +2,14 @@
 # fetch.sh: everything the kernel build and the boot image need that is not in this repository, into kernel/dl,
 # checked; then the kernel source unpacked (linux-$KVER) and a static aarch64 kexec built (out/kexec).
 #
-#   - the kernel source from kernel.org, its sha256 from kernel.org's sha256sums.asc (fetched over HTTPS)
+#   - the kernel source from kernel.org, its sha256 from kernel.org's sha256sums.asc (fetched over HTTPS; the file's
+#     PGP signature is not checked)
 #   - Alpine's aarch64 busybox-static and e2fsprogs with its libraries (the initramfs), through Alpine's own static
 #     apk, every package's signature checked against Alpine's keys (from the same pinned minirootfs that
 #     linux/build-rootfs.sh uses)
 #   - kexec-tools from kernel.org (sha256 checked as above), built static for aarch64
+# An x86_64 build host (Alpine's x86_64 apk.static; kexec-tools' --build).  The apk-tools-static version is pinned:
+# if Alpine replaces it, update the name here and in linux/build-rootfs.sh.
 #
 # Needs: curl, openssl, tar, xz, make, gcc and aarch64-linux-gnu-gcc (Debian/Ubuntu: gcc-aarch64-linux-gnu).
 set -e

@@ -1,7 +1,7 @@
 #!/bin/sh
 # at shutdown: the daemon ends (SIGTERM from init), the LEDs dark, the disks synced.  A reboot (marked by
-# /sbin/reboot) restarts through kexec when the kernel has it: the tether's cold boot is not needed, and a plain
-# hardware reset would boot stock Fire OS.  Falls back to the ordinary reboot if the load fails.
+# /sbin/reboot) restarts through kexec from swdl: the tether's cold boot is not needed, while a plain hardware
+# reset would boot stock Fire OS.  Falls back to the ordinary reboot if the image cannot be loaded.
 killall sendspin-link 2>/dev/null; sleep 1
 echo "solid 0" > /sys/class/leds/aw9120_led/echoux 2>/dev/null
 KX=

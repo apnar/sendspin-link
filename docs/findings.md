@@ -64,7 +64,7 @@ Details in [kernel.md](kernel.md). What cost time:
 ## Linux
 
 - The **watchdog** is armed by the bootloader; the kernel feeds it until `/dev/watchdog` is opened.
-- **No SysV IPC** in the kernel: `syslogd -O` instead of its ring buffer.
+- Amazon's kernel had **no SysV IPC** (busybox `syslogd -C` failed): the logs go to a file in `/run`.
 - The **LED brightness** (the AW9120's global scaling of the white LEDs) must be set, or the ring stays dark.
 - A router may hand the Wi-Fi MAC the same reserved address as the Ethernet MAC: never bring both up with an address.
   The Link uses one interface at a time, and announces a moved static address with a gratuitous ARP.

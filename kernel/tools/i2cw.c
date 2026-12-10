@@ -1,3 +1,4 @@
+/* i2cw BUS ADDR REG VALUE: write one byte register over /dev/i2c-BUS */
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>

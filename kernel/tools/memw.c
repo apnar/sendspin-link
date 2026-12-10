@@ -1,3 +1,4 @@
+/* memw ADDR MASK VALUE: read-modify-write one 32-bit MMIO register through /dev/mem */
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>

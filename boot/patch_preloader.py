@@ -29,7 +29,7 @@ warm resets.  No effect was seen on the Link (the register is secure-world only;
 BROM honours it are unknown), and if it ever works, a warm reset waits in BROM until something boots it: off by
 default.
 
-Addresses: preloader build 9eb982d-20231103_070703 (Fire OS 8.x for sapphire, 2024), lk 6f7225e-20230407_000633;
+Addresses: preloader build 9eb982d-20231103_070703 (Fire OS NS6564, 2024), lk 6f7225e-20230407_000633;
 how they were found: docs/boot-chain.md.
 """
 import sys, struct
@@ -83,6 +83,10 @@ def main():
     else:
         raise SystemExit('not a boot0 dump or GFH image: ' + src)
     assert img[:3] == b'MMM' and len(img) == IMG_LEN, 'bad image slice'
+    # the two hand-off calls this redirects must be the ones this was written for
+    for site, target in (JUMP_LK, JUMP_ATF):
+        if img[off(site):off(site) + 4] != asm(f"bl #{target}", site):
+            raise SystemExit(f"{src}: no call to {target:#x} at {site:#x}: another preloader build, this does not fit")
 
     # lk patches, applied in DRAM by the hook before the hand-off (all Thumb):
     #   0x41e0196c  is-unlocked check  -> movs r0,#1 ; bx lr            (kernel verification skipped)
@@ -91,7 +95,9 @@ def main():
     #   0x41e10048  bootmode 6's mode  -> movs r3,#0x61               (... and 6 meant SWDL, not fastboot 99)
     # Boot mode 0x61 is lk's own "Wifi SWDL" boot: it loads the boot image from the swdl partition, leaves
     # skip_initramfs and the dm-verity root line off the command line, and is (with recovery) the only mode
-    # that hands the kernel the image's ramdisk (linux,initrd-* in /chosen).  Our root image lives in swdl.
+    # that hands the kernel the image's ramdisk (linux,initrd-* in /chosen).  Our kernel image lives in swdl.
+    # (The SELinux patch is from the Fire OS days and makes no difference to Linux; kept until a boot without it
+    # has been tested.)
     # Written as halfwords: two sites are only 2-aligned, and with the MMU off an unaligned 32-bit
     # store faults.
     lk_patches = [
@@ -102,10 +108,10 @@ def main():
     ]
     # The preloader's own hand-off functions (0x20e138 to lk, 0x20e198 to ATF) disarm BROM download mode right
     # before they jump: usbdl_set(0, 0) = 0x444c0000 | 0x3fff << 2 into 0x10209050 (FUN_00214eec; the Link's
-    # register, mtkclient has none for MT8167).  Patched to usbdl_set(1, 0): armed, no timeout, so any warm reset
-    # from here on (a reboot, a crash, the watchdog) comes back in BROM, where a watcher on the host could boot it
-    # again (no effect seen on the Link: --usbdl).  A cold power-up clears it (stock Alexa, as before); a warm reset with no watcher waits in BROM until
-    # the power goes.  These sites run after the hook (the thunks call apply first), never before it.
+    # register, mtkclient has none for MT8167).  --usbdl (experimental, no effect seen on the Link) patches that to
+    # usbdl_set(1, 0): armed, no timeout, so that a warm reset (a crash, the watchdog) would come back in BROM for a
+    # watcher on the host to boot again.  A cold power-up clears it; a warm reset with no watcher would wait in BROM
+    # until the power goes.  These sites run after the hook (the thunks call apply first), never before it.
     usbdl_patches = []
     for fn in ((0x20e138, 0x20e198) if usbdl else ()):
         assert img[off(fn + 0x0e):off(fn + 0x0e) + 2] == b'\x00\x20', 'not movs r0,#0'   # 0x20e146 / 0x20e1a6

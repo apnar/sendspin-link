@@ -1,8 +1,8 @@
-build-*/
 build*/
 linux/dl/
 linux/out/
 linux/rootfs/
 ref/
-toolchain/
-/-
+__pycache__/
+tramp.bin
+preloader-patched.bin

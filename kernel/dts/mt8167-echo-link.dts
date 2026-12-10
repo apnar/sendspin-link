@@ -2,8 +2,9 @@
 /*
  * Amazon Echo Link ("sapphire"), MediaTek MT8167, on a mainline kernel.
  *
- * Stage 1: boot to a shell over Ethernet, with the eMMC, the USB gadget on the micro-USB (a debug console and
- * network to the host the tether runs on), the watchdog and UART0.  Audio, the knob, the LEDs and Wi-Fi come later.
+ * The eMMC, Ethernet, the USB gadget on the micro-USB (a debug console and network to the host the tether runs on),
+ * the watchdog, UART0, the audio front end and its codecs, the LEDs, the knob, the button, the jack switches, Wi-Fi
+ * (MSDC2), the CPU supply with frequency scaling, and the thermal sensors.
  *
  * Hardware facts from the DTB a retail Link boots with (the one in its stock kernel that carries amzn,sapphire-pvt:
  * "Amazon Sapphire EVT", from sapphire-evt.dts -> sapphire-hvt.dtsi in Amazon's GPL source; sapphire.dtsi alone
@@ -12,8 +13,8 @@
  * power is fixed (3.3 V core, 1.8 V I/O); the arch timer runs at 13 MHz.
  *
  * lk picks the appended DTB by compatible (it wants amzn,sapphire-pvt on a retail unit), fills /memory, /chosen
- * (bootargs, initrd) and adds an idme node.  The PMIC (MT6392) has no mainline driver: the bootloader's settings
- * stay, and the PMIC wrapper is left alone.
+ * (bootargs, initrd) and adds an idme node.  The Link has no MediaTek PMIC (its retail device tree disables the
+ * PMIC wrapper too): the CPU supply is an RT5738 on I2C, the rest fixed supplies.
  */
 /dts-v1/;
 
@@ -254,7 +255,7 @@
 	pinctrl-0 = <&mmc0_pins_default>;
 	pinctrl-1 = <&mmc0_pins_uhs>;
 	bus-width = <8>;
-	/* stage 1: plain high speed (52 MHz), no HS200 until the tuning states are ported */
+	/* plain high speed (52 MHz): no HS200 until the tuning states are ported */
 	max-frequency = <52000000>;
 	cap-mmc-highspeed;
 	cap-mmc-hw-reset;
@@ -433,12 +434,12 @@
 	status = "okay";
 };
 
-/* the PMIC wrapper: the preloader set it up; with no MT6392 driver there is nothing to gain from touching it */
+/* the PMIC wrapper: no MediaTek PMIC on the Link (disabled in its retail device tree too) */
 &pwrap {
 	status = "disabled";
 };
 
-/* SCPSYS would power every domain on at probe (CONN, MFG, ...); stage 1 uses none: leave them as the bootloader set */
+/* SCPSYS would power every domain on at probe (CONN, MFG, ...); none is needed: left as the bootloader set them */
 &spm {
 	status = "disabled";
 };
