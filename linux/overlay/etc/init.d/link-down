@@ -7,8 +7,10 @@ echo "solid 0" > /sys/class/leds/aw9120_led/echoux 2>/dev/null
 KX=
 if [ -e /run/link-reboot ] && /usr/local/sbin/link-kexec-load; then KX=1; fi
 sync
-umount -r /data 2>/dev/null
-mount -o remount,ro / 2>/dev/null
+# other daemons still run here (init kills them after this script): an unmount that fails is logged; kexec -e syncs
+# and ext4 replays its journal either way
+umount -r /data 2>/dev/null || echo "link-down: /data stayed mounted read-write" > /dev/kmsg
+mount -o remount,ro / 2>/dev/null || echo "link-down: / stayed read-write" > /dev/kmsg
 if [ -n "$KX" ]; then
     echo "link-down: restarting through kexec" > /dev/kmsg
     exec /run/kexec/kexec -e

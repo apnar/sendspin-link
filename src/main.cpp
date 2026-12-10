@@ -301,15 +301,14 @@ static std::string system_json() {
     const std::string c = "/sys/devices/system/cpu/cpu0/cpufreq/";
     long cur = sysfs_long(c + "scaling_cur_freq");
     if (cur < 0) return "";
-    static std::string vproc;                 // the regulator named vproc (the RT5738), found once
-    static bool looked = false;
-    if (!looked) {
-        looked = true;
+    // the regulator named vproc (the RT5738), found once (a function-local static: thread-safe initialisation)
+    static const std::string vproc = [] {
         for (int i = 0; i < 32; i++) {
             std::string r = "/sys/class/regulator/regulator." + std::to_string(i) + "/";
-            if (sysfs_str(r + "name") == "vproc") { vproc = r; break; }
+            if (sysfs_str(r + "name") == "vproc") return r;
         }
-    }
+        return std::string();
+    }();
     std::string j = "{\"cpu_khz\":" + std::to_string(cur) +
         ",\"cpu_min_khz\":" + std::to_string(sysfs_long(c + "cpuinfo_min_freq")) +
         ",\"cpu_max_khz\":" + std::to_string(sysfs_long(c + "cpuinfo_max_freq")) +
@@ -1188,8 +1187,22 @@ int main(int argc, char** argv) {
         std::string err;
         if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
         if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
-        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), n.wifi_psk.empty() ? "-" : n.wifi_psk,
-                                       n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)}, 60);
+        // the key and the passphrase go to link-net in a file only root can read, not on its command line (which
+        // any process can read in /proc for as long as the test runs); link-net reads and removes it
+        std::string keyarg = "-";
+        if (!n.wifi_psk.empty()) {
+            static const char* kf = "/run/link-net.wifitest";
+            unlink(kf);
+            int fd = ::open(kf, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (fd < 0) return "{\"ok\":false,\"text\":\"cannot hand the key to link-net\"}";
+            std::string body = n.wifi_psk + "\n" + (n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)) + "\n";
+            bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+            ::close(fd);
+            if (!wrote) { unlink(kf); return "{\"ok\":false,\"text\":\"cannot hand the key to link-net\"}"; }
+            keyarg = std::string("@") + kf;
+        }
+        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 60);
+        unlink("/run/link-net.wifitest");    // (link-net removes it; this covers a link-net that never got to it)
         while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
         if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
         bool ok = out.rfind("ok ", 0) == 0;
@@ -1235,6 +1248,23 @@ int main(int argc, char** argv) {
         }
         int knob_step_now = 2;
         std::string button_now = "play_pause";
+#ifdef SL_LINUX
+        // the Wi-Fi signal and security fork iw and wpa_cli: read here, outside the settings lock (a slow wpa_cli
+        // must not hold up the page), with the status's 250 ms cadence and at most every 5 s
+        static auto wifi_read_at = std::chrono::steady_clock::time_point{};
+        static std::string wifi_iface_was, wifi_sec_now, iface_now;
+        static int wifi_sig_now = 0;
+        if (auto tnow = std::chrono::steady_clock::now(); tnow >= next_status) {
+            iface_now = net_iface();
+            if (iface_now != "wlan0") { wifi_sig_now = 0; wifi_sec_now.clear(); }
+            else if (wifi_iface_was != "wlan0" || tnow - wifi_read_at >= std::chrono::seconds(5)) {
+                wifi_sig_now = wifi_signal();
+                wifi_sec_now = wifi_security();
+                wifi_read_at = tnow;
+            }
+            wifi_iface_was = iface_now;
+        }
+#endif
         {
             std::lock_guard<std::mutex> l(cfg_mu);
             knob_step_now = cfg.knob_step;
@@ -1262,17 +1292,9 @@ int main(int argc, char** argv) {
 #endif
 #ifdef SL_LINUX
                 { std::lock_guard<std::mutex> tl(time_mu); status.clock_source = clock_by_ha ? "Home Assistant" : "NTP"; }
-                status.iface = net_iface();
-                // the signal and the security fork iw and wpa_cli: every 5 s, not with each 250 ms status
-                static auto wifi_read_at = std::chrono::steady_clock::time_point{};
-                static std::string wifi_iface_was;
-                if (status.iface != "wlan0") { status.wifi_signal = 0; status.wifi_security.clear(); }
-                else if (wifi_iface_was != "wlan0" || now - wifi_read_at >= std::chrono::seconds(5)) {
-                    status.wifi_signal = wifi_signal();
-                    status.wifi_security = wifi_security();
-                    wifi_read_at = now;
-                }
-                wifi_iface_was = status.iface;
+                status.iface = iface_now;
+                status.wifi_signal = wifi_sig_now;
+                status.wifi_security = wifi_sec_now;
                 status.soc_temp = soc_temp();
 #endif
             }

@@ -42,6 +42,7 @@ PENDING=/run/link-net.pending      # the uptime second the trial ends at, while 
 CONFIRMED=/run/link-net.confirm
 IFACE=/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
 LOCK=/run/link-net.lock
+WIFI_FAILED=/run/link-net.wifi-failed  # the uptime second Wi-Fi last failed to load (the watcher backs off 5 min)
 WAIT=90
 
 uptime_s() { cut -d. -f1 /proc/uptime; }
@@ -195,7 +196,12 @@ up() {
         i=0; while [ $i -lt 25 ] && [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do sleep 0.2; i=$((i + 1)); done
     fi
     IF=$(wanted)
-    if [ "$IF" = wlan0 ] && ! wifi_load; then echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; fi
+    if [ "$IF" = wlan0 ]; then
+        if wifi_load; then rm -f $WIFI_FAILED
+        else echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; uptime_s > $WIFI_FAILED; fi
+    fi
+    # the interface in use from here on (scan and wifi-test read it under the same lock; DHCP below can take long)
+    echo $IF > $IFACE
     # the regulatory country, when it changed while the driver was loaded (mainline kernel; at load wifi_load sets it)
     if [ -e /sys/class/net/wlan0 ]; then
         case "$(uname -r)" in 4.4.*) ;; *)
@@ -275,6 +281,12 @@ watch)
         load
         want=$(wanted)
         have=$(cat $IFACE 2>/dev/null)
+        # Wi-Fi failed to load a moment ago and Ethernet stands in: retry every 5 minutes, not every few seconds
+        # (each up flushes the addresses of the connection that works)
+        if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ] &&
+           [ $(( $(uptime_s) - $(cat $WIFI_FAILED) )) -lt 300 ]; then
+            last=$want; continue
+        fi
         if [ "$want" != "$have" ] && [ "$want" = "$last" ]; then
             echo "link-net: $have -> $want"
             locked_up
@@ -317,16 +329,22 @@ confirm)
     touch $CONFIRMED
     ;;
 scan)
-    wifi_load > /dev/null || exit 1
-    was_up=$(ip link show wlan0 | grep -c ",UP")
-    ip link set wlan0 up
-    out=$(iw dev wlan0 scan 2>/dev/null) || { sleep 2; out=$(iw dev wlan0 scan 2>/dev/null); } || out=$(iw dev wlan0 scan dump 2>/dev/null)
-    [ "$was_up" = 0 ] && [ "$(cat $IFACE 2>/dev/null)" != wlan0 ] && ip link set wlan0 down
-    echo "$out" | scan_parse
+    # under the lock: not while up switches interfaces (it would read a stale interface and down wlan0 under it)
+    ( flock 9
+      wifi_load > /dev/null || exit 1
+      was_up=$(ip link show wlan0 | grep -c ",UP")
+      ip link set wlan0 up
+      out=$(iw dev wlan0 scan 2>/dev/null) || { sleep 2; out=$(iw dev wlan0 scan 2>/dev/null); } || out=$(iw dev wlan0 scan dump 2>/dev/null)
+      [ "$was_up" = 0 ] && [ "$(cat $IFACE 2>/dev/null)" != wlan0 ] && ip link set wlan0 down
+      echo "$out" | scan_parse
+    ) 9> $LOCK
     ;;
 wifi-test)
     SSID="$2" PSK="$3" PASS="$4"
+    # "@FILE": the key and the passphrase (hex) on its two lines, so they are not on a command line; read, removed
+    case "$PSK" in @/run/*) F=${PSK#@}; PSK=$(sed -n 1p "$F" 2>/dev/null); PASS=$(sed -n 2p "$F" 2>/dev/null); rm -f "$F" ;; esac
     case "$SSID" in ""|*[!0-9a-fA-F]*) echo "fail the network name is missing"; exit 0 ;; esac
+    ( flock 9
     if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
         load
         if [ "$SSID" = "$WIFI_SSID" ]; then
@@ -339,12 +357,12 @@ wifi-test)
         fi
         exit 0
     fi
-    ( flock 9
       wifi_load > /dev/null || { echo "fail no Wi-Fi driver"; exit 0; }
       ip link set wlan0 up
       T=/run/wpa-test
       ( umask 077; { wpa_head $T; wpa_net "$SSID" "$PSK" "$PASS"; } > $T.conf )
-      wpa_supplicant -B -i wlan0 -D nl80211 -c $T.conf -P $T.pid > /dev/null 2>&1 9>&- || { echo "fail wpa_supplicant did not start"; exit 0; }
+      wpa_supplicant -B -i wlan0 -D nl80211 -c $T.conf -P $T.pid > /dev/null 2>&1 9>&- ||
+          { echo "fail wpa_supplicant did not start"; rm -f $T.conf $T.pid; ip link set wlan0 down; exit 0; }
       state="" seen=""
       i=0
       while [ $i -lt 25 ]; do
