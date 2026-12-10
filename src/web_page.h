@@ -307,6 +307,7 @@ async function loadStatus() {
   }
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
     "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
+  if (d.soc_temp !== undefined) h += stat("SoC temperature", d.soc_temp.toFixed(0) + " \u00b0C");
   h += stat("Sync delay", d.delay_ms + " ms");
   h += stat("Up", dur(d.uptime));
   $("#status").innerHTML = h;

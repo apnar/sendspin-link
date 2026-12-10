@@ -35,6 +35,7 @@
 #include "host_audio.h"
 #endif
 
+#include <cmath>
 #include <getopt.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -268,9 +269,27 @@ static std::string net_iface() {
     }
     return s;
 }
+// The SoC's temperature in °C (the thermal zone of the mainline kernel), NAN where there is none
+static float soc_temp() {
+    FILE* f = fopen("/sys/class/thermal/thermal_zone0/temp", "r");
+    if (!f) return NAN;
+    long mc = 0;
+    bool ok = fscanf(f, "%ld", &mc) == 1;
+    fclose(f);
+    return ok ? static_cast<float>(mc) / 1000.0f : NAN;
+}
 static int wifi_signal() {
     FILE* f = fopen("/proc/net/wireless", "r");
-    if (!f) return 0;
+    if (!f) {
+        // the mainline kernel has no wireless extensions: iw's "signal: -44 dBm"
+        FILE* p = popen("iw dev wlan0 link 2>/dev/null", "r");
+        if (!p) return 0;
+        char line[256];
+        int sig = 0;
+        while (fgets(line, sizeof line, p)) sscanf(line, " signal: %d", &sig);
+        pclose(p);
+        return sig;
+    }
     char line[256];
     int sig = 0;
     while (fgets(line, sizeof line, f)) {
@@ -351,7 +370,7 @@ enum : uint32_t {
     HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
     HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
     HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
-    HK_CONNECTION = 25, HK_WIFI_SIGNAL,
+    HK_CONNECTION = 25, HK_WIFI_SIGNAL, HK_SOC_TEMP,
     HK_RESTART = 30,
 };
 struct Choice { const char* value; const char* label; };
@@ -428,6 +447,11 @@ static std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net) {
         e.icon = "mdi:wifi"; e.unit = "dBm"; e.device_class = "signal_strength"; e.state_class = 1;
         e.category = EsphomeApi::DIAGNOSTIC; add(e);
     }
+    if (!std::isnan(soc_temp())) {
+        e = {}; e.kind = K::SENSOR; e.key = HK_SOC_TEMP; e.object_id = "soc_temperature"; e.name = "SoC temperature";
+        e.icon = "mdi:thermometer"; e.unit = "\u00b0C"; e.device_class = "temperature"; e.state_class = 1;
+        e.category = EsphomeApi::DIAGNOSTIC; add(e);
+    }
     e = {}; e.kind = K::BUTTON; e.key = HK_RESTART; e.object_id = "restart"; e.name = "Restart"; e.device_class = "restart";
     e.category = EsphomeApi::CONFIG; add(e);
     return v;
@@ -444,6 +468,7 @@ struct Status {
     std::string input = "-";
     std::string iface;           // eth0, wlan0 ("" where link-net does not run)
     int wifi_signal = 0;         // dBm while on Wi-Fi
+    float soc_temp = NAN;        // °C (mainline kernel)
     std::string clock_source;    // "Home Assistant", "NTP" ("" off Linux)
     int64_t clock_set = 0;       // when Home Assistant last set it (Unix time), 0: not yet
 };
@@ -737,6 +762,7 @@ int main(int argc, char** argv) {
             case HK_HEADPHONES: st.b = status.headphones; break;
             case HK_CONNECTION: st.s = status.iface == "wlan0" ? "Wi-Fi" : status.iface == "eth0" ? "Ethernet" : ""; st.missing = status.iface.empty(); break;
             case HK_WIFI_SIGNAL: st.f = static_cast<float>(status.wifi_signal); st.missing = status.iface != "wlan0" || !status.wifi_signal; break;
+            case HK_SOC_TEMP: st.f = status.soc_temp; st.missing = std::isnan(status.soc_temp); break;
             default: st.missing = true;
         }
         return st;
@@ -966,6 +992,11 @@ int main(int argc, char** argv) {
             j += ",\"clock\":" + std::to_string(static_cast<long long>(now.tv_sec)) + ",\"clock_source\":" + json_str(st.clock_source) +
                  ",\"clock_set\":" + std::to_string(static_cast<long long>(clock_set_at)) + ",\"tz\":" + json_str(tz_now);
         }
+        if (!std::isnan(st.soc_temp)) {
+            char t[16];
+            std::snprintf(t, sizeof t, "%.1f", st.soc_temp);
+            j += std::string(",\"soc_temp\":") + t;
+        }
         if (st.iface == "wlan0") {
             NetworkSettings n;
             network_load(n, netconf);
@@ -1100,6 +1131,8 @@ int main(int argc, char** argv) {
     auto level_told_at = std::chrono::steady_clock::time_point{};
     auto signal_told_at = std::chrono::steady_clock::time_point{};
     int signal_told = 0;
+    auto temp_told_at = std::chrono::steady_clock::time_point{};
+    float temp_told = NAN;
     auto next_host_check = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (!server.empty()) client.connect_to(server);
     if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
@@ -1146,6 +1179,7 @@ int main(int argc, char** argv) {
                 { std::lock_guard<std::mutex> tl(time_mu); status.clock_source = clock_by_ha ? "Home Assistant" : "NTP"; }
                 status.iface = net_iface();
                 status.wifi_signal = status.iface == "wlan0" ? wifi_signal() : 0;
+                status.soc_temp = soc_temp();
 #endif
             }
         }
@@ -1198,6 +1232,13 @@ int main(int argc, char** argv) {
                 keys.push_back(HK_WIFI_SIGNAL);
                 signal_told_at = now;
                 signal_told = st.wifi_signal;
+            }
+            // the temperature: at most every 30 s, on a change of 1 °C
+            if (!std::isnan(st.soc_temp) && (!told_any || std::isnan(temp_told) ||
+                (now - temp_told_at >= std::chrono::seconds(30) && std::fabs(st.soc_temp - temp_told) >= 1.0f))) {
+                keys.push_back(HK_SOC_TEMP);
+                temp_told_at = now;
+                temp_told = st.soc_temp;
             }
             if (now - level_told_at >= std::chrono::seconds(10) && std::lround(st.level) != std::lround(told.level)) {
                 keys.push_back(HK_LEVEL);
