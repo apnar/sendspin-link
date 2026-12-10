@@ -18,4 +18,7 @@ echo "=== start (Linux) $(date)" >> $L
 # The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
 NAME="Echo Link" HOSTNAME=echo-link
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
-exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S >> $L 2>&1
+# The line-in's PCM device by name: Fire OS's card has it as device 2 (MultiMedia1_Capture), the mainline
+# kernel's as device 1 ("Line In Capture")
+CAP=$(sed -n 's/^00-\([0-9]*\): Line In Capture.*/\1/p' /proc/asound/pcm | sed 's/^0*\([0-9]\)/\1/')
+exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S ${CAP:+-c $CAP} >> $L 2>&1

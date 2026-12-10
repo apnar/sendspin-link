@@ -45,6 +45,16 @@ int open_input(const char* want) {
     return found;
 }
 
+// A switch input device's state (the mainline kernel: gpio-keys "optical-input" / "coaxial-input", plugged =
+// SW_LINEIN_INSERT on).  Fire OS has sysfs files instead, read first.
+bool plugged(const char* sysfs, int fd) {
+    if (access(sysfs, F_OK) == 0) return read_flag(sysfs);
+    if (fd < 0) return false;
+    unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
+    if (ioctl(fd, EVIOCGSW(sizeof sw), sw) < 0) return false;
+    return sw[SW_LINEIN_INSERT / (8 * sizeof(long))] >> (SW_LINEIN_INSERT % (8 * sizeof(long))) & 1;
+}
+
 }  // namespace
 
 LinkHw::~LinkHw() {
@@ -52,6 +62,8 @@ LinkHw::~LinkHw() {
     if (controls_.joinable()) controls_.join();
     if (knob_fd_ >= 0) ::close(knob_fd_);
     if (keys_fd_ >= 0) ::close(keys_fd_);
+    if (opt_fd_ >= 0) ::close(opt_fd_);
+    if (coax_fd_ >= 0) ::close(coax_fd_);
 }
 
 void LinkHw::route_init() {
@@ -129,7 +141,10 @@ bool LinkHw::poll_input() {
     if (now < next_poll_) return false;
     next_poll_ = now + std::chrono::seconds(1);
 
-    bool hp = read_flag("/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged");
+    // Fire OS's headphone detection (the PMIC's ACCDET); without it (the mainline kernel has no MT6392 driver
+    // yet) the headphone pair follows the volume like the line outputs
+    static const char* accdet = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged";
+    bool hp = access(accdet, F_OK) == 0 ? read_flag(accdet) : true;
     if (hp != headphones_) {
         headphones_ = hp;
         std::fprintf(stderr, "output: headphones %s\n", hp ? "plugged" : "unplugged");
@@ -144,8 +159,8 @@ bool LinkHw::poll_input() {
         case InputMode::AUTO: {
             // A plugged digital input before the RCA jacks (which have no plug detection); both plugged: the
             // priority setting's first
-            bool opt = read_flag("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged");
-            bool coax = read_flag("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged");
+            bool opt = plugged("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged", opt_fd_);
+            bool coax = plugged("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged", coax_fd_);
             if (opt && coax) want = coax_first_ ? Input::COAX : Input::OPTICAL;
             else if (opt) want = Input::OPTICAL;
             else if (coax) want = Input::COAX;
@@ -287,6 +302,10 @@ void LinkHw::leds_off() {
 bool LinkHw::start_controls() {
     knob_fd_ = open_input("volumectrl@0");
     keys_fd_ = open_input("gpio-keys");
+    if (access("/sys/bus/platform/drivers/Optical_Input_Driver", F_OK) != 0) {   // mainline: plug switches
+        opt_fd_ = open_input("optical-input");
+        coax_fd_ = open_input("coaxial-input");
+    }
     if (knob_fd_ < 0 && keys_fd_ < 0) return false;
     run_.store(true);
     controls_ = std::thread([this] { controls_run(); });
