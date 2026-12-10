@@ -43,6 +43,8 @@ dropbear -R -s -p 22                             # keys only (/root/.ssh/authori
     fi
     { echo DIAGLOG; date; cat $L; echo "== ip"; ip addr; ip route; echo "== ps"; ps; echo "== dmesg"; dmesg | tail -n 300
       echo "== log"; tail -n 50 /data/local/sendspin-link/log; echo DIAGEND; } > /run/diag.txt 2>&1
-    dd if=/run/diag.txt of=/dev/mmcblk0p12 bs=4096 seek=7168 count=512 conv=notrunc 2>/dev/null
+    # swdl by its name, not its number (a kernel that numbers the eMMC differently must not get this)
+    SWDL=$(for p in /sys/class/block/mmcblk0p*; do grep -q '^PARTNAME=swdl$' $p/uevent && echo /dev/${p##*/}; done)
+    [ -n "$SWDL" ] && dd if=/run/diag.txt of="$SWDL" bs=4096 seek=7168 count=512 conv=notrunc 2>/dev/null
 ) &
 echo "link-boot done $(cat /proc/uptime)"
