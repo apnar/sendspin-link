@@ -1,0 +1,324 @@
+// sendspin-link: the settings page (web_ui.h serves it at /).  One file, no external resources: the Link may
+// have no route to the internet, and nothing should load from elsewhere.
+#pragma once
+
+inline constexpr const char WEB_PAGE[] = R"HTML(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sendspin-link</title>
+<style>
+:root { --bg:#f4f4f2; --card:#fff; --fg:#1d1d1b; --mute:#6b6b66; --line:#deded9; --accent:#0f766e; --warn:#b45309; --bad:#b91c1c; --ok:#15803d; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#151514; --card:#1f1f1d; --fg:#ececea; --mute:#9a9a94; --line:#33332f; --accent:#2dd4bf; --warn:#f59e0b; --bad:#f87171; --ok:#4ade80; }
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding:20px 20px 4px; max-width:860px; margin:auto; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+header h1 { font-size:22px; margin:0; }
+header .sub { color:var(--mute); }
+main { max-width:860px; margin:auto; padding:8px 20px 40px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:14px 0; }
+section h2 { font-size:16px; margin:0 0 4px; }
+section > p.note { color:var(--mute); margin:0 0 12px; font-size:13.5px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px 18px; }
+.stat .k { color:var(--mute); font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; }
+.stat .v { font-size:16px; font-variant-numeric:tabular-nums; }
+.row { display:grid; grid-template-columns:220px 1fr; gap:6px 16px; align-items:start; padding:8px 0; border-top:1px solid var(--line); }
+.row:first-of-type { border-top:0; }
+.row label { font-weight:500; padding-top:6px; }
+.row .help { color:var(--mute); font-size:13px; margin-top:3px; }
+input[type=text], input[type=number], input[type=password], select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; max-width:320px; }
+input[type=range] { width:100%; max-width:320px; accent-color:var(--accent); }
+.actions { display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+button { font:inherit; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:7px 14px; cursor:pointer; }
+@media (prefers-color-scheme: dark) { button { color:#0b2522; } }
+button.plain { background:transparent; color:var(--accent); }
+button.danger { border-color:var(--bad); background:transparent; color:var(--bad); }
+.msg { font-size:13.5px; }
+.msg.ok { color:var(--ok); } .msg.err { color:var(--bad); white-space:pre-line; } .msg.warn { color:var(--warn); }
+.dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--mute); margin-right:6px; vertical-align:1px; }
+.dot.on { background:var(--ok); } .dot.off { background:var(--bad); }
+.banner { border:1px solid var(--warn); color:var(--warn); background:transparent; border-radius:10px; padding:12px 16px; margin:14px 0; display:none; }
+.banner b { color:var(--fg); }
+pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; max-height:420px; overflow:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+a { color:var(--accent); }
+.hidden { display:none !important; }
+@media (max-width:600px) { .row { grid-template-columns:1fr; } .row label { padding-top:0; } }
+</style>
+</head>
+<body>
+<header><h1 id="title">Echo Link</h1><span class="sub" id="subtitle">sendspin-link</span></header>
+<main>
+
+<div class="banner" id="confirm-banner">
+  <b>New network settings are on trial.</b> They go back to the previous ones in <span id="confirm-left">?</span> s
+  unless you confirm them from here.
+  <div class="actions"><button id="confirm-btn">Keep these settings</button></div>
+</div>
+
+<section>
+  <h2>Status</h2>
+  <div class="grid" id="status"></div>
+</section>
+
+<section>
+  <h2>Player</h2>
+  <p class="note">Where the line-in plays when its signal appears, and the sync delay, are set in Music Assistant
+  (the player's settings: "Source autostart target" and the delay).</p>
+  <form data-api="/api/settings">
+    <div class="row"><label for="name">Name</label>
+      <div><input type="text" id="name" name="name" maxlength="63">
+      <div class="help">As Music Assistant shows it. Saving restarts the player.</div></div></div>
+    <div class="row"><label for="startup_volume">Volume at start</label>
+      <div><select id="startup_volume_mode"><option value="last">The last volume</option><option value="fixed">A fixed volume</option></select>
+      <input type="number" id="startup_volume_n" min="0" max="100" style="max-width:90px" class="hidden"> <span id="startup_volume_pct" class="hidden">%</span>
+      <input type="hidden" id="startup_volume" name="startup_volume"></div></div>
+    <div class="row"><label for="max_volume">Maximum volume</label>
+      <div><input type="range" id="max_volume" name="max_volume" min="10" max="100" step="1"> <span data-show="max_volume"></span>%
+      <div class="help">The player's 100 % plays at this level. Protects speakers and ears on the variable outputs.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section class="hw">
+  <h2>Inputs</h2>
+  <p class="note">The selected input is what the Link streams to Music Assistant as a Live Input.</p>
+  <form data-api="/api/settings">
+    <div class="row"><label for="line_in">Line-in streaming</label>
+      <div><select id="line_in" name="line_in"><option value="on">On</option><option value="off">Off</option></select>
+      <div class="help">Off: the Link is only a player, and Music Assistant sees no input. Saving restarts the player.</div></div></div>
+    <div class="row"><label for="input">Input</label>
+      <div><select id="input" name="input">
+        <option value="auto">Automatic</option><option value="rca">RCA (analog)</option>
+        <option value="optical">Optical</option><option value="coax">Coaxial</option></select>
+      <div class="help">Automatic uses a digital input as soon as its cable is plugged in, otherwise the RCA jacks (they
+      have no plug detection).</div></div></div>
+    <div class="row" id="prio-row"><label for="auto_priority">With both digital inputs plugged</label>
+      <div><select id="auto_priority" name="auto_priority"><option value="optical">Optical first</option><option value="coax">Coaxial first</option></select></div></div>
+    <div class="row"><label for="signal_threshold">Signal threshold</label>
+      <div><input type="range" id="signal_threshold" name="signal_threshold" min="-90" max="-10" step="1"> <span data-show="signal_threshold"></span> dBFS
+      <div class="help">Louder than this counts as a signal. Current level: <span id="level-now">?</span> dBFS.</div></div></div>
+    <div class="row"><label for="signal_hold">Silence before "stopped"</label>
+      <div><input type="number" id="signal_hold" name="signal_hold" min="1" max="600" style="max-width:110px"> s
+      <div class="help">How long the input must stay quiet before the signal counts as gone. Raise it for records, to
+      cover the gap between tracks or turning the record over.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section class="hw">
+  <h2>Outputs</h2>
+  <p class="note">Optical and coaxial outputs always carry the stream unchanged (no volume applied). The headphone
+  jack always follows the volume.</p>
+  <form data-api="/api/settings">
+    <div class="row"><label for="line_out">RCA outputs</label>
+      <div><select id="line_out" name="line_out"><option value="variable">Volume-controlled</option><option value="fixed">Fixed line level</option></select>
+      <div class="help">Fixed: for an amplifier or receiver that has its own volume control. Music Assistant's volume
+      then only changes the headphones.</div></div></div>
+    <div class="row" id="level-row"><label for="line_out_level">Fixed level</label>
+      <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <span data-show="line_out_level"></span>%
+      <div class="help">100 % is the level Amazon's own software used (3 dB below the DAC's full scale).</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section class="hw">
+  <h2>Knob, button and lights</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="knob_step">Knob sensitivity</label>
+      <div><input type="range" id="knob_step" name="knob_step" min="1" max="10" step="1"> <span data-show="knob_step"></span>
+      <div class="help">Volume points per step of the knob.</div></div></div>
+    <div class="row"><label for="button">Action button</label>
+      <div><select id="button" name="button"><option value="play_pause">Play / pause</option><option value="mute">Mute / unmute</option><option value="none">Nothing</option></select></div></div>
+    <div class="row"><label for="led_brightness">Light brightness</label>
+      <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1"> <span data-show="led_brightness"></span>%</div></div>
+    <div class="row"><label for="led_volume">Show the volume</label>
+      <div><select id="led_volume" name="led_volume"><option value="on">On the ring, for 2 s after a change</option><option value="off">Never (keep the ring dark)</option></select></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section class="net">
+  <h2>Network</h2>
+  <p class="note">Changes are tried first: they go back to the previous settings after 90 seconds unless you open the
+  page at the new address and keep them.</p>
+  <form data-api="/api/network" id="net-form">
+    <div class="row"><label for="hostname">Host name</label>
+      <div><input type="text" id="hostname" name="hostname" maxlength="63">
+      <div class="help">Also its mDNS name: <span id="mdns-name"></span></div></div></div>
+    <div class="row"><label for="mode">Address</label>
+      <div><select id="mode" name="mode"><option value="dhcp">Automatic (DHCP)</option><option value="static">Static</option></select></div></div>
+    <div class="static-only">
+      <div class="row"><label for="address">Address / prefix</label>
+        <div><input type="text" id="address" name="address" placeholder="192.0.2.50/24"></div></div>
+      <div class="row"><label for="gateway">Gateway</label>
+        <div><input type="text" id="gateway" name="gateway" placeholder="192.0.2.1"></div></div>
+      <div class="row"><label for="dns">DNS server</label>
+        <div><input type="text" id="dns" name="dns" placeholder="the gateway"></div></div>
+    </div>
+    <div class="row"><label for="ntp">Time servers</label>
+      <div><input type="text" id="ntp" name="ntp">
+      <div class="help">Separated by spaces.</div></div></div>
+    <div class="actions"><button>Apply</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section>
+  <h2>Password</h2>
+  <p class="note" id="pw-state">This page has no password.</p>
+  <form data-api="/api/settings" id="pw-form">
+    <div class="row"><label for="web_password">New password</label>
+      <div><input type="password" id="web_password" name="web_password" maxlength="64" autocomplete="new-password">
+      <div class="help">Leave it empty and save to remove the password. Your browser asks for it next time (any user
+      name). It protects the page from casual use on the LAN; the connection itself is not encrypted.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section>
+  <h2>Maintenance</h2>
+  <div class="actions" style="margin-top:0">
+    <button class="plain" id="log-btn">Show the log</button>
+    <button class="plain" id="restart-btn">Restart the player</button>
+    <button class="danger hw-linux" id="reboot-btn">Reboot the Link</button>
+    <span class="msg" id="maint-msg"></span>
+  </div>
+  <pre id="log" class="hidden"></pre>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+let caps = {}, confirmTimer = null;
+
+async function post(url, data) {
+  const r = await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
+    "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(data) });
+  if (!r.ok) throw new Error(r.status + " " + (await r.text()));
+  return r.json();
+}
+function msg(el, text, kind) { el.textContent = text; el.className = "msg " + (kind || ""); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+function syncShown() {
+  $$("[data-show]").forEach(s => { const i = $("#" + s.dataset.show); if (i) s.textContent = i.value; });
+  $("#level-row").classList.toggle("hidden", $("#line_out").value !== "fixed");
+  $("#prio-row").classList.toggle("hidden", $("#input").value !== "auto");
+  $$(".static-only").forEach(e => e.classList.toggle("hidden", $("#mode").value !== "static"));
+  const fixed = $("#startup_volume_mode").value === "fixed";
+  $("#startup_volume_n").classList.toggle("hidden", !fixed);
+  $("#startup_volume_pct").classList.toggle("hidden", !fixed);
+  $("#startup_volume").value = fixed ? ($("#startup_volume_n").value || "30") : "last";
+  $("#mdns-name").textContent = ($("#hostname").value || "?") + ".local";
+}
+
+async function loadSettings() {
+  const d = await (await fetch("/api/settings")).json();
+  caps = d.caps;
+  $$(".hw").forEach(e => e.classList.toggle("hidden", !caps.hw));
+  $$(".net").forEach(e => e.classList.toggle("hidden", !caps.network));
+  $$(".hw-linux").forEach(e => e.classList.toggle("hidden", !caps.network));
+  for (const [k, v] of Object.entries(d.settings)) { const el = $("#" + k); if (el && el.name) el.value = v; }
+  const sv = d.settings.startup_volume;
+  $("#startup_volume_mode").value = sv === "last" ? "last" : "fixed";
+  if (sv !== "last") $("#startup_volume_n").value = sv;
+  $("#web_password").value = "";
+  $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
+  if (d.network) for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el) el.value = v; }
+  syncShown();
+}
+
+function stat(k, v) { return `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`; }
+function dot(on, yes, no) { return `<span class="dot ${on ? "on" : "off"}"></span>${esc(on ? yes : no)}`; }
+function dur(s) { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; }
+
+async function loadStatus() {
+  let d;
+  try { d = await (await fetch("/api/status")).json(); } catch (e) { $("#status").innerHTML = stat("Status", "not reachable"); return; }
+  $("#title").textContent = d.name;
+  document.title = d.name + " · sendspin-link";
+  $("#subtitle").textContent = `sendspin-link ${d.version} · ${d.hostname}${d.ip ? " · " + d.ip : ""}`;
+  let h = stat("Music Assistant", dot(d.connected, d.synced ? "Connected" : "Connected, syncing", "Not connected"));
+  h += stat("Playing", d.playing ? esc(d.format) : "Idle");
+  h += stat("Volume", d.muted ? "Muted" : d.volume + " %");
+  if (caps.hw) {
+    h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : ""));
+    h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS</span>`);
+    h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
+  }
+  h += stat("Sync delay", d.delay_ms + " ms");
+  h += stat("Up", dur(d.uptime));
+  $("#status").innerHTML = h;
+  $("#level-now").textContent = d.level.toFixed(0);
+  const left = d.net_pending || 0;
+  $("#confirm-banner").style.display = left > 0 ? "block" : "none";
+  $("#confirm-left").textContent = left;
+}
+
+$$("form").forEach(f => f.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  syncShown();
+  const m = $(".msg", f), data = {};
+  $$("[name]", f).forEach(e => { data[e.name] = e.value; });
+  if (f.id === "net-form" && data.mode === "dhcp") { delete data.address; delete data.gateway; delete data.dns; }
+  msg(m, "Saving…");
+  try {
+    const r = await post(f.dataset.api, data);
+    if (!r.ok) { msg(m, r.errors || "Not saved", "err"); return; }
+    if (f.id === "net-form") { netApplied(m, r); return; }
+    if (r.restart) { msg(m, "Saved. The player restarts…", "warn"); waitBack(m); }
+    else msg(m, "Saved.", "ok");
+    if (f.id === "pw-form") loadSettings();
+  } catch (e) { msg(m, "Not saved: " + e.message, "err"); }
+}));
+
+function netApplied(m, r) {
+  if (r.unchanged) { msg(m, "Nothing changed.", "ok"); return; }
+  const url = r.url;
+  m.innerHTML = `Applied. Open <a href="${esc(url)}">${esc(url)}</a> within ${r.confirm_within} s and press
+    "Keep these settings", or the previous settings come back.` + (r.dhcp ? " With DHCP the address comes from your router; the mDNS name above works where your computer supports it." : "");
+  m.className = "msg warn";
+}
+
+async function waitBack(m) {
+  await new Promise(r => setTimeout(r, 2500));
+  for (let i = 0; i < 30; i++) {
+    try { const r = await fetch("/api/status"); if (r.ok) { msg(m, "Saved; the player is back.", "ok"); loadSettings(); return; } } catch (e) {}
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  msg(m, "The player has not come back yet. Reload the page in a moment.", "err");
+}
+
+$("#confirm-btn").addEventListener("click", async () => {
+  try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
+  catch (e) { alert("Not confirmed: " + e.message); }
+});
+$("#log-btn").addEventListener("click", async () => {
+  const p = $("#log");
+  p.classList.remove("hidden");
+  p.textContent = await (await fetch("/api/log")).text();
+  p.scrollTop = p.scrollHeight;
+});
+$("#restart-btn").addEventListener("click", async () => {
+  const m = $("#maint-msg");
+  try { await post("/api/restart", {}); msg(m, "Restarting…", "warn"); waitBack(m); } catch (e) { msg(m, e.message, "err"); }
+});
+$("#reboot-btn").addEventListener("click", async () => {
+  if (!confirm("Reboot the Link?\n\nWithout a permanent unlock it comes back as stock Alexa: the tethered boot " +
+               "(a short press of the action button while powering it on) is needed to get back to sendspin-link.")) return;
+  const m = $("#maint-msg");
+  try { await post("/api/reboot", {}); msg(m, "Rebooting.", "warn"); } catch (e) { msg(m, e.message, "err"); }
+});
+document.addEventListener("input", syncShown);
+document.addEventListener("change", syncShown);
+
+loadSettings().then(loadStatus);
+setInterval(loadStatus, 2000);
+</script>
+</body>
+</html>
+)HTML";

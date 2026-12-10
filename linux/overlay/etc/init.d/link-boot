@@ -20,28 +20,8 @@ echo "link-boot $(cat /proc/uptime)"
 # 30 s timeout (/proc/wdk: "enabled timeout 1 30"); first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
-# Settings of this Link, kept on userdata so a new rootfs keeps them (all optional):
-#   HOSTNAME=echo-link                         also the mDNS name (<HOSTNAME>.local)
-#   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1    a static address; without ADDRESS: DHCP
-#   NTP="pool.ntp.org"                         time servers
-HOSTNAME=echo-link NTP="pool.ntp.org"
-[ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
-hostname "$HOSTNAME"
-echo "$HOSTNAME" > /run/hostname
-ip link set lo up
-# Ethernet (star-eth, built into Amazon's kernel)
-ip link set eth0 up
-if [ -n "$ADDRESS" ]; then
-    ip addr add "$ADDRESS" dev eth0
-    [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY"
-    echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
-    echo "network: $ADDRESS (static)"
-else
-    udhcpc -i eth0 -b -t 10 -x hostname:"$HOSTNAME"    # stays running and renews; in the background after 10 tries
-    echo "network: DHCP"
-fi
-P=""; for s in $NTP; do P="$P -p $s"; done
-ntpd $P                                          # the clock starts wherever the RTC is; Sendspin keeps its own time
+# The network: /data/sendspin-linux/network.conf (DHCP without one), changed through the settings page
+link-net up
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (no SysV shm in this kernel: -C fails)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 

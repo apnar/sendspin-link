@@ -1,0 +1,83 @@
+#!/bin/sh
+# link-net: the Echo Link's network, from /data/sendspin-linux/network.conf (on userdata, so a new rootfs keeps it)
+#
+#   link-net up              eth0, the host name and the time servers as the file says (at boot: link-boot)
+#   link-net apply NEWFILE   NEWFILE becomes the settings and is applied, on trial: the previous file comes back
+#                            unless "link-net confirm" follows within $WAIT seconds (the settings page sends it
+#                            from the new address, so a mistake cannot strand the Link)
+#   link-net confirm
+#
+# network.conf (all optional; the settings page writes it):
+#   HOSTNAME=echo-link                                        also the mDNS name (<HOSTNAME>.local)
+#   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1     a static address; without ADDRESS: DHCP
+#   NTP="pool.ntp.org"                                        time servers
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+C=/data/sendspin-linux/network.conf
+PENDING=/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
+CONFIRMED=/run/link-net.confirm
+WAIT=90
+
+up() {
+    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS=""
+    [ -f $C ] && . $C
+    hostname "$HOSTNAME"
+    echo "$HOSTNAME" > /run/hostname
+    ip link set lo up
+    ip link set eth0 up                       # star-eth, built into Amazon's kernel
+    pkill -x udhcpc 2>/dev/null
+    ip addr flush dev eth0
+    ip route flush dev eth0 2>/dev/null
+    if [ -n "$ADDRESS" ]; then
+        ip addr add "$ADDRESS" dev eth0
+        [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY"
+        echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
+        echo "network: $ADDRESS (static)"
+    else
+        udhcpc -i eth0 -b -t 10 -x hostname:"$HOSTNAME"    # stays running and renews
+        echo "network: DHCP"
+    fi
+    pkill -x ntpd 2>/dev/null
+    S=""; for s in $NTP; do S="$S -p $s"; done
+    ntpd $S                                   # the clock starts wherever the RTC is; Sendspin keeps its own time
+}
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+case "$1" in
+up)
+    up
+    ;;
+apply)
+    NEW="$2"
+    [ -f "$NEW" ] || { echo "link-net: no $NEW" >&2; exit 1; }
+    if [ -f $PENDING ]; then echo "link-net: a trial is already running" >&2; exit 1; fi
+    if [ -f $C ]; then cp -p $C $C.prev; else rm -f $C.prev; fi
+    mv "$NEW" $C && sync
+    rm -f $CONFIRMED
+    echo $(( $(uptime_s) + WAIT )) > $PENDING
+    echo "link-net: trial of $(tr '\n' ' ' < $C)"
+    up
+    (
+        end=$(cat $PENDING)
+        while [ "$(uptime_s)" -lt "$end" ] && [ ! -e $CONFIRMED ]; do sleep 1; done
+        if [ -e $CONFIRMED ]; then
+            rm -f $C.prev $CONFIRMED
+            echo "link-net: confirmed"
+        else
+            if [ -f $C.prev ]; then mv $C.prev $C; else rm -f $C; fi
+            sync
+            echo "link-net: not confirmed, back to the previous settings"
+            up
+        fi
+        rm -f $PENDING
+    ) < /dev/null >> /run/link-net.log 2>&1 &
+    ;;
+confirm)
+    [ -f $PENDING ] || { echo "link-net: no trial running" >&2; exit 1; }
+    touch $CONFIRMED
+    ;;
+*)
+    echo "usage: link-net up | apply NEWFILE | confirm" >&2
+    exit 2
+    ;;
+esac

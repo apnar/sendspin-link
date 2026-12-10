@@ -1,0 +1,115 @@
+# Settings and the settings page
+
+The Link serves a settings page at **`http://<link>/`** (`http://echo-link.local/` by default). The daemon serves it
+itself (`src/web_ui.cpp`, page in `src/web_page.h`): one HTML file with its script inline, nothing loaded from
+anywhere else, no extra process or package in the rootfs.
+
+## Who decides what
+
+Sendspin has no general settings channel. Its player commands are volume, mute and the output (sync) delay, and
+its *management* role only handles pairing. So settings fall in two places:
+
+| Where | What |
+|---|---|
+| **Music Assistant**, the Link player's settings | where the line input plays when a signal appears (*Source autostart target*: off, the Link itself, another player or a group); the sync delay (Sendspin's `set_output_delay`, which the library stores on the Link) |
+| **The Link's page** | everything about the device itself: below |
+
+The page shows the sync delay and points to Music Assistant for both. It does not duplicate them.
+
+## The page
+
+- **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
+  volume, the selected input and its signal level, whether the input is streaming, headphones, sync delay, uptime.
+- **Player**: the name Music Assistant shows (saving restarts the daemon); the volume at start (the last one, or a
+  fixed level); a **maximum volume**: the player's 100 % plays at this level on the variable outputs.
+- **Inputs**: line-in streaming on or off (off: the source role is not offered at all; restarts the daemon); the
+  input (automatic, RCA, optical, coaxial); which digital input wins in automatic mode when both are plugged; the
+  signal threshold, shown next to the live level; how long the input must stay quiet before the signal counts as
+  gone (raise it for records: the gap between tracks, turning the record over).
+- **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
+  volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
+  always follow the volume; optical and coax always carry the stream unattenuated.
+- **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
+  brightness; whether a volume change shows on the ring.
+- **Network** (Linux only): host name (also the mDNS name), DHCP or a static address, gateway, DNS, time servers.
+  Changes are tried first; see below.
+- **Password**: optional, see *Security*.
+- **Maintenance**: the daemon's log, restart the daemon, reboot the Link (the page warns that without a permanent
+  unlock a reboot comes back as stock Fire OS).
+
+Everything except the name and line-in on/off applies at once, without interrupting playback.
+
+## Network changes are tried, then confirmed
+
+A typo in an address must not strand a device with no screen and no serial console. So `link-net apply` installs
+the new `network.conf`, applies it, and puts the previous one back after **90 seconds** unless it is confirmed.
+The page then shows the new address (for DHCP, the `.local` name, since the router picks the address). Opening the
+page there shows a banner with *Keep these settings*, which sends the confirmation. Without it, the old settings
+come back by themselves. A host name change restarts the daemon once confirmed (or reverted), so its mDNS
+announcements carry the new name.
+
+Tested on the Link (2026-12-09): an unconfirmed change reverted after 90 s with the daemon left running; confirmed
+host name changes restarted the daemon, which re-announced and reconnected to Music Assistant.
+
+## Files
+
+Both are `KEY=value` lines (values with spaces double-quoted), safe to edit by hand over SSH. Restart the daemon
+after a hand edit (`killall sendspin-link`).
+
+**`/data/local/sendspin-link/settings.conf`** (the daemon's state folder, 0600). Missing keys keep their defaults;
+the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins over them.
+
+| Key | Default | Values |
+|---|---|---|
+| `name` | `Echo Link` | 1-63 characters, no `"` `\` `` ` `` `$` |
+| `input` | `auto` | `auto`, `rca`, `optical`, `coax` |
+| `auto_priority` | `optical` | `optical`, `coax` |
+| `line_in` | `on` | `on`, `off` |
+| `signal_threshold` | `-50` | -90 to -10 (dBFS) |
+| `signal_hold` | `3` | 1 to 600 (seconds) |
+| `line_out` | `variable` | `variable`, `fixed` |
+| `line_out_level` | `100` | 0 to 100 (%; 100 = Amazon's level, 3 dB below the DAC's full scale) |
+| `max_volume` | `100` | 10 to 100 (%) |
+| `startup_volume` | `last` | `last`, or 0 to 100 |
+| `knob_step` | `2` | 1 to 10 |
+| `button` | `play_pause` | `play_pause`, `mute`, `none` |
+| `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
+| `led_volume` | `on` | `on`, `off` |
+| `web_password` | empty | up to 64 characters; empty = no password |
+
+**`/data/sendspin-linux/network.conf`** (Linux only), read by `link-net up` at boot:
+
+```sh
+HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link)
+ADDRESS=192.0.2.50/24         # a static address; without it: DHCP
+GATEWAY=192.0.2.1
+DNS=192.0.2.1                 # default: the gateway
+NTP="pool.ntp.org"            # time servers
+```
+
+## Security
+
+- **Plain HTTP on the LAN.** Fine for a speaker; the password keeps out casual hands, not someone reading the
+  network.
+- **Every change needs the header `X-Sendspin-Link: 1`.** A page on another site cannot add that header without a
+  CORS preflight, which this server never grants, so a website open in a browser on your LAN cannot change the
+  Link's settings or reboot it.
+- **With a password set**, every request needs HTTP Basic authentication (any user name). The password is never
+  sent back by the page's API; it is stored in `settings.conf` (0600, root only).
+- The server handles one connection at a time, with 5 s timeouts and size limits (8 kB of headers, 16 kB of body).
+
+## API
+
+The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Link: 1' ...` for POSTs):
+
+| Request | |
+|---|---|
+| `GET /api/status` | live state |
+| `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`) |
+| `GET /api/log` | the daemon's log, last 64 kB |
+| `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
+| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`; starts a trial; `{"ok", "url", "confirm_within"}` |
+| `POST /api/network/confirm` | keeps the settings on trial |
+| `POST /api/restart`, `POST /api/reboot` | |
+
+The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

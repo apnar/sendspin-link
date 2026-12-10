@@ -99,6 +99,9 @@ public:
     }
     void stop() { running_ = false; if (thr_.joinable()) thr_.join(); }
     void set_streaming(bool on) { streaming_ = on; }
+    bool streaming() const { return streaming_; }
+    void set_threshold(double) {}
+    void set_absent_hold_ms(uint32_t) {}
     bool signal_present() const { return !silent_; }
     float level_dbfs() const { return silent_ ? -120.0f : -23.0f; }
 

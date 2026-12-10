@@ -79,7 +79,8 @@ adb shell 'mkdir -p /data/sendspin-linux/root && cd /data/sendspin-linux/root &&
            && rm /data/local/tmp/rootfs.tar && echo 0 > /data/sendspin-linux/boots'
 ```
 
-Optionally `/data/sendspin-linux/network.conf` ([linux.md](linux.md)).
+Optionally `/data/sendspin-linux/network.conf` for a static address from the first boot; everything else can be
+set on the settings page afterwards ([settings.md](settings.md)).
 
 ## 6. Boot Linux
 

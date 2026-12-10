@@ -147,10 +147,10 @@ void AlsaCapture::on_period(const int16_t* s, int64_t capture_us) {
     level_.store(ms > 0 ? static_cast<float>(10.0 * std::log10(ms / (32768.0 * 32768.0))) : -120.0f,
                  std::memory_order_relaxed);
     uint32_t period_ms = PERIOD_FRAMES * 1000 / RATE;
-    if (ms >= threshold_ms_) { above_ms_ += period_ms; below_ms_ = 0; }
+    if (ms >= threshold_ms_.load(std::memory_order_relaxed)) { above_ms_ += period_ms; below_ms_ = 0; }
     else { below_ms_ += period_ms; above_ms_ = 0; }
     if (!present_.load(std::memory_order_relaxed) && above_ms_ >= PRESENT_HOLD_MS) present_.store(true);
-    if (present_.load(std::memory_order_relaxed) && below_ms_ >= ABSENT_HOLD_MS) present_.store(false);
+    if (present_.load(std::memory_order_relaxed) && below_ms_ >= absent_hold_ms_.load(std::memory_order_relaxed)) present_.store(false);
 
     if (streaming_.load(std::memory_order_relaxed) && sink_)
         sink_(reinterpret_cast<const uint8_t*>(s), n * sizeof(int16_t), capture_us);

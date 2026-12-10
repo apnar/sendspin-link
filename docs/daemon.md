@@ -26,11 +26,16 @@ sendspin-link [options]
   -i INPUT      auto (default: optical or coax while plugged, else RCA), rca, optical or coax
   -t DBFS       signal-present threshold (default -50)
   -k STEP       volume points per knob step (default 2)
+  -w PORT       the settings page's port (default 80; 8080 on a PC build; 0: none)
+  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)
   -m            no mDNS announcement
   -H HOST       mDNS host name, Linux build (default echo-link: echo-link.local)
   -L            measure the analog round trip with the line out wired to the line in, then exit
   -v            info logging (-vv debug); info shows the Pairing PSK on first boot
 ```
+
+`-n`, `-i`, `-t` and `-k` are only defaults: `settings.conf` in the state folder, which the settings page writes,
+wins over them. The settings, the page and its API: [settings.md](settings.md).
 
 ## Output (`alsa_output.cpp`)
 
@@ -55,7 +60,8 @@ Card 0 PCM 2 (the CS8422's SRC output, 48 kHz stereo), read with raw ALSA ioctls
 audio policy maps no recording source to the Link's line input (stock Fire OS reaches it through Amazon's own
 routing in Java), so capture never went through Android, even in the Fire OS mode. Each period is stamped with
 its capture time from the driver's delay, less 1.445 ms for the ADC and the SRC. The RMS level drives the
-signal-present report (100 ms above `-t` = present, 3 s below = absent), which Music Assistant's plugin can use to
+signal-present report (100 ms above the threshold = present; below it for the silence setting, 3 s by default =
+absent), which Music Assistant's plugin can use to
 start the Live Input on its own.
 
 The input is chosen by the CS8422 (`-i`; `auto` follows the plug detects every second).

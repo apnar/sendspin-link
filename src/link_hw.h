@@ -40,11 +40,16 @@ public:
 
     void route_init();
     void set_volume(uint8_t volume, bool muted);       // any thread
+    // Settings (main loop): the RCA outputs at a fixed level (percent of the calibrated 100 %) instead of the
+    // player's volume; the player's 100 % played at max_pct (the headphones follow it, never fixed)
+    void set_output_options(bool line_fixed, int line_level_pct, int max_pct);
 
     // Main loop: the plug detects once a second; true when the input changed
-    void set_input_mode(InputMode m) { mode_ = m; }
+    void set_input_mode(InputMode m) { mode_ = m; next_poll_ = {}; }
+    void set_coax_first(bool c) { coax_first_ = c; next_poll_ = {}; }
     bool poll_input();
     Input input() const { return input_; }
+    bool headphones() const { return headphones_; }
     static const char* name(Input i);
 
     // Main loop, never blocking (leds_tick draws the frame due, every call): the volume on the white LEDs for 2 s;
@@ -55,6 +60,8 @@ public:
     void leds_connected();
     void leds_tick();
     void leds_off();
+    void set_led_brightness(int pct);          // the AW9120's global brightness, 0..100 % of its 255
+    void set_led_volume(bool on) { led_volume_ = on; }   // off: no volume bar (the flourishes still play)
 
     // Knob and button, read by a thread of their own; the main loop takes what came
     bool start_controls();
@@ -71,7 +78,11 @@ private:
     AlsaCtl ctl_;
     std::atomic<uint8_t> volume_{100};
     std::atomic<bool> muted_{false};
+    std::atomic<bool> line_fixed_{false};
+    std::atomic<int> line_level_{100}, max_volume_{100};
     bool headphones_ = false;
+    bool coax_first_ = false;
+    bool led_volume_ = true;
 
     InputMode mode_ = InputMode::AUTO;
     Input input_ = Input::RCA;

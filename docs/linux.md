@@ -46,9 +46,10 @@ What Android's init and daemons did that this device needs, in this order:
 2. **the hardware watchdog**: busybox `watchdog -t 10 -T 30 /dev/watchdog`. The bootloader arms it with a 30 s
    timeout and the MediaTek driver needs userspace kicks (the kernel logs `[WDK]: kick Ex WDT`); without this the
    Link resets half a minute after boot;
-3. host name, loopback, **Ethernet**: DHCP (`udhcpc`, which stays running and renews) or a static address from
-   `network.conf`;
-4. `ntpd` (the RTC's time is arbitrary; Sendspin keeps its own clock, this is for the logs), `syslogd` to
+3. `link-net up`: host name, loopback, **Ethernet** (DHCP with `udhcpc`, which stays running and renews, or a
+   static address from `network.conf`), `ntpd` (the RTC's time is arbitrary; Sendspin keeps its own clock, this is
+   for the logs);
+4. `syslogd` to
    `/run/messages` (this kernel has no SysV IPC, so busybox's ring-buffer mode fails), `klogd`;
 5. `dropbear` on port 22, keys only;
 6. after 30 s, if `eth0` has an address and the daemon runs: the failed-boot count back to 0, and a diagnostic dump
@@ -62,18 +63,12 @@ started (so the boot animation is seen), ends the animation, rotates its log at 
 
 At shutdown `link-down` stops the daemon, darkens the LEDs and syncs.
 
-## Settings: `/data/sendspin-linux/network.conf`
+## Settings
 
-A shell fragment, all optional:
-
-```sh
-NAME="Living Room Link"       # the name Music Assistant shows (default "Echo Link")
-HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link)
-ADDRESS=192.0.2.50/24         # a static address; without it: DHCP
-GATEWAY=192.0.2.1
-DNS=192.0.2.1                 # default: the gateway
-NTP="pool.ntp.org"            # time servers
-```
+Through the settings page at `http://<link>/`, or by hand: [settings.md](settings.md). Two files on userdata, so a
+new rootfs keeps them: `/data/local/sendspin-link/settings.conf` (the daemon's) and
+`/data/sendspin-linux/network.conf` (the network's, applied by `/usr/local/bin/link-net`). A network change made
+through the page reverts after 90 s unless confirmed from the new address.
 
 ## Access and updates
 

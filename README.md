@@ -37,6 +37,7 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | selected per Amazon's own code; **not tested yet** |
 | Volume knob, action button, LED ring | **work** |
+| Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, optional password |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Warm reboot back into our image | **no**: a reboot or crash comes back as stock Fire OS (see [boot-chain.md](docs/boot-chain.md#warm-resets)) |
 | Wi-Fi, Bluetooth | not done (the Link has Ethernet) |
@@ -98,6 +99,10 @@ Day to day, once installed:
   itself when it hears a signal; play it elsewhere by selecting it on another player or grouping.
 - **The knob** turns the Link's volume (clockwise is up) and shows it on the ring; **the button** plays and pauses
   whatever the Link's group is playing.
+- **Settings**: `http://echo-link.local/` (or its address): status, inputs, RCA outputs fixed or volume-controlled,
+  maximum and start-up volume, knob, button and lights, the network (changes revert unless confirmed), a password.
+  See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
+  Assistant's setting (the Link player's *Source autostart target*).
 - **SSH**: `ssh root@echo-link.local` with the key you built in. Restart the daemon with `killall sendspin-link`
   rather than rebooting (a reboot comes back as Fire OS).
 
@@ -134,12 +139,13 @@ for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.
 
 ```
 src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
-                        volume, inputs, LEDs, knob/button), mdns_responder (Linux), mdns_android + opensl_output
-                        (Fire OS), latency_probe (-L), host_audio.h (PC stand-ins)
+                        volume, inputs, LEDs, knob/button), settings (the settings files), web_ui + web_page.h
+                        (the settings page), mdns_responder (Linux), mdns_android + opensl_output (Fire OS),
+                        latency_probe (-L), host_audio.h (PC stand-ins)
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 linux/build-rootfs.sh   builds the Alpine root
-linux/overlay/          inittab, link-boot, link-down, the daemon's run script
+linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), the daemon's run script
 linux/regpeek/          a diagnostic kernel module (GPL-2.0): read/write one physical register
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline

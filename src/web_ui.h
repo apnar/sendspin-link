@@ -1,0 +1,56 @@
+// sendspin-link: the settings page, a small HTTP/1.0 server of its own (one thread, one connection at a time,
+// Connection: close).  The page (web_page.h) is one HTML file with its script inline; it talks to:
+//
+//   GET  /api/status            live state, JSON
+//   GET  /api/settings          the settings (the password only as set or not), the network's, what this build has
+//   GET  /api/log               the daemon's log, its last 64 kB
+//   POST /api/settings          form-encoded KEY=value pairs; applied at once, saved, JSON result
+//   POST /api/network           the same for the network: applied, reverted unless confirmed (link-net)
+//   POST /api/network/confirm
+//   POST /api/restart | /api/reboot
+//
+// Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS
+// preflight, which this server never grants, so another site open in a browser on the LAN cannot change
+// settings.  With a password set (web_password), every request needs HTTP Basic authentication (any user name).
+// Plain HTTP on the LAN: the password keeps out casual hands, not someone reading the network.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <thread>
+
+class WebUi {
+public:
+    struct Handlers {
+        std::function<std::string()> status_json;
+        std::function<std::string()> settings_json;
+        std::function<std::string()> log_text;
+        // form fields -> JSON result {"ok":..,"errors":..,...}
+        std::function<std::string(const std::map<std::string, std::string>&)> save_settings;
+        std::function<std::string(const std::map<std::string, std::string>&)> save_network;
+        std::function<std::string()> confirm_network;
+        std::function<std::string()> restart;
+        std::function<std::string()> reboot;
+        std::function<std::string()> password;   // empty: none
+    };
+
+    WebUi(uint16_t port, Handlers h) : port_(port), h_(std::move(h)) {}
+    ~WebUi();
+    WebUi(const WebUi&) = delete;
+    WebUi& operator=(const WebUi&) = delete;
+
+    bool start();
+
+private:
+    void run();
+    void serve(int fd);
+
+    uint16_t port_;
+    Handlers h_;
+    int listen_fd_ = -1;
+    std::thread thread_;
+    std::atomic<bool> run_{false};
+};

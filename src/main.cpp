@@ -7,13 +7,16 @@
 // Source plugin turning it into a Live Input; the input's level drives the signal-present report.  Controller
 // role: the action button plays and pauses; the knob sets this player's volume, shown on the white LEDs.
 // Discovery: _sendspin._tcp through Android's mdnsd (mdns_android), so the server dials our WebSocket; -s dials a
-// known server as well.
+// known server as well.  Settings: settings.conf in the state folder and, on Linux, network.conf, both
+// changed through the settings page the daemon serves itself (web_ui; docs/settings.md).
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
 
 #include "file_persistence_provider.h"
+#include "settings.h"
+#include "web_ui.h"
 // Targets (CMake SL_TARGET): android (the tethered Fire OS boot: SL_LINK_HW + __ANDROID__), link (Linux on the Link:
 // SL_LINK_HW, a static musl build), host (a PC: stand-ins for protocol tests against a real server)
 #ifdef SL_LINK_HW
@@ -32,7 +35,12 @@
 
 #include <getopt.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -43,6 +51,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <thread>
@@ -55,6 +64,11 @@ using namespace sendspin;
 
 static std::atomic<bool> g_quit{false};
 static void on_signal(int) { g_quit.store(true); }
+
+// Linux on the Link (not the tethered Fire OS boot, not a PC): the network is ours to set, init respawns us
+#if defined(SL_LINK_HW) && !defined(__ANDROID__)
+#define SL_LINUX 1
+#endif
 
 static int64_t mono_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -72,6 +86,8 @@ struct Player : PlayerRoleListener {
     std::function<void(uint8_t, bool)> volume;      // the volume and mute as they now are
     AudioFormat fmt{};
     bool open = false;
+    std::atomic<uint32_t> rate{0};                  // the stream's format, for the status page
+    std::atomic<uint8_t> bits{0};
     std::atomic<int64_t> last_audio_ms{0};
     std::atomic<uint8_t> vol{100};
     std::atomic<bool> muted{false};
@@ -80,6 +96,8 @@ struct Player : PlayerRoleListener {
         if (!open || format != fmt) {
             open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
             fmt = format;
+            rate.store(format.sample_rate);
+            bits.store(format.bits_per_sample);
             if (!open) return pcm.size();   // unplayable: drop rather than stall the sync task
         }
         if (!pcm.empty()) last_audio_ms.store(mono_ms());
@@ -128,6 +146,81 @@ static void volume_save(const std::string& path, uint8_t v) {
 int latency_probe(int verbose);   // latency_probe.cpp
 #endif
 
+// A command of the system's: in a session of its own, with none of our descriptors but stdio (a child left running,
+// link-net's trial, must not hold our sockets past a restart).  wait: its exit status; else at once (double fork,
+// init reaps it) and 0
+static int run_cmd(const std::vector<std::string>& args, bool wait) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        if (!wait && fork() != 0) _exit(0);
+        setsid();
+        for (int fd = 3; fd < 1024; fd++) close(fd);
+        std::vector<char*> av;
+        for (auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr);
+        signal(SIGPIPE, SIG_DFL);
+        execv(av[0], av.data());
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return wait ? (WIFEXITED(st) ? WEXITSTATUS(st) : -1) : 0;
+}
+
+static std::string read_tail(const std::string& path, size_t max) {
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return "(no log at " + path + ")\n";
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    long from = size > static_cast<long>(max) ? size - static_cast<long>(max) : 0;
+    fseek(f, from, SEEK_SET);
+    std::string out(static_cast<size_t>(size - from), '\0');
+    out.resize(fread(out.data(), 1, out.size(), f));
+    fclose(f);
+    if (from) if (size_t nl = out.find('\n'); nl != std::string::npos) out.erase(0, nl + 1);
+    return out;
+}
+
+static std::string ipv4_address() {
+    ifaddrs* ifs = nullptr;
+    std::string out;
+    if (getifaddrs(&ifs)) return out;
+    for (ifaddrs* i = ifs; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_UP)) continue;
+        char b[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr, b, sizeof b);
+        out = b;
+        break;
+    }
+    freeifaddrs(ifs);
+    return out;
+}
+
+static long uptime_s() {
+    FILE* f = fopen("/proc/uptime", "r");
+    double u = 0;
+    if (f) { if (fscanf(f, "%lf", &u) != 1) u = 0; fclose(f); }
+    return static_cast<long>(u);
+}
+
+// What the status page shows, copied by the main loop (the web thread only reads it)
+struct Status {
+    bool connected = false, synced = false, playing = false, muted = false, signal = false, streaming = false;
+    bool headphones = false;
+    uint32_t rate = 0;
+    uint8_t bits = 0, volume = 0;
+    float level = -120;
+    uint16_t delay_ms = 0;
+    std::string input = "-";
+};
+
+#ifdef SL_LINK_HW
+static constexpr unsigned DEFAULT_WEB_PORT = 80;
+#else
+static constexpr unsigned DEFAULT_WEB_PORT = 8080;   // a PC: no root needed
+#endif
+
 static void usage(const char* p) {
     fprintf(stderr,
             "usage: %s [options]\n"
@@ -143,23 +236,26 @@ static void usage(const char* p) {
             "  -i INPUT      auto (default: optical or coax when plugged, else RCA), rca, optical or coax\n"
             "  -t DBFS       signal-present threshold (default -50)\n"
             "  -k STEP       volume points per knob step (default 2)\n"
+            "  -w PORT       the settings page's port (default %u; 0: none)\n"
+            "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)\n"
+            "                (-n, -i, -t, -k: defaults; the state folder's settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
             "  -H HOST       mDNS host name, Linux build (default echo-link: echo-link.local)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
             "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n",
-            p, SendspinClientConfig::DEFAULT_SERVER_PORT);
+            p, SendspinClientConfig::DEFAULT_SERVER_PORT, DEFAULT_WEB_PORT);
 }
 
 int main(int argc, char** argv) {
     std::string name = "Echo Link", state = "/data/local/sendspin-link", server, output = "alsa", input = "auto",
-                mdns_host = "echo-link";
-    unsigned port = SendspinClientConfig::DEFAULT_SERVER_PORT;
+                mdns_host = "echo-link", netconf = "/data/sendspin-linux/network.conf";
+    unsigned port = SendspinClientConfig::DEFAULT_SERVER_PORT, web_port = DEFAULT_WEB_PORT;
     double latency_ms = -1;
     int capdev = 2, knob_step = 2;
     double threshold = -50.0;
     int verbose = 0;
     bool mdns = true, probe = false;
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:o:l:c:i:t:k:H:mLvh")) != -1;) {
+    for (int c; (c = getopt(argc, argv, "n:d:s:p:o:l:c:i:t:k:w:N:H:mLvh")) != -1;) {
         switch (c) {
             case 'n': name = optarg; break;
             case 'd': state = optarg; break;
@@ -171,6 +267,8 @@ int main(int argc, char** argv) {
             case 'i': input = optarg; break;
             case 't': threshold = atof(optarg); break;
             case 'k': knob_step = atoi(optarg); break;
+            case 'w': web_port = static_cast<unsigned>(atoi(optarg)); break;
+            case 'N': netconf = optarg; break;
             case 'm': mdns = false; break;
             case 'H': mdns_host = optarg; break;
             case 'L': probe = true; break;
@@ -194,6 +292,28 @@ int main(int argc, char** argv) {
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
     mkdir(state.c_str(), 0700);
+
+    // Settings: the command line's as defaults, then settings.conf (the page's)
+    const std::string settings_path = state + "/settings.conf";
+    Settings cfg;
+    {
+        std::map<std::string, std::string> d = {{"name", name}, {"input", input},
+                                                {"signal_threshold", std::to_string(static_cast<int>(threshold))},
+                                                {"knob_step", std::to_string(knob_step)}};
+        std::string err;
+        settings_apply(cfg, d, &err);
+        if (!err.empty()) fprintf(stderr, "options: %s", err.c_str());
+        settings_load(cfg, settings_path);
+    }
+    name = cfg.name;
+    if (!cfg.line_in) capdev = -1;
+#ifdef SL_LINUX
+    { NetworkSettings n; n.hostname = mdns_host; network_load(n, netconf); mdns_host = n.hostname; }
+#endif
+    std::mutex cfg_mu;                       // cfg, status: the main loop and the web thread
+    std::atomic<bool> cfg_changed{true};     // the main loop applies cfg (true: once at start)
+    std::atomic<int64_t> restart_at{0};      // mono_ms to exit at, for init to start us again (0: none)
+    Status status;
     // Warnings only by default: at INFO the library logs the Pairing PSK it provisions on first boot
     SendspinClient::set_log_level(verbose >= 2 ? LogLevel::DEBUG : verbose ? LogLevel::INFO : LogLevel::WARN);
     fprintf(stderr, "sendspin-link %s: \"%s\", state %s, port %u, output %s\n", SENDSPIN_LINK_VERSION, name.c_str(),
@@ -232,8 +352,15 @@ int main(int argc, char** argv) {
 #ifdef SL_LINK_HW
     LinkHw hw(verbose);
     hw.route_init();
-    hw.set_input_mode(input == "rca" ? LinkHw::InputMode::RCA : input == "optical" ? LinkHw::InputMode::OPTICAL
-                      : input == "coax" ? LinkHw::InputMode::COAX : LinkHw::InputMode::AUTO);
+    auto apply_hw = [&](const Settings& c) {
+        hw.set_input_mode(c.input == "rca" ? LinkHw::InputMode::RCA : c.input == "optical" ? LinkHw::InputMode::OPTICAL
+                          : c.input == "coax" ? LinkHw::InputMode::COAX : LinkHw::InputMode::AUTO);
+        hw.set_coax_first(c.auto_priority == "coax");
+        hw.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
+        hw.set_led_brightness(c.led_brightness);
+        hw.set_led_volume(c.led_volume);
+    };
+    apply_hw(cfg);
     hw.poll_input();
     std::unique_ptr<AlsaOutput> alsa;
 #ifdef __ANDROID__
@@ -277,7 +404,7 @@ int main(int argc, char** argv) {
         sc.bit_depth = 16;
         sc.codec = SendspinCodecFormat::FLAC;
         source = &client.add_source(sc);
-        cap = std::make_unique<AlsaCapture>(capdev, threshold, [source](const uint8_t* pcm, size_t len, int64_t t) {
+        cap = std::make_unique<AlsaCapture>(capdev, cfg.signal_threshold, [source](const uint8_t* pcm, size_t len, int64_t t) {
             source->write_audio(pcm, len, t);
         });
         source_listener.cap = cap.get();
@@ -316,10 +443,10 @@ int main(int argc, char** argv) {
     if (!hw.start_controls()) fprintf(stderr, "controls: none found\n");
 #else
     (void)mdns;
-    (void)knob_step;
 #endif
     const std::string vol_path = state + "/volume";
     uint8_t saved = volume_load(vol_path, 30);
+    if (cfg.startup_volume != "last") saved = static_cast<uint8_t>(atoi(cfg.startup_volume.c_str()));
     player_listener.vol.store(saved);
     player_listener.volume(saved, false);
     player.update_volume(saved);
@@ -328,6 +455,140 @@ int main(int argc, char** argv) {
 #endif
     auto vol_changed = std::chrono::steady_clock::time_point{};
     bool vol_dirty = false;
+
+    // The settings page
+    const bool has_hw =
+#ifdef SL_LINK_HW
+        true;
+#else
+        false;
+#endif
+    const bool has_net =
+#ifdef SL_LINUX
+        true;
+#else
+        false;
+#endif
+    WebUi::Handlers wh;
+    wh.password = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.web_password; };
+    wh.status_json = [&] {
+        Status st;
+        std::string nm;
+        { std::lock_guard<std::mutex> l(cfg_mu); st = status; nm = cfg.name; }
+        long pending = 0;
+#ifdef SL_LINUX
+        if (FILE* f = fopen("/run/link-net.pending", "r")) {
+            long end = 0;
+            if (fscanf(f, "%ld", &end) == 1) pending = end - uptime_s();
+            fclose(f);
+            if (pending < 0) pending = 0;
+        }
+#endif
+        char fmt[48] = "";
+        if (st.rate) snprintf(fmt, sizeof fmt, "%.1f kHz \u00b7 %u-bit", st.rate / 1000.0, st.bits);
+        char lvl[16];
+        snprintf(lvl, sizeof lvl, "%.1f", st.level);
+        std::string j = "{";
+        j += "\"version\":" + json_str(SENDSPIN_LINK_VERSION);
+        j += ",\"name\":" + json_str(nm);
+        j += ",\"hostname\":" + json_str(mdns_host);
+        j += ",\"ip\":" + json_str(ipv4_address());
+        j += ",\"uptime\":" + std::to_string(uptime_s());
+        j += std::string(",\"connected\":") + (st.connected ? "true" : "false");
+        j += std::string(",\"synced\":") + (st.synced ? "true" : "false");
+        j += std::string(",\"playing\":") + (st.playing ? "true" : "false");
+        j += ",\"format\":" + json_str(fmt);
+        j += ",\"volume\":" + std::to_string(st.volume);
+        j += std::string(",\"muted\":") + (st.muted ? "true" : "false");
+        j += ",\"input\":" + json_str(st.input);
+        j += std::string(",\"signal\":") + (st.signal ? "true" : "false");
+        j += std::string(",\"streaming\":") + (st.streaming ? "true" : "false");
+        j += std::string(",\"level\":") + lvl;
+        j += std::string(",\"headphones\":") + (st.headphones ? "true" : "false");
+        j += ",\"delay_ms\":" + std::to_string(st.delay_ms);
+        j += ",\"net_pending\":" + std::to_string(pending);
+        return j + "}";
+    };
+    wh.settings_json = [&] {
+        std::string j = "{\"settings\":{";
+        {
+            std::lock_guard<std::mutex> l(cfg_mu);
+            for (auto& [k, v] : settings_pairs(cfg)) {
+                if (k == "web_password") continue;    // never sent back
+                j += json_str(k) + ":" + json_str(v) + ",";
+            }
+            j += std::string("\"password_set\":") + (cfg.web_password.empty() ? "false" : "true");
+        }
+        j += "}";
+        if (has_net) {
+            NetworkSettings n;
+            network_load(n, netconf);
+            j += ",\"network\":{\"hostname\":" + json_str(n.hostname) + ",\"mode\":" +
+                 json_str(n.address.empty() ? "dhcp" : "static") + ",\"address\":" + json_str(n.address) +
+                 ",\"gateway\":" + json_str(n.gateway) + ",\"dns\":" + json_str(n.dns) + ",\"ntp\":" + json_str(n.ntp) + "}";
+        }
+        j += std::string(",\"caps\":{\"hw\":") + (has_hw ? "true" : "false") + ",\"network\":" + (has_net ? "true" : "false") + "}";
+        return j + "}";
+    };
+    wh.log_text = [&] { return read_tail(state + "/log", 65536); };
+    wh.save_settings = [&](const std::map<std::string, std::string>& form) {
+        std::lock_guard<std::mutex> l(cfg_mu);
+        Settings t = cfg;
+        std::string err;
+        auto changed = settings_apply(t, form, &err);
+        if (!err.empty()) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
+        bool restart = false;
+        for (auto& k : changed) restart |= Settings::needs_restart(k);
+        if (!changed.empty()) {
+            if (!settings_save(t, settings_path)) return std::string("{\"ok\":false,\"errors\":\"could not write settings.conf\"}");
+            cfg = t;
+            cfg_changed.store(true);
+            std::string list;
+            for (auto& k : changed) list += " " + k;
+            fprintf(stderr, "settings: changed%s\n", list.c_str());
+            if (restart) restart_at.store(mono_ms() + 500);
+        }
+        return std::string("{\"ok\":true,\"restart\":") + (restart ? "true" : "false") + "}";
+    };
+    wh.save_network = [&](const std::map<std::string, std::string>& form) -> std::string {
+        if (!has_net) return "{\"ok\":false,\"errors\":\"no network settings in this build\"}";
+        NetworkSettings n, before;
+        network_load(n, netconf);
+        before = n;
+        std::string err;
+        if (!network_apply(n, form, &err)) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
+        if (network_pairs(n) == network_pairs(before)) return "{\"ok\":true,\"unchanged\":true}";
+        if (access("/run/link-net.pending", F_OK) == 0)
+            return "{\"ok\":false,\"errors\":\"a change is already on trial: confirm it or wait for it to go back\"}";
+        const std::string tmp = netconf + ".new";
+        if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0644))
+            return "{\"ok\":false,\"errors\":\"could not write the network settings\"}";
+        fprintf(stderr, "network: trying %s\n", n.address.empty() ? "DHCP" : n.address.c_str());
+        run_cmd({"/usr/local/bin/link-net", "apply", tmp}, false);
+        std::string host = n.address.empty() ? n.hostname + ".local" : n.address.substr(0, n.address.find('/'));
+        std::string url = "http://" + host + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
+        return "{\"ok\":true,\"url\":" + json_str(url) + ",\"confirm_within\":90,\"dhcp\":" +
+               (n.address.empty() ? "true" : "false") + "}";
+    };
+    wh.confirm_network = [&]() -> std::string {
+        if (!has_net) return "{\"ok\":false}";
+        int rc = run_cmd({"/usr/local/bin/link-net", "confirm"}, true);
+        return std::string("{\"ok\":") + (rc == 0 ? "true" : "false") + "}";
+    };
+    wh.restart = [&] { restart_at.store(mono_ms() + 300); return std::string("{\"ok\":true}"); };
+    wh.reboot = [&]() -> std::string {
+        if (!has_net) return "{\"ok\":false}";
+        fprintf(stderr, "reboot: asked from the settings page\n");
+        run_cmd({"/sbin/reboot"}, false);
+        return "{\"ok\":true}";
+    };
+    std::unique_ptr<WebUi> web;
+    if (web_port) {
+        web = std::make_unique<WebUi>(static_cast<uint16_t>(web_port), wh);
+        if (!web->start()) web.reset();
+    }
+    auto next_status = std::chrono::steady_clock::time_point{};
+    auto next_host_check = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (!server.empty()) client.connect_to(server);
     if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
 
@@ -335,10 +596,60 @@ int main(int argc, char** argv) {
     auto last_log = std::chrono::steady_clock::now();
     while (!g_quit.load()) {
         client.loop();
+        if (int64_t at = restart_at.load(); at && mono_ms() >= at) {
+            fprintf(stderr, "restarting for new settings\n");
+            break;
+        }
+        int knob_step_now = 2;
+        std::string button_now = "play_pause";
+        {
+            std::lock_guard<std::mutex> l(cfg_mu);
+            knob_step_now = cfg.knob_step;
+            button_now = cfg.button;
+            if (cfg_changed.exchange(false)) {
+#ifdef SL_LINK_HW
+                apply_hw(cfg);
+#endif
+                if (cap) { cap->set_threshold(cfg.signal_threshold); cap->set_absent_hold_ms(cfg.signal_hold * 1000u); }
+            }
+            if (auto now = std::chrono::steady_clock::now(); now >= next_status) {
+                next_status = now + std::chrono::milliseconds(250);
+                status.connected = client.is_connected();
+                status.synced = client.is_time_synced();
+                status.playing = player_listener.playing();
+                status.rate = status.playing ? player_listener.rate.load() : 0;
+                status.bits = player_listener.bits.load();
+                status.volume = player_listener.vol.load();
+                status.muted = player_listener.muted.load();
+                status.delay_ms = player.get_output_delay_ms();
+                if (cap) { status.signal = cap->signal_present(); status.level = cap->level_dbfs(); status.streaming = cap->streaming(); }
+#ifdef SL_LINK_HW
+                status.input = cap ? LinkHw::name(hw.input()) : "off";
+                status.headphones = hw.headphones();
+#endif
+            }
+        }
+#ifdef SL_LINUX
+        // The host name changed (a network change confirmed, or reverted back): start again, for the mDNS name
+        if (auto now = std::chrono::steady_clock::now(); now >= next_host_check) {
+            next_host_check = now + std::chrono::seconds(5);
+            if (access("/run/link-net.pending", F_OK) != 0) {
+                NetworkSettings n;
+                n.hostname = mdns_host;
+                network_load(n, netconf);
+                if (n.hostname != mdns_host) {
+                    fprintf(stderr, "network: host name now %s, restarting\n", n.hostname.c_str());
+                    break;
+                }
+            }
+        }
+#else
+        (void)next_host_check;
+#endif
 #ifdef SL_LINK_HW
         if (hw.poll_input() && verbose) fprintf(stderr, "input: now %s\n", LinkHw::name(hw.input()));
         if (int d = hw.take_knob()) {
-            int v = static_cast<int>(player_listener.vol.load()) + d * knob_step;
+            int v = static_cast<int>(player_listener.vol.load()) + d * knob_step_now;
             v = v < 0 ? 0 : v > 100 ? 100 : v;
             player_listener.vol.store(static_cast<uint8_t>(v));
             player_listener.volume(static_cast<uint8_t>(v), player_listener.muted.load());
@@ -355,9 +666,17 @@ int main(int argc, char** argv) {
             if (linked) hw.leds_connected();
         }
         for (int n = hw.take_presses(); n > 0; n--) {
-            bool pause = player_listener.playing();
-            controller.send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
-            fprintf(stderr, "button: %s\n", pause ? "pause" : "play");
+            if (button_now == "mute") {
+                bool m = !player_listener.muted.load();
+                player_listener.muted.store(m);
+                player_listener.volume(player_listener.vol.load(), m);
+                player.update_muted(m);
+                fprintf(stderr, "button: %s\n", m ? "mute" : "unmute");
+            } else if (button_now == "play_pause") {
+                bool pause = player_listener.playing();
+                controller.send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
+                fprintf(stderr, "button: %s\n", pause ? "pause" : "play");
+            }
         }
         hw.leds_tick();
 #else
@@ -387,6 +706,7 @@ int main(int argc, char** argv) {
     }
 
     fprintf(stderr, "stopping\n");
+    web.reset();
     if (cap) cap->stop();
     client.stop();
 #ifdef SL_LINK_HW

@@ -68,9 +68,23 @@ void LinkHw::route_init() {
     ctl_.set_bool("MRG BT O02 Switch", true);
     ctl_.set_int("CS42526 ADC Gain", {23});
     apply_volume();
-    // The white LEDs are scaled by the AW9120's global brightness, 0 until Amazon's LED HAL sets it (ledcontroller,
-    // stopped in the tethered boot); 100 as ledcontroller leaves it
-    if (FILE* f = std::fopen("/sys/class/leds/aw9120_led/brightness", "w")) { std::fputs("100", f); std::fclose(f); }
+}
+
+void LinkHw::set_led_brightness(int pct) {
+    // The white LEDs are scaled by the AW9120's global brightness (0..255), 0 until Amazon's LED HAL sets it
+    // (ledcontroller, stopped in the tethered boot; it leaves 100, the settings' default 40 %)
+    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    if (FILE* f = std::fopen("/sys/class/leds/aw9120_led/brightness", "w")) {
+        std::fprintf(f, "%d", (pct * 255 + 50) / 100);
+        std::fclose(f);
+    }
+}
+
+void LinkHw::set_output_options(bool line_fixed, int line_level_pct, int max_pct) {
+    line_fixed_.store(line_fixed);
+    line_level_.store(line_level_pct < 0 ? 0 : line_level_pct > 100 ? 100 : line_level_pct);
+    max_volume_.store(max_pct < 1 ? 1 : max_pct > 100 ? 100 : max_pct);
+    apply_volume();
 }
 
 void LinkHw::set_volume(uint8_t volume, bool muted) {
@@ -79,20 +93,27 @@ void LinkHw::set_volume(uint8_t volume, bool muted) {
     apply_volume();
 }
 
+namespace {
+// A volume in percent as the DAC's attenuator setting.  40 log10: 50 % = -12 dB, 25 % = -24 dB, 10 % = -40 dB,
+// 1 % = -80 dB (a line output's usual taper; refine with a measured curve).  0 % is the DAC's mute (0)
+long aout_value(double pct) {
+    if (pct <= 0) return 0;
+    double db = 40.0 * std::log10(pct / 100.0);
+    long value = AOUT_CAL - std::lround(-db * 2.0);
+    return value < 1 ? 1 : value;
+}
+}  // namespace
+
 void LinkHw::apply_volume() {
-    // 40 log10: 50 % = -12 dB, 25 % = -24 dB, 10 % = -40 dB, 1 % = -80 dB (a line output's usual taper; refine
-    // with a measured curve)
-    uint8_t v = volume_.load();
-    long value = 0;
-    if (!muted_.load() && v > 0) {
-        double db = 40.0 * std::log10(v / 100.0);
-        long steps = std::lround(-db * 2.0);
-        value = AOUT_CAL - steps;
-        if (value < 1) value = 1;
-    }
-    ctl_.set_int("CS42526 Volume Control AOUT1", {value});
-    ctl_.set_int("CS42526 Volume Control AOUT3", {value});
-    ctl_.set_int("CS42526 Volume Control AOUT2", {headphones_ ? value : 0L});
+    // The player's volume, scaled to the maximum setting; muted is 0 whatever the scale
+    double v = muted_.load() ? 0.0 : volume_.load() * max_volume_.load() / 100.0;
+    long player = aout_value(v);
+    // AOUT1 and AOUT3: the line outputs (the RCA jacks; which of the two pairs is which is not yet known, both
+    // follow), fixed at their own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
+    long line = line_fixed_.load() ? aout_value(line_level_.load()) : player;
+    ctl_.set_int("CS42526 Volume Control AOUT1", {line});
+    ctl_.set_int("CS42526 Volume Control AOUT3", {line});
+    ctl_.set_int("CS42526 Volume Control AOUT2", {headphones_ ? player : 0L});
 }
 
 const char* LinkHw::name(Input i) {
@@ -120,10 +141,16 @@ bool LinkHw::poll_input() {
         case InputMode::RCA: want = Input::RCA; break;
         case InputMode::OPTICAL: want = Input::OPTICAL; break;
         case InputMode::COAX: want = Input::COAX; break;
-        case InputMode::AUTO:
-            if (read_flag("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged")) want = Input::OPTICAL;
-            else if (read_flag("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged")) want = Input::COAX;
+        case InputMode::AUTO: {
+            // A plugged digital input before the RCA jacks (which have no plug detection); both plugged: the
+            // priority setting's first
+            bool opt = read_flag("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged");
+            bool coax = read_flag("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged");
+            if (opt && coax) want = coax_first_ ? Input::COAX : Input::OPTICAL;
+            else if (opt) want = Input::OPTICAL;
+            else if (coax) want = Input::COAX;
             break;
+        }
     }
     if (input_set_ && want == input_) return false;
     apply_input(want);
@@ -188,6 +215,10 @@ void LinkHw::leds_play(Anim a) {
 
 void LinkHw::leds_volume(uint8_t volume, bool now) {
     anim_volume_ = volume;
+    if (!led_volume_) {   // no bar: dark instead, but not over a running flourish
+        if (now || (anim_ != Anim::READY && anim_ != Anim::CONNECTED)) leds_off();
+        return;
+    }
     if (!now && (anim_ == Anim::READY || anim_ == Anim::CONNECTED)) return;   // "ready" ends on the volume anyway
     leds_play(Anim::VOLUME);
 }

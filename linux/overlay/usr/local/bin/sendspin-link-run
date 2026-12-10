@@ -12,7 +12,7 @@ pkill link-leds 2>/dev/null
 L=$S/log
 [ -f $L ] && [ $(stat -c %s $L) -gt 1048576 ] && mv $L $L.1
 echo "=== start (Linux) $(date)" >> $L
-# The name Music Assistant shows and the mDNS host: /data/sendspin-linux/network.conf (NAME=, HOSTNAME=)
+# The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
 NAME="Echo Link" HOSTNAME=echo-link
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
 exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S >> $L 2>&1

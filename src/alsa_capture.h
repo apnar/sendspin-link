@@ -23,9 +23,9 @@ class AlsaCapture {
 public:
     using SinkFn = std::function<void(const uint8_t* pcm, size_t len, int64_t capture_us)>;
 
-    AlsaCapture(int device, double threshold_dbfs, SinkFn sink)
-        : device_(device), sink_(std::move(sink)),
-          threshold_ms_(32768.0 * 32768.0 * std::pow(10.0, threshold_dbfs / 10.0)) {}
+    AlsaCapture(int device, double threshold_dbfs, SinkFn sink) : device_(device), sink_(std::move(sink)) {
+        set_threshold(threshold_dbfs);
+    }
     ~AlsaCapture() { stop(); }
     AlsaCapture(const AlsaCapture&) = delete;
     AlsaCapture& operator=(const AlsaCapture&) = delete;
@@ -33,6 +33,10 @@ public:
     bool start();
     void stop();
     void set_streaming(bool on) { streaming_.store(on, std::memory_order_relaxed); }
+    // Settings, any thread: the signal-present threshold, and how long below it before the signal counts as gone
+    void set_threshold(double dbfs) { threshold_ms_.store(32768.0 * 32768.0 * std::pow(10.0, dbfs / 10.0)); }
+    void set_absent_hold_ms(uint32_t ms) { absent_hold_ms_.store(ms); }
+    bool streaming() const { return streaming_.load(std::memory_order_relaxed); }
     bool signal_present() const { return present_.load(std::memory_order_relaxed); }
     float level_dbfs() const { return level_.load(std::memory_order_relaxed); }
 
@@ -53,11 +57,11 @@ private:
     static constexpr uint32_t PERIOD_FRAMES = RATE / 50;   // 20 ms
     static constexpr uint32_t PERIODS = 8;                 // 160 ms of slack before an overrun
     static constexpr uint32_t PRESENT_HOLD_MS = 100;       // above the threshold this long: present
-    static constexpr uint32_t ABSENT_HOLD_MS = 3000;       // below it this long: absent (gaps between tracks)
 
     int device_;
     SinkFn sink_;
-    double threshold_ms_;   // threshold as a mean square of int16 samples
+    std::atomic<double> threshold_ms_{0};          // threshold as a mean square of int16 samples
+    std::atomic<uint32_t> absent_hold_ms_{3000};   // below it this long: absent (default: gaps between tracks)
 
     int fd_ = -1;
     std::thread thread_;
