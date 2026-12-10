@@ -196,6 +196,13 @@ up() {
     fi
     IF=$(wanted)
     if [ "$IF" = wlan0 ] && ! wifi_load; then echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; fi
+    # the regulatory country, when it changed while the driver was loaded (mainline kernel; at load wifi_load sets it)
+    if [ -e /sys/class/net/wlan0 ]; then
+        case "$(uname -r)" in 4.4.*) ;; *)
+            cur=$(iw reg get 2>/dev/null | sed -n 's/^country \([A-Z0-9][A-Z0-9]\):.*/\1/p' | head -1)
+            [ "$cur" = "${WIFI_COUNTRY:-US}" ] || iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null ;;
+        esac
+    fi
     pkill -x udhcpc 2>/dev/null
     wpa_stop
     for i in eth0 wlan0; do

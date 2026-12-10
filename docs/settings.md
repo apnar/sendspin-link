@@ -20,7 +20,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 ## The page
 
 - **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
-  volume, the selected input and its signal level, whether the input is streaming, headphones, sync delay, uptime.
+  volume, the selected input and its signal level, whether the input is streaming, headphones, the connection (on
+  Wi-Fi: network, WPA2 or WPA3, signal), the SoC temperature (mainline kernel), sync delay, uptime, the kernel.
 - **Player**: the name Music Assistant shows (saving restarts the daemon); the volume at start (the last one, or a
   fixed level); a **maximum volume**: the player's 100 % plays at this level on the variable outputs.
 - **Inputs**: line-in streaming on or off (off: the source role is not offered at all; restarts the daemon); the
@@ -29,18 +30,20 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   gone (raise it for records: the gap between tracks, turning the record over).
 - **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
   volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
-  always follow the volume; optical and coax always carry the stream unattenuated.
+  always follow the volume and are silent while nothing is plugged in; optical and coax always carry the stream
+  unattenuated.
 - **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
   brightness; whether a volume change shows on the ring.
 - **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
-  scan of what is in range, the password, and *Test Wi-Fi*), host name (also the mDNS name), DHCP or a static address,
-  gateway, DNS, time servers. See *Wi-Fi* below.
+  scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
+  or a static address, gateway, DNS, time servers. See *Wi-Fi* below.
   Changes are tried first; see below.
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
 - **Password**: optional, see *Security*.
-- **Maintenance**: the daemon's log, restart the daemon, reboot the Link (the page warns that without a permanent
-  unlock a reboot comes back as stock Fire OS).
+- **Maintenance**: the daemon's log, restart the daemon, reboot the Link. On the mainline kernel a reboot restarts
+  straight back into sendspin-link through kexec (about 10 s); on Amazon's kernel the page warns that, without a
+  permanent unlock, it comes back as stock Fire OS.
 
 Everything except the name and line-in on/off applies at once, without interrupting playback.
 
@@ -83,8 +86,8 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
 
-**`/data/sendspin-linux/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key), read by `link-net up` at
-boot:
+**`/data/sendspin-linux/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key and passphrase), read by
+`link-net up` at boot:
 
 ```sh
 HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link)
@@ -95,6 +98,8 @@ NTP="pool.ntp.org"            # time servers
 CONNECTION=auto               # auto (default): Ethernet while its cable has link, else Wi-Fi; or ethernet, wifi
 WIFI_SSID=6d792d6e6574        # the Wi-Fi network's name, hex (any bytes, nothing to quote)
 WIFI_PSK=<64 hex digits>      # WPA2's key derived from the passphrase; empty: an open network
+WIFI_PASS=<hex>               # the passphrase, hex (WPA3/SAE needs it); without it WPA2 only
+WIFI_COUNTRY=US               # regulatory country (ISO 3166): channels and power allowed (mainline kernel)
 ```
 
 ## Wi-Fi
@@ -121,7 +126,11 @@ system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([li
   password is entered again.
 - Like every network change, a new Wi-Fi setting is tried for 90 s and goes back unless confirmed from the address
   it ends up on.
-- The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal.
+- **Wi-Fi country**: two letters (ISO 3166), default US. The mainline kernel's driver scans no channel until it is
+  set (it hears the regulatory domain only when it changes after the driver loads), so link-net sets it after
+  loading the driver, and again when it changes.
+- The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal (the page also WPA2 or
+  WPA3).
 
 ## Time
 

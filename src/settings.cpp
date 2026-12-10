@@ -354,6 +354,12 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
         } else if (k == "connection") {
             if (v != "auto" && v != "ethernet" && v != "wifi") err += "connection: auto, ethernet or wifi\n";
             else t.connection = v;
+        } else if (k == "wifi_country") {
+            std::string c;
+            for (char ch : v) c += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            if (c.size() != 2 || !std::isupper(static_cast<unsigned char>(c[0])) || !std::isupper(static_cast<unsigned char>(c[1])))
+                err += "wifi_country: two letters (ISO 3166), such as US or DE\n";
+            else t.wifi_country = c;
         } else if (k == "wifi_ssid" || k == "wifi_password" || k == "wifi_open") {
             // after the loop: the key depends on the name, and the fields come in any order
         } else {
@@ -413,6 +419,7 @@ std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSett
         kv.push_back({"WIFI_PSK", n.wifi_psk});
         if (!n.wifi_pass.empty()) kv.push_back({"WIFI_PASS", hex_encode(n.wifi_pass)});
     }
+    kv.push_back({"WIFI_COUNTRY", n.wifi_country});
     return kv;
 }
 
@@ -429,6 +436,9 @@ void network_load(NetworkSettings& n, const std::string& path) {
         if (hex_decode(it->second, &ssid) && wifi_ssid_ok(ssid)) n.wifi_ssid = ssid;
     }
     if (auto it = kv.find("WIFI_PSK"); it != kv.end() && it->second.size() == 64 && !n.wifi_ssid.empty()) n.wifi_psk = it->second;
+    if (auto it = kv.find("WIFI_COUNTRY"); it != kv.end() && it->second.size() == 2 &&
+        std::isupper(static_cast<unsigned char>(it->second[0])) && std::isupper(static_cast<unsigned char>(it->second[1])))
+        n.wifi_country = it->second;
     if (auto it = kv.find("WIFI_PASS"); it != kv.end() && !n.wifi_psk.empty()) {
         std::string pass;
         if (hex_decode(it->second, &pass) && wifi_pass_ok(pass)) n.wifi_pass = pass;

@@ -36,6 +36,7 @@
 #endif
 
 #include <cmath>
+#include <sys/utsname.h>
 #include <getopt.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -278,6 +279,20 @@ static float soc_temp() {
     fclose(f);
     return ok ? static_cast<float>(mc) / 1000.0f : NAN;
 }
+// The security of the Wi-Fi connection in use (wpa_supplicant's key management): WPA3, WPA2 or Open
+static std::string wifi_security() {
+    FILE* p = popen("wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null", "r");
+    if (!p) return "";
+    char line[256];
+    std::string km;
+    while (fgets(line, sizeof line, p))
+        if (!strncmp(line, "key_mgmt=", 9)) { km = line + 9; while (!km.empty() && (km.back() == '\n' || km.back() == '\r')) km.pop_back(); }
+    pclose(p);
+    if (km.empty()) return "";
+    if (km.rfind("SAE", 0) == 0 || km.find("SAE") != std::string::npos) return "WPA3";
+    if (km == "NONE") return "Open";
+    return "WPA2";
+}
 static int wifi_signal() {
     FILE* f = fopen("/proc/net/wireless", "r");
     if (!f) {
@@ -469,6 +484,7 @@ struct Status {
     std::string iface;           // eth0, wlan0 ("" where link-net does not run)
     int wifi_signal = 0;         // dBm while on Wi-Fi
     float soc_temp = NAN;        // °C (mainline kernel)
+    std::string wifi_security;   // WPA3, WPA2, Open while on Wi-Fi
     std::string clock_source;    // "Home Assistant", "NTP" ("" off Linux)
     int64_t clock_set = 0;       // when Home Assistant last set it (Unix time), 0: not yet
 };
@@ -1000,7 +1016,8 @@ int main(int argc, char** argv) {
         if (st.iface == "wlan0") {
             NetworkSettings n;
             network_load(n, netconf);
-            j += ",\"wifi_ssid\":" + json_str(n.wifi_ssid) + ",\"wifi_signal\":" + std::to_string(st.wifi_signal);
+            j += ",\"wifi_ssid\":" + json_str(n.wifi_ssid) + ",\"wifi_signal\":" + std::to_string(st.wifi_signal) +
+                 ",\"wifi_security\":" + json_str(st.wifi_security);
         }
         j += std::string(",\"ha_api\":") + (api ? "true" : "false");
         if (api) {
@@ -1029,9 +1046,16 @@ int main(int argc, char** argv) {
                  ",\"gateway\":" + json_str(n.gateway) + ",\"dns\":" + json_str(n.dns) + ",\"ntp\":" + json_str(n.ntp) +
                  ",\"connection\":" + json_str(n.connection) + ",\"wifi_ssid\":" + json_str(n.wifi_ssid) +
                  ",\"wifi_saved\":" + (n.wifi_ssid.empty() ? "false" : "true") +
-                 ",\"wifi_open\":" + (!n.wifi_ssid.empty() && n.wifi_psk.empty() ? "true" : "false") + "}";
+                 ",\"wifi_open\":" + (!n.wifi_ssid.empty() && n.wifi_psk.empty() ? "true" : "false") +
+                 ",\"wifi_wpa3\":" + (n.wifi_pass.empty() ? "false" : "true") +
+                 ",\"wifi_country\":" + json_str(n.wifi_country) + "}";
         }
-        j += std::string(",\"caps\":{\"hw\":") + (has_hw ? "true" : "false") + ",\"network\":" + (has_net ? "true" : "false") + "}";
+        // a reboot comes back into Linux where the kernel has kexec and link-down can use it (mainline kernel)
+        bool reboot_returns = access("/sys/kernel/kexec_loaded", F_OK) == 0 && access("/data/sendspin-linux/mainline/kexec", X_OK) == 0;
+        struct utsname un {};
+        uname(&un);
+        j += std::string(",\"caps\":{\"hw\":") + (has_hw ? "true" : "false") + ",\"network\":" + (has_net ? "true" : "false") +
+             ",\"reboot_returns\":" + (reboot_returns ? "true" : "false") + ",\"kernel\":" + json_str(un.release) + "}";
         return j + "}";
     };
     wh.log_text = [&] { return read_tail(state + "/log", 65536); };
@@ -1179,7 +1203,16 @@ int main(int argc, char** argv) {
 #ifdef SL_LINUX
                 { std::lock_guard<std::mutex> tl(time_mu); status.clock_source = clock_by_ha ? "Home Assistant" : "NTP"; }
                 status.iface = net_iface();
-                status.wifi_signal = status.iface == "wlan0" ? wifi_signal() : 0;
+                // the signal and the security fork iw and wpa_cli: every 5 s, not with each 250 ms status
+                static auto wifi_read_at = std::chrono::steady_clock::time_point{};
+                static std::string wifi_iface_was;
+                if (status.iface != "wlan0") { status.wifi_signal = 0; status.wifi_security.clear(); }
+                else if (wifi_iface_was != "wlan0" || now - wifi_read_at >= std::chrono::seconds(5)) {
+                    status.wifi_signal = wifi_signal();
+                    status.wifi_security = wifi_security();
+                    wifi_read_at = now;
+                }
+                wifi_iface_was = status.iface;
                 status.soc_temp = soc_temp();
 #endif
             }

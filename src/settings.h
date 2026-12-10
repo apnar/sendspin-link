@@ -48,6 +48,7 @@ struct NetworkSettings {
     std::string wifi_psk;                  // WPA2's 256-bit key, 64 hex digits; empty: an open network
     std::string wifi_pass;                 // the passphrase (kept hex in the file): WPA3's SAE needs it; empty when
                                            // a 64-digit key was given or for a network saved before WPA3
+    std::string wifi_country = "US";       // regulatory country, ISO 3166 alpha-2: the channels and power allowed
 };
 
 // WPA2's key from a passphrase (IEEE 802.11i: PBKDF2-HMAC-SHA1, the SSID as salt, 4096 rounds, 256 bits), as

@@ -111,7 +111,7 @@ a { color:var(--accent); }
 <section class="hw">
   <h2>Outputs</h2>
   <p class="note">Optical and coaxial outputs always carry the stream unchanged (no volume applied). The headphone
-  jack always follows the volume.</p>
+  jack always follows the volume, and is silent while nothing is plugged into it.</p>
   <form data-api="/api/settings">
     <div class="row"><label for="line_out">RCA outputs</label>
       <div><select id="line_out" name="line_out"><option value="variable">Volume-controlled</option><option value="fixed">Fixed line level</option></select>
@@ -160,10 +160,13 @@ a { color:var(--accent); }
         <div id="wifi-list" class="hidden" style="margin-top:6px"></div>
         <div class="help">WPA2, WPA3 or open. Leave it empty for no Wi-Fi.</div></div></div>
     <div class="row"><label for="wifi_open">Security</label>
-      <div><select id="wifi_open" name="wifi_open"><option value="off">Password (WPA2)</option><option value="on">Open network</option></select></div></div>
+      <div><select id="wifi_open" name="wifi_open"><option value="off">Password (WPA2 / WPA3)</option><option value="on">Open network</option></select></div></div>
     <div class="row" id="wifi-pw-row"><label for="wifi_password">Wi-Fi password</label>
       <div><input type="password" id="wifi_password" name="wifi_password" maxlength="64" autocomplete="new-password">
-        <div class="help">Only a key derived from it is stored, never the password itself.</div></div></div>
+        <div class="help">Kept on the Link only (WPA3 needs the password itself; WPA2 a key derived from it).</div></div></div>
+    <div class="row"><label for="wifi_country">Wi-Fi country</label>
+      <div><input type="text" id="wifi_country" name="wifi_country" maxlength="2" style="max-width:70px;text-transform:uppercase" autocomplete="off">
+      <div class="help">Two letters (ISO 3166, such as US or DE): which channels and transmit power the Wi-Fi may use.</div></div></div>
     <div class="row"><label>Check</label>
       <div><button type="button" class="plain" id="wifi-test">Test Wi-Fi</button> <span class="msg" id="wifi-test-msg"></span>
         <div class="help">Joins the network beside the connection in use and asks for an address, without switching over.</div></div></div>
@@ -282,7 +285,8 @@ async function loadSettings() {
     for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el && typeof v === "string") el.value = v; }
     $("#wifi_open").value = d.network.wifi_open ? "on" : "off";
     $("#wifi_password").value = "";
-    $("#wifi_password").placeholder = d.network.wifi_saved && !d.network.wifi_open ? "saved: leave empty to keep it" : "";
+    $("#wifi_password").placeholder = !d.network.wifi_saved || d.network.wifi_open ? "" :
+      d.network.wifi_wpa3 ? "saved: leave empty to keep it" : "saved for WPA2 only: enter it again for WPA3";
   }
   syncShown();
 }
@@ -306,10 +310,12 @@ async function loadStatus() {
     h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
-    "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
+    "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_security ? " \u00b7 " + esc(d.wifi_security) : "") +
+    (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
   if (d.soc_temp !== undefined) h += stat("SoC temperature", d.soc_temp.toFixed(0) + " \u00b0C");
   h += stat("Sync delay", d.delay_ms + " ms");
   h += stat("Up", dur(d.uptime));
+  if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
@@ -416,8 +422,11 @@ $("#restart-btn").addEventListener("click", async () => {
   try { await post("/api/restart", {}); msg(m, "Restarting…", "warn"); waitBack(m); } catch (e) { msg(m, e.message, "err"); }
 });
 $("#reboot-btn").addEventListener("click", async () => {
-  if (!confirm("Reboot the Link?\n\nWithout a permanent unlock it comes back as stock Alexa: the tethered boot " +
-               "(a short press of the action button while powering it on) is needed to get back to sendspin-link.")) return;
+  if (!confirm(caps.reboot_returns ?
+      "Reboot the Link?\n\nIt restarts straight back into sendspin-link (about 10 s). Only a power cut needs the " +
+      "tethered boot again." :
+      "Reboot the Link?\n\nWithout a permanent unlock it comes back as stock Alexa: the tethered boot " +
+      "(a short press of the action button while powering it on) is needed to get back to sendspin-link.")) return;
   const m = $("#maint-msg");
   try { await post("/api/reboot", {}); msg(m, "Rebooting.", "warn"); } catch (e) { msg(m, e.message, "err"); }
 });
