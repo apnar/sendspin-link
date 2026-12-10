@@ -169,6 +169,9 @@ cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIM
 pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendspin-link
 ```
 
+The parsers that take network input (the settings page, the ESPHome API, mDNS, the settings forms) have libFuzzer
+harnesses in `fuzz/`, and the daemon has a clang-tidy configuration: [docs/daemon.md](docs/daemon.md#checks).
+
 ## Repository layout
 
 ```
@@ -187,6 +190,7 @@ boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tests/                  esphome_api_test.py: the ESPHome API against aioesphomeapi
+fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms), seeds, run.sh
 docs/                   everything found
 ```
 

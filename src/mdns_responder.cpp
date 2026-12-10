@@ -206,7 +206,6 @@ void MdnsResponder::run() {
     int announces_left = 0;
     auto next_announce = clock::now();
     auto back_at = clock::now();
-    const std::string host = lower(host_) + ".local";
     while (run_.load()) {
         auto now = clock::now();
         if (now >= next_check) {          // the address, every 5 s: announce a new one (twice, RFC 6762 8.3)
@@ -272,42 +271,51 @@ void MdnsResponder::run() {
         socklen_t flen = sizeof from;
         ssize_t n = recvfrom(fd_, buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&from), &flen);
         if (n < 12 || !addr_) continue;
-        uint16_t flags = static_cast<uint16_t>(buf[2] << 8 | buf[3]), qd = static_cast<uint16_t>(buf[4] << 8 | buf[5]);
-        if (flags & 0x8000) continue;                 // a response, not a query
-        std::vector<Rec> answers, extra;
-        auto want = [](std::vector<Rec>& v, Rec r) { for (auto& x : v) if (x == r) return; v.push_back(r); };
-        bool unicast = ntohs(from.sin_port) != 5353;  // a one-shot resolver: answer it directly, its id echoed
-        std::lock_guard<std::mutex> l(mu_);
-        size_t off = 12;
-        for (unsigned q = 0; q < qd && q < 32; q++) {
-            std::string name;
-            if (!read_name(buf, static_cast<size_t>(n), off, name) || off + 4 > static_cast<size_t>(n)) break;
-            uint16_t type = static_cast<uint16_t>(buf[off] << 8 | buf[off + 1]);
-            uint16_t qclass = static_cast<uint16_t>(buf[off + 2] << 8 | buf[off + 3]);
-            off += 4;
-            if (qclass & 0x8000) unicast = true;      // QU
-            bool any = type == T_ANY;
-            if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
-            for (int i = 0; i < static_cast<int>(services_.size()); i++) {
-                if (i == withdrawn_) continue;
-                std::string st = lower(services_[i].type) + ".local", inst = lower(services_[i].instance) + "." + st;
-                if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
-                else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});
-                else if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});
-                else if (name == inst && (type == T_TXT || any)) want(answers, {K_TXT, i});
-            }
-        }
-        if (answers.empty()) continue;
-        for (auto& r : std::vector<Rec>(answers)) {
-            if (r.kind == K_PTR) { want(extra, {K_SRV, r.svc}); want(extra, {K_TXT, r.svc}); want(extra, {K_A, -1}); }
-            if (r.kind == K_SRV) want(extra, {K_A, -1});
-        }
-        std::vector<Rec> add;
-        for (auto& r : extra) { bool dup = false; for (auto& a : answers) dup |= a == r; if (!dup) add.push_back(r); }
-        uint16_t id = unicast ? static_cast<uint16_t>(buf[0] << 8 | buf[1]) : 0;
-        auto pkt = packet(answers, add, TTL, id);
+        bool unicast = false;
+        auto pkt = reply(buf, static_cast<size_t>(n), ntohs(from.sin_port) == 5353, &unicast);
+        if (pkt.empty()) continue;
         if (unicast) send(pkt, &from, flen);
         else send(pkt, nullptr, 0);
     }
     announce(0);   // goodbye
+}
+
+std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast_out) {
+    if (n < 12) return {};
+    const std::string host = lower(host_) + ".local";
+    uint16_t flags = static_cast<uint16_t>(buf[2] << 8 | buf[3]), qd = static_cast<uint16_t>(buf[4] << 8 | buf[5]);
+    if (flags & 0x8000) return {};                // a response, not a query
+    std::vector<Rec> answers, extra;
+    auto want = [](std::vector<Rec>& v, Rec r) { for (auto& x : v) if (x == r) return; v.push_back(r); };
+    bool unicast = !from_mdns_port;               // a one-shot resolver: answer it directly, its id echoed
+    std::lock_guard<std::mutex> l(mu_);
+    size_t off = 12;
+    for (unsigned q = 0; q < qd && q < 32; q++) {
+        std::string name;
+        if (!read_name(buf, n, off, name) || off + 4 > n) break;
+        uint16_t type = static_cast<uint16_t>(buf[off] << 8 | buf[off + 1]);
+        uint16_t qclass = static_cast<uint16_t>(buf[off + 2] << 8 | buf[off + 3]);
+        off += 4;
+        if (qclass & 0x8000) unicast = true;      // QU
+        bool any = type == T_ANY;
+        if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
+        for (int i = 0; i < static_cast<int>(services_.size()); i++) {
+            if (i == withdrawn_) continue;
+            std::string st = lower(services_[i].type) + ".local", inst = lower(services_[i].instance) + "." + st;
+            if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
+            else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});
+            else if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});
+            else if (name == inst && (type == T_TXT || any)) want(answers, {K_TXT, i});
+        }
+    }
+    if (answers.empty()) return {};
+    for (auto& r : std::vector<Rec>(answers)) {
+        if (r.kind == K_PTR) { want(extra, {K_SRV, r.svc}); want(extra, {K_TXT, r.svc}); want(extra, {K_A, -1}); }
+        if (r.kind == K_SRV) want(extra, {K_A, -1});
+    }
+    std::vector<Rec> add;
+    for (auto& r : extra) { bool dup = false; for (auto& a : answers) dup |= a == r; if (!dup) add.push_back(r); }
+    uint16_t id = unicast ? static_cast<uint16_t>(buf[0] << 8 | buf[1]) : 0;
+    if (unicast_out) *unicast_out = unicast;
+    return packet(answers, add, TTL, id);
 }

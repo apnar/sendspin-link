@@ -1,0 +1,1 @@
+hostname=echo-link-2&mode=static&address=10.0.0.5/24&gateway=10.0.0.1&dns=10.0.0.1&ntp=pool.ntp.org 10.0.0.1&connection=wifi&wifi_country=de&wifi_ssid=my net&wifi_password=passphrase1

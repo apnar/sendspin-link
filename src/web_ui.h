@@ -49,6 +49,7 @@ public:
     WebUi& operator=(const WebUi&) = delete;
 
     bool start();
+    void serve_fd(int fd) { serve(fd); }    // one request on a connected socket, as run() does (fuzz harness)
 
 private:
     void run();

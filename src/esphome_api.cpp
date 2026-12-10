@@ -169,6 +169,8 @@ long read_frame(int fd, uint8_t* buf) {
 
 struct EsphomeApi::Client {
     int fd = -1;
+    bool established = false;   // handshake done (Noise) or a first message read (plaintext): under mu_
+    int64_t since = 0;          // accepted at (now_ms)
     bool states = false;        // subscribed to states
     bool enc = false;           // Noise frames
     bool keyed = false;         // with the device key (not the zero PSK of adoption)
@@ -301,19 +303,30 @@ void EsphomeApi::accept_run() {
         if (fd < 0) continue;
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        // Home Assistant pings every 20 s or so: a link silent for 90 s is gone
-        timeval tv{90, 0};
+        // until the handshake (or a first plaintext message) a client has 10 s; then 90 s (Home Assistant pings
+        // every 20 s or so: a link silent for 90 s is gone).  See serve()
+        timeval tv{10, 0};
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         timeval stv{10, 0};
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
         auto c = std::make_shared<Client>();
         c->fd = fd;
+        c->since = now_ms();
         {
             std::lock_guard<std::mutex> l(mu_);
             if (static_cast<int>(clients_.size()) >= MAX_CLIENTS) {
-                std::fprintf(stderr, "esphome: client refused, %d connected already\n", MAX_CLIENTS);
-                ::close(fd);
-                continue;
+                // full: the oldest connection that never got through its handshake makes room (its thread sees the
+                // socket shut and leaves), so connections left silent cannot keep Home Assistant out
+                std::shared_ptr<Client> old;
+                for (auto& x : clients_)
+                    if (!x->established && x->fd >= 0 && (!old || x->since < old->since)) old = x;
+                if (!old) {
+                    std::fprintf(stderr, "esphome: client refused, %d connected already\n", MAX_CLIENTS);
+                    ::close(fd);
+                    continue;
+                }
+                std::fprintf(stderr, "esphome: all %d connections in use, dropping one that never finished its handshake\n", MAX_CLIENTS);
+                ::shutdown(old->fd, SHUT_RDWR);
             }
             clients_.push_back(c);
         }
@@ -321,12 +334,19 @@ void EsphomeApi::accept_run() {
     }
 }
 
+void EsphomeApi::serve_fd(int fd) {
+    auto c = std::make_shared<Client>();
+    c->fd = fd;
+    { std::lock_guard<std::mutex> l(mu_); key_load(); clients_.push_back(c); }   // (start() is not called here)
+    serve(c);        // closes fd
+}
+
 // Client hello (ignored), handshake message 1, our server hello and message 2.  With a key only that key gets in;
 // without one only the all-zero PSK, which is what Home Assistant adopts with.  True: encrypted from here on
 bool EsphomeApi::handshake(Client& c) {
-    static uint8_t buf[65536];   // (one handshake at a time: the readers hold hs_mu below)
-    static std::mutex hs_mu;
-    std::lock_guard<std::mutex> hl(hs_mu);
+    // (no lock across these reads: a client that stalls here must not hold up anyone else's handshake)
+    std::vector<uint8_t> bufv(65536);
+    uint8_t* buf = bufv.data();
     uint8_t pre = 0;
     long n;
     if (read_frame(c.fd, buf) < 0 || !read_full(c.fd, &pre, 1) || pre != 1 || (n = read_frame(c.fd, buf)) < 1 || buf[0] != 0)
@@ -722,6 +742,13 @@ void EsphomeApi::serve(std::shared_ptr<Client> cp) {
             type = static_cast<unsigned>(t64);
             if (len && !read_full(c.fd, pt.data(), len)) break;
             msg = pt.data();
+        }
+        if (first) {
+            // through the handshake (or a first plaintext message): the long timeout, and no longer evictable
+            timeval tv{90, 0};
+            setsockopt(c.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+            std::lock_guard<std::mutex> l(mu_);
+            c.established = true;
         }
         if (!handle(c, type, msg, len)) break;
     }

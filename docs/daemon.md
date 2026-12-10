@@ -142,3 +142,47 @@ $ZIG objcopy --strip-all build-link/sendspin-link build-link/sendspin-link.strip
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host
 ```
 
+
+## Checks
+
+Everything that reads from the network is fuzzed, and the whole daemon goes through clang-tidy (clang 18 or later,
+with its sanitizer runtimes; zig's clang has neither).
+
+```sh
+# the ESPHome API as Home Assistant drives it (aioesphomeapi), against the PC build
+pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendspin-link
+
+# libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
+cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings
+fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
+
+# clang-tidy (.clang-tidy), from a native build of the Link target for its compile database
+cmake -S . -B build-tidy -DSL_TARGET=link -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-tidy
+clang-tidy -p build-tidy src/*.cpp
+```
+
+| Harness | Input | Checked beyond the sanitizers |
+|---|---|---|
+| `fuzz_http` | raw HTTP requests to the settings page's server, with and without a password | |
+| `fuzz_esphome` | raw connections to the ESPHome API: plaintext frames and every message handler (no key yet), or the Noise handshake (with a key) | |
+| `fuzz_mdns` | received mDNS packets | every answer is a well-formed response |
+| `fuzz_settings` | settings and network forms, every byte | each saved file reads back to the same settings; nothing bound for `network.conf` (sourced by shell) holds a shell metacharacter |
+
+Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What they found (2026-12-10):
+
+- **`parse_int` accepted a value without digits** (`"\0" "29"`: strtol stopped at the NUL, which looked like the
+  end), so the settings page could store a value the file loader then rejected. It now needs the whole string,
+  and a digit.
+- clang-tidy: **the ESPHome handshake held one lock across its socket reads**, so a client that stalled after its
+  first byte held up every other handshake for up to 90 s, and four such connections locked Home Assistant out.
+  A connection now has 10 s to finish its handshake (90 s after), handshakes share nothing, and when all four
+  slots are taken the oldest connection that never finished its handshake makes room
+  (`tests/esphome_api_test.py` 3b).
+- By reading: a request with no header lines made the HTTP server's header loop start at a wrapped index
+  (`npos + 2`) and read the request line as a header. Harmless, fixed.
+
+Left as they are: `cert-err33-c` (unchecked `fprintf`), musl's `strerror` (thread-safe there), `atoi` on the command
+line, `setenv("TZ")` from the time handler (a theoretical race with another thread reading the time zone).

@@ -1,0 +1,15 @@
+# libFuzzer harnesses (clang): cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+# then fuzz/run.sh.  Each harness is built with AddressSanitizer and UndefinedBehaviorSanitizer.
+set(SL_FUZZ_FLAGS -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
+function(sl_fuzzer name)
+    add_executable(${name} ${ARGN})
+    target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    target_compile_options(${name} PRIVATE ${SL_FUZZ_FLAGS})
+    target_link_options(${name} PRIVATE ${SL_FUZZ_FLAGS})
+endfunction()
+sl_fuzzer(fuzz_http fuzz_http.cpp ${CMAKE_SOURCE_DIR}/src/web_ui.cpp)
+sl_fuzzer(fuzz_esphome fuzz_esphome.cpp ${CMAKE_SOURCE_DIR}/src/esphome_api.cpp)
+target_link_libraries(fuzz_esphome PRIVATE noise_c)
+sl_fuzzer(fuzz_mdns fuzz_mdns.cpp ${CMAKE_SOURCE_DIR}/src/mdns_responder.cpp)
+sl_fuzzer(fuzz_settings fuzz_settings.cpp ${CMAKE_SOURCE_DIR}/src/settings.cpp)

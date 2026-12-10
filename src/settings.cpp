@@ -24,7 +24,8 @@ bool parse_int(const std::string& v, int lo, int hi, int* out) {
     if (v.empty() || v.size() > 6) return false;
     char* end = nullptr;
     long x = std::strtol(v.c_str(), &end, 10);
-    if (*end || x < lo || x > hi) return false;
+    // the whole string, and at least a digit: strtol stops at an embedded NUL (from a form) as at the end
+    if (end == v.c_str() || end != v.c_str() + v.size() || x < lo || x > hi) return false;
     *out = static_cast<int>(x);
     return true;
 }

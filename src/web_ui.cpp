@@ -166,6 +166,7 @@ void WebUi::serve(int fd) {
     std::string head = req.substr(0, head_end), body = req.substr(head_end + 4);
 
     size_t eol = head.find("\r\n");
+    if (eol == std::string::npos) eol = head.size();   // a request line and no headers (eol + 2 must not wrap)
     std::string line = head.substr(0, eol);
     size_t sp1 = line.find(' '), sp2 = line.find(' ', sp1 + 1);
     if (sp1 == std::string::npos || sp2 == std::string::npos) { respond(fd, 400, "text/plain", "bad request\n"); return; }

@@ -1,0 +1,18 @@
+# clang-tidy for sendspin-link's own sources: clang-tidy -p build-tidy src/*.cpp (see docs/daemon.md, Checks)
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  cert-err33-c,
+  cert-err34-c,
+  cert-flp30-c,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-redundant-expression,
+  misc-misleading-identifier,
+  performance-*,
+  -performance-enum-size,
+  -performance-avoid-endl
+HeaderFilterRegex: 'src/.*'

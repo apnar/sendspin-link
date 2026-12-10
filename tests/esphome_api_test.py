@@ -113,6 +113,26 @@ async def main(state):
     states = {}
     enc.subscribe_states(lambda s: states.__setitem__(s.key, s))
     check(await wait_for(lambda: by["line_in_streaming"].key in states), "keyed: states arrive")
+    # 3b. connections left silent mid-handshake (anyone on the LAN can open them) neither hold up nor lock out
+    #     Home Assistant: four of them fill every slot, a keyed client still gets in, the established one stays
+    stalled = []
+    for _ in range(4):
+        r, w = await asyncio.open_connection("127.0.0.1", PORT)
+        w.write(b"\x01")                    # the start of a Noise frame, then nothing
+        await w.drain()
+        stalled.append(w)
+    await asyncio.sleep(0.3)
+    late = APIClient("127.0.0.1", PORT, None, noise_psk=key.decode())
+    try:
+        await asyncio.wait_for(late.connect(login=True), 5)
+        check((await late.device_info()).name != "", "keyed client gets in past four stalled connections")
+        await late.disconnect()
+    except Exception as e:
+        print("   ", type(e).__name__, e)
+        check(False, "keyed client gets in past four stalled connections")
+    check((await enc.device_info()).name != "", "the established connection was not dropped")
+    for w in stalled:
+        w.close()
     # 4. Home Assistant deletes the device: an empty key
     check(await asyncio.wait_for(enc.noise_encryption_set_key(b""), 5) is True, "empty key accepted from the keyed link")
     await enc.disconnect()

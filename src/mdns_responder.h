@@ -42,6 +42,11 @@ public:
     static constexpr int WITHDRAW_S = 15;
     bool start();
 
+    // The answer to one received packet (empty: none), and whether it goes back to the sender only.  The run thread's,
+    // public for the fuzz harness; set_address_for_test gives it the address it answers with.
+    std::vector<uint8_t> reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast);
+    void set_address_for_test(uint32_t addr) { addr_ = addr; }
+
 private:
     enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM };
     struct Rec { Kind kind; int svc; bool operator==(const Rec& o) const { return kind == o.kind && svc == o.svc; } };

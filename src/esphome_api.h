@@ -91,6 +91,8 @@ public:
     // The entity list changed: ESPHome has no message for that, so the links close and Home Assistant lists again
     void relist();
 
+    void serve_fd(int fd);          // one connection on a connected socket, as the accept thread does (fuzz harness)
+
     bool has_key();
     bool forget_key();              // the settings page: Home Assistant adopts the device again
     int connected();
