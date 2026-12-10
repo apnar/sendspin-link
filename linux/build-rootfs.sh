@@ -31,7 +31,7 @@ openssl dgst -sha256 -verify $K -signature $D/apk-static/sbin/apk.static.SIGN.RS
 printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' $ALPINE $ALPINE > $R/etc/apk/repositories
 # --no-scripts: they would run armv7 binaries here; these packages need none
 $D/apk-static/sbin/apk.static --root $R --arch armv7 --keys-dir $R/etc/apk/keys --no-scripts --update-cache add $PACKAGES
-cp -a $H/overlay/. $R/
+cp -a --remove-destination $H/overlay/. $R/   # replaces busybox symlinks (sbin/reboot) instead of writing through them
 install -d -m 700 $R/root/.ssh
 install -m 600 "$SSH_KEY" $R/root/.ssh/authorized_keys
 install -m 755 $H/../build-link/sendspin-link.stripped $R/usr/local/bin/sendspin-link

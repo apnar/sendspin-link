@@ -75,8 +75,10 @@ wifi_files() {
 
 # ... and loaded once
 wifi_load() {
-    wifi_files || return 1
     [ -e /sys/class/net/wlan0 ] && return 0
+    # Amazon's module is built for their 4.4 kernel only (the mainline kernel refuses it): fail at once
+    case "$(uname -r)" in 4.4.*) ;; *) echo "wifi: no driver for kernel $(uname -r)" >&2; return 1 ;; esac
+    wifi_files || return 1
     mkdir -p /lib/firmware
     for f in $W/firmware/*; do ln -sf "$f" /lib/firmware/; done
     # not in the first seconds after boot (techo5-dot waits until 15 s up on the same chip)
@@ -110,6 +112,11 @@ up() {
     echo "$HOSTNAME" > /run/hostname
     ip link set lo up
     ip link set eth0 up                       # star-eth, built into Amazon's kernel; up for its carrier too
+    # a cable needs ~2-3 s to negotiate after the port comes up: in auto mode with Wi-Fi set, wait for its
+    # carrier (up to 5 s) before choosing, or a boot with the cable in picks Wi-Fi
+    if [ "$CONNECTION" = auto ] && [ -n "$WIFI_SSID" ]; then
+        i=0; while [ $i -lt 25 ] && [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do sleep 0.2; i=$((i + 1)); done
+    fi
     IF=$(wanted)
     if [ "$IF" = wlan0 ] && ! wifi_load; then echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; fi
     pkill -x udhcpc 2>/dev/null

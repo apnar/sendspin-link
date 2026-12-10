@@ -1,0 +1,5 @@
+#!/bin/sh
+# reboot: marks the shutdown as a restart (busybox init runs the same ::shutdown script for reboot, halt and
+# poweroff), so link-down can restart through kexec when the kernel allows it; then the ordinary reboot
+touch /run/link-reboot
+exec /bin/busybox reboot "$@"

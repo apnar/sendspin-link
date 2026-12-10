@@ -1,0 +1,26 @@
+#!/bin/sh
+# link-kexec-load: load the boot image in swdl (what a tethered cold boot runs) for a kexec restart, so that a
+# software reboot comes back into Linux instead of the bootloader, which boots stock Fire OS without the tether.
+# Needs a kernel with kexec (the mainline kernel; Amazon's 4.4 has none) and a static aarch64 kexec. Exits 1
+# if either is missing or the image is not one of ours; the caller then reboots the ordinary way.
+KEXEC=/data/sendspin-linux/mainline/kexec
+[ -e /sys/kernel/kexec_loaded ] && [ -x $KEXEC ] || exit 1
+P=$(grep -l '^PARTNAME=swdl$' /sys/class/block/*/uevent 2>/dev/null | head -1)
+[ -n "$P" ] || exit 1
+DEV=/dev/$(basename "$(dirname "$P")")
+W=/run/kexec; rm -rf $W; mkdir -p $W
+u32() { od -An -tu4 -j "$1" -N4 "$DEV" | tr -d ' '; }
+[ "$(head -c 8 "$DEV")" = "ANDROID!" ] || exit 1
+ksz=$(u32 8); rsz=$(u32 16); page=$(u32 36)
+[ "$page" -ge 2048 ] 2>/dev/null || exit 1
+kpages=$(( (ksz + page - 1) / page ))
+# the kernel: a 512-byte MediaTek header, then Image.gz with the DTB appended (gunzip stops at the end of the
+# gzip member and complains about the DTB after it); the running DTB, which lk filled in, is reused
+dd if="$DEV" bs="$page" skip=1 count="$kpages" 2>/dev/null | tail -c +513 | head -c $((ksz - 512)) \
+    | gunzip -c > $W/Image 2>/dev/null
+dd if="$DEV" bs="$page" skip=$((1 + kpages)) count=$(( (rsz + page - 1) / page )) 2>/dev/null \
+    | head -c "$rsz" > $W/initramfs.cpio.gz
+[ "$(od -An -tx4 -j 56 -N4 $W/Image | tr -d ' ')" = "644d5241" ] || { echo "link-kexec-load: no arm64 Image in swdl" >&2; exit 1; }
+cp $KEXEC $W/kexec       # /data is unmounted before the jump: link-down runs this copy
+$KEXEC -c -l $W/Image --initrd=$W/initramfs.cpio.gz --reuse-cmdline 2>&1 | grep -v -e kcore -e page_offset
+[ "$(cat /sys/kernel/kexec_loaded)" = 1 ]
