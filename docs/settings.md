@@ -21,7 +21,11 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 
 - **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
   volume, the selected input and its signal level, whether the input is streaming, headphones, the connection (on
-  Wi-Fi: network, WPA2 or WPA3, signal), the SoC temperature (mainline kernel), sync delay, uptime, the kernel.
+  Wi-Fi: network, WPA2 or WPA3, signal), sync delay, uptime, the kernel.
+- **System** (mainline kernel; read-only, nothing to set): the CPU speed now with its range and governor, the CPU
+  supply voltage (the RT5738) with the range it may use, the SoC temperature with the point where the CPUs slow down
+  (85 °C) and where the kernel switches the Link off (115 °C), whether thermal throttling is active and the speed
+  it allows, and the load average. Read from sysfs only when the page asks (every 2 s).
 - **Player**: the name Music Assistant shows (saving restarts the daemon); the volume at start (the last one, or a
   fixed level); a **maximum volume**: the player's 100 % plays at this level on the variable outputs.
 - **Inputs**: line-in streaming on or off (off: the source role is not offered at all; restarts the daemon); the

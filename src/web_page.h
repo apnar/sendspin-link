@@ -63,6 +63,13 @@ a { color:var(--accent); }
   <div class="grid" id="status"></div>
 </section>
 
+<section id="system-sec" class="hidden">
+  <h2>System</h2>
+  <p class="note">Read-only. The CPU speed and its supply voltage follow the load; the CPUs slow down by themselves
+  when the chip gets hot, and the kernel switches the Link off before it could be damaged.</p>
+  <div class="grid" id="system"></div>
+</section>
+
 <section>
   <h2>Player</h2>
   <p class="note">Where the line-in plays when its signal appears, and the sync delay, are set in Music Assistant
@@ -291,6 +298,27 @@ async function loadSettings() {
   syncShown();
 }
 
+function mhz(khz) { return Math.round(khz / 1000) + " MHz"; }
+function volts(uv) { return (uv / 1e6).toFixed(2) + " V"; }
+function renderSystem(s, temp) {
+  $("#system-sec").classList.toggle("hidden", !s);
+  if (!s) return;
+  const sub = t => ` <span style="color:var(--mute)">${t}</span>`;
+  let h = stat("CPU speed", mhz(s.cpu_khz) + sub(`range ${mhz(s.cpu_min_khz)}\u2013${mhz(s.cpu_max_khz)}, ${esc(s.governor)}`));
+  if (s.vproc_uv > 0)
+    h += stat("CPU voltage", volts(s.vproc_uv) + sub(`allowed ${volts(s.vproc_min_uv)}\u2013${volts(s.vproc_max_uv)}`));
+  if (temp !== undefined)
+    h += stat("SoC temperature", temp.toFixed(1) + " \u00b0C" +
+      sub((s.throttle_mc ? `slows down at ${s.throttle_mc / 1000} \u00b0C` : "") +
+          (s.critical_mc ? `, switches off at ${s.critical_mc / 1000} \u00b0C` : "")));
+  const capped = s.cap_khz > 0 && s.cap_khz < s.cpu_max_khz;
+  if (s.cooling_state !== undefined || capped)
+    h += stat("Thermal throttling", s.cooling_state > 0 || capped ?
+      `<span class="dot off"></span>Active: limited to ${mhz(s.cap_khz)}` + (s.cooling_state > 0 ? sub(`step ${s.cooling_state} of ${s.cooling_max}`) : "") :
+      `<span class="dot on"></span>None` + sub(`up to ${mhz(s.cpu_max_khz)} allowed`));
+  if (s.load !== undefined) h += stat("Load", s.load.toFixed(2) + sub("average of the last minute, 4 cores"));
+  $("#system").innerHTML = h;
+}
 function stat(k, v) { return `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`; }
 function dot(on, yes, no) { return `<span class="dot ${on ? "on" : "off"}"></span>${esc(on ? yes : no)}`; }
 function dur(s) { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; }
@@ -312,11 +340,11 @@ async function loadStatus() {
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
     "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_security ? " \u00b7 " + esc(d.wifi_security) : "") +
     (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
-  if (d.soc_temp !== undefined) h += stat("SoC temperature", d.soc_temp.toFixed(0) + " \u00b0C");
   h += stat("Sync delay", d.delay_ms + " ms");
   h += stat("Up", dur(d.uptime));
   if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;
+  renderSystem(d.system, d.soc_temp);
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
     $("#clock-now").textContent = d.clock_text;
