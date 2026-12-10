@@ -148,6 +148,25 @@ a { color:var(--accent); }
     <div class="row"><label for="hostname">Host name</label>
       <div><input type="text" id="hostname" name="hostname" maxlength="63">
       <div class="help">Also its mDNS name: <span id="mdns-name"></span></div></div></div>
+    <div class="row"><label for="connection">Connection</label>
+      <div><select id="connection" name="connection">
+        <option value="auto">Automatic (Ethernet when plugged in)</option>
+        <option value="ethernet">Ethernet only</option><option value="wifi">Wi-Fi only</option></select>
+      <div class="help">Automatic uses Ethernet while its cable is plugged in and Wi-Fi otherwise, switching within
+      seconds. The address settings below are the connection's in use.</div></div></div>
+    <div class="row"><label for="wifi_ssid">Wi-Fi network</label>
+      <div><input type="text" id="wifi_ssid" name="wifi_ssid" maxlength="32" autocomplete="off">
+        <button type="button" class="plain" id="wifi-scan" style="margin-left:6px">Scan</button>
+        <div id="wifi-list" class="hidden" style="margin-top:6px"></div>
+        <div class="help">WPA2 or open (WPA3-only networks are not supported yet). Leave it empty for no Wi-Fi.</div></div></div>
+    <div class="row"><label for="wifi_open">Security</label>
+      <div><select id="wifi_open" name="wifi_open"><option value="off">Password (WPA2)</option><option value="on">Open network</option></select></div></div>
+    <div class="row" id="wifi-pw-row"><label for="wifi_password">Wi-Fi password</label>
+      <div><input type="password" id="wifi_password" name="wifi_password" maxlength="64" autocomplete="new-password">
+        <div class="help">Only a key derived from it is stored, never the password itself.</div></div></div>
+    <div class="row"><label>Check</label>
+      <div><button type="button" class="plain" id="wifi-test">Test Wi-Fi</button> <span class="msg" id="wifi-test-msg"></span>
+        <div class="help">Joins the network beside the connection in use and asks for an address, without switching over.</div></div></div>
     <div class="row"><label for="mode">Address</label>
       <div><select id="mode" name="mode"><option value="dhcp">Automatic (DHCP)</option><option value="static">Static</option></select></div></div>
     <div class="static-only">
@@ -221,6 +240,7 @@ function syncShown() {
   $("#level-row").classList.toggle("hidden", $("#line_out").value !== "fixed");
   $("#prio-row").classList.toggle("hidden", $("#input").value !== "auto");
   $$(".static-only").forEach(e => e.classList.toggle("hidden", $("#mode").value !== "static"));
+  $("#wifi-pw-row").classList.toggle("hidden", $("#wifi_open").value === "on");
   const fixed = $("#startup_volume_mode").value === "fixed";
   $("#startup_volume_n").classList.toggle("hidden", !fixed);
   $("#startup_volume_pct").classList.toggle("hidden", !fixed);
@@ -240,7 +260,12 @@ async function loadSettings() {
   if (sv !== "last") $("#startup_volume_n").value = sv;
   $("#web_password").value = "";
   $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
-  if (d.network) for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el) el.value = v; }
+  if (d.network) {
+    for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el && typeof v === "string") el.value = v; }
+    $("#wifi_open").value = d.network.wifi_open ? "on" : "off";
+    $("#wifi_password").value = "";
+    $("#wifi_password").placeholder = d.network.wifi_saved && !d.network.wifi_open ? "saved: leave empty to keep it" : "";
+  }
   syncShown();
 }
 
@@ -262,6 +287,8 @@ async function loadStatus() {
     h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS</span>`);
     h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }
+  if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
+    "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
   h += stat("Sync delay", d.delay_ms + " ms");
   h += stat("Up", dur(d.uptime));
   $("#status").innerHTML = h;
@@ -314,6 +341,38 @@ async function waitBack(m) {
 $("#confirm-btn").addEventListener("click", async () => {
   try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
   catch (e) { alert("Not confirmed: " + e.message); }
+});
+$("#wifi-scan").addEventListener("click", async () => {
+  const box = $("#wifi-list"), b = $("#wifi-scan");
+  b.disabled = true; b.textContent = "Scanning\u2026";
+  try {
+    const d = await (await fetch("/api/wifi/scan")).json();
+    box.innerHTML = "";
+    if (!d.networks || !d.networks.length) box.textContent = d.errors || "No networks found.";
+    for (const n of d.networks || []) {
+      const r = document.createElement("button");
+      r.type = "button"; r.className = "plain";
+      r.style.cssText = "display:block;margin:3px 0;text-align:left;width:100%;max-width:320px";
+      r.textContent = n.ssid + "   " + n.signal + " dBm \u00b7 " + (n.freq >= 5000 ? "5" : "2.4") + " GHz \u00b7 " +
+                      (n.security === "open" ? "open" : n.security.toUpperCase());
+      r.addEventListener("click", () => {
+        $("#wifi_ssid").value = n.ssid; $("#wifi_open").value = n.security === "open" ? "on" : "off";
+        box.classList.add("hidden"); syncShown(); $("#wifi_password").focus();
+      });
+      box.appendChild(r);
+    }
+    box.classList.remove("hidden");
+  } catch (e) { box.textContent = "Scan failed: " + e.message; box.classList.remove("hidden"); }
+  b.disabled = false; b.textContent = "Scan";
+});
+$("#wifi-test").addEventListener("click", async () => {
+  const m = $("#wifi-test-msg");
+  msg(m, "Testing\u2026 (up to a minute)");
+  try {
+    const r = await post("/api/wifi/test", { wifi_ssid: $("#wifi_ssid").value, wifi_password: $("#wifi_password").value,
+                                            wifi_open: $("#wifi_open").value });
+    msg(m, r.ok ? "Works: " + r.text : "Not working: " + r.text, r.ok ? "ok" : "err");
+  } catch (e) { msg(m, e.message, "err"); }
 });
 $("#ha-forget").addEventListener("click", async () => {
   if (!confirm("Forget Home Assistant's key?\n\nHome Assistant's current connection stops working until the Link is " +

@@ -15,7 +15,7 @@ Nothing in this document needed Amazon's framework to be running.
 | Awinic **AW9120** | LED driver: the action button's RGB and the ten white LEDs around the knob | I²C `2-002d` |
 | Richtek RT5738 | a regulator | I²C `1-0057` |
 | `star-eth` | Ethernet, built into the kernel | `eth0` |
-| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO) | Amazon's out-of-tree modules; not used here |
+| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO, `037a:7668`) | Wi-Fi on Amazon's out-of-tree driver ([linux.md](linux.md#wi-fi)); Bluetooth not used |
 
 ## eMMC partitions (GPT on `mmcblk0`, A/B)
 

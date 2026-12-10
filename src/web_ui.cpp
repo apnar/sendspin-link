@@ -202,6 +202,7 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
+        else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
         else if (path == "/favicon.ico") respond(fd, 204, "text/plain", "");
         else respond(fd, 404, "text/plain", "not found\n");
         return;
@@ -226,5 +227,6 @@ void WebUi::serve(int fd) {
     else if (path == "/api/restart") respond(fd, 200, "application/json", h_.restart());
     else if (path == "/api/reboot") respond(fd, 200, "application/json", h_.reboot());
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
+    else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
     else respond(fd, 404, "text/plain", "not found\n");
 }

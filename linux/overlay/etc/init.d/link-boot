@@ -20,17 +20,19 @@ echo "link-boot $(cat /proc/uptime)"
 # 30 s timeout (/proc/wdk: "enabled timeout 1 30"); first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
-# The network: /data/sendspin-linux/network.conf (DHCP without one), changed through the settings page
+# The network: /data/sendspin-linux/network.conf (DHCP on Ethernet without one), changed through the settings
+# page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up
+link-net watch >> /run/link-net.log 2>&1 &
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (no SysV shm in this kernel: -C fails)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 
-# Healthy: the network and the daemon up after 30 s -> stage0's failed-boot count back to 0 (three failed Linux
+# Healthy: an address (Ethernet's or Wi-Fi's) and the daemon up after 30 s -> stage0's failed-boot count back to 0 (three failed Linux
 # boots in a row and stage0 boots the rooted Fire OS instead, with adb); the boot's log into swdl + 28 MiB, where a
 # BROM session reads it (tools/brom-swdl-log.py) whatever became of the network
 (
     sleep 30
-    if ip addr show eth0 | grep -q "inet " && pidof sendspin-link > /dev/null; then
+    if ip -4 addr show scope global | grep -q "inet " && pidof sendspin-link > /dev/null; then
         echo 0 > /data/sendspin-linux/boots && sync
         echo "healthy $(cat /proc/uptime)"
     else

@@ -9,6 +9,8 @@
 //   POST /api/network/confirm
 //   POST /api/restart | /api/reboot
 //   POST /api/esphome/forget    forget Home Assistant's key (esphome_api.h)
+//   GET  /api/wifi/scan         Wi-Fi networks in range (link-net scan)
+//   POST /api/wifi/test         wifi_ssid, wifi_password, wifi_open: join beside the active interface, say how it went
 //
 // Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS
 // preflight, which this server never grants, so another site open in a browser on the LAN cannot change
@@ -36,6 +38,8 @@ public:
         std::function<std::string()> restart;
         std::function<std::string()> reboot;
         std::function<std::string()> forget_ha;   // Home Assistant's key forgotten: it adopts the device again
+        std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
+        std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
         std::function<std::string()> password;   // empty: none
     };
 

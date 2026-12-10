@@ -210,9 +210,12 @@ void MdnsResponder::run() {
             next_check = now + std::chrono::seconds(5);
             unsigned ifindex = 0;
             uint32_t a = first_ipv4(&ifindex);
-            if (a != addr_) {
+            // a new address, or the same one on another interface (a static address moved from Ethernet to Wi-Fi:
+            // the group joined and the multicast interface set again, or the announcements go out of the old one)
+            if (a != addr_ || (a && ifindex != ifindex_)) {
                 if (addr_ == 0 || a != 0) {
                     addr_ = a;
+                    ifindex_ = ifindex;
                     if (a) {
                         char t[INET_ADDRSTRLEN];
                         in_addr ia{a};
@@ -222,9 +225,10 @@ void MdnsResponder::run() {
                                 std::fprintf(stderr, "mdns: \"%s\" %s.local on %s.local (%s)\n", sv.instance.c_str(),
                                              sv.type.c_str(), host_.c_str(), inet_ntop(AF_INET, &ia, t, sizeof t));
                         }
-                        ip_mreq m{};
+                        ip_mreqn m{};
                         m.imr_multiaddr.s_addr = inet_addr("224.0.0.251");
-                        m.imr_interface.s_addr = a;
+                        m.imr_address.s_addr = a;
+                        m.imr_ifindex = static_cast<int>(ifindex);
                         setsockopt(fd_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m);   // on that interface
                         // and send there by interface: for 224.0.0.x with an outgoing interface the kernel takes no
                         // route (Android's policy routing has none for multicast: "Network is unreachable", 2026-12-09)

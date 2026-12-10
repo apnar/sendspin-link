@@ -41,6 +41,7 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -170,6 +171,72 @@ static int run_cmd(const std::vector<std::string>& args, bool wait) {
     return wait ? (WIFEXITED(st) ? WEXITSTATUS(st) : -1) : 0;
 }
 
+// A command's standard output (at most 64 kB, at most `secs` seconds), as run_cmd runs it
+static std::string run_capture(const std::vector<std::string>& args, int secs) {
+    int fd[2];
+    if (pipe2(fd, O_CLOEXEC)) return "";
+    pid_t pid = fork();
+    if (pid < 0) { close(fd[0]); close(fd[1]); return ""; }
+    if (pid == 0) {
+        setsid();
+        dup2(fd[1], 1);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) dup2(nul, 2);
+        for (int f = 3; f < 1024; f++) close(f);
+        std::vector<char*> av;
+        for (auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr);
+        signal(SIGPIPE, SIG_DFL);
+        execv(av[0], av.data());
+        _exit(127);
+    }
+    close(fd[1]);
+    std::string out;
+    int64_t end = mono_ms() + secs * 1000LL;
+    char buf[4096];
+    while (out.size() < 65536) {
+        int64_t left = end - mono_ms();
+        if (left <= 0) break;
+        pollfd p{fd[0], POLLIN, 0};
+        if (poll(&p, 1, static_cast<int>(left)) <= 0) break;
+        ssize_t n = read(fd[0], buf, sizeof buf);
+        if (n <= 0) break;
+        out.append(buf, static_cast<size_t>(n));
+    }
+    close(fd[0]);
+    if (mono_ms() >= end) kill(-pid, SIGKILL);     // its own session: the group goes too
+    int st;
+    waitpid(pid, &st, 0);
+    return out;
+}
+
+// The interface link-net uses (eth0, wlan0) and Wi-Fi's signal (dBm, /proc/net/wireless; 0: none)
+static std::string net_iface() {
+    std::string s;
+    if (FILE* f = fopen("/run/link-net.iface", "r")) {
+        char b[16] = "";
+        if (fscanf(f, "%15s", b) == 1) s = b;
+        fclose(f);
+    }
+    return s;
+}
+static int wifi_signal() {
+    FILE* f = fopen("/proc/net/wireless", "r");
+    if (!f) return 0;
+    char line[256];
+    int sig = 0;
+    while (fgets(line, sizeof line, f)) {
+        char ifc[32];
+        int status;
+        float link, level;
+        // the level in dBm; Amazon's MT76x8 driver gives it as an unsigned byte (205 = -51 dBm)
+        if (sscanf(line, " %31[^:]: %x %f %f", ifc, &status, &link, &level) == 4 && !strcmp(ifc, "wlan0"))
+            sig = level > 0 ? static_cast<int>(level) - 256 : static_cast<int>(level);
+    }
+    fclose(f);
+    return sig;
+}
+
 static std::string read_tail(const std::string& path, size_t max) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return "(no log at " + path + ")\n";
@@ -236,6 +303,7 @@ enum : uint32_t {
     HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
     HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
     HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
+    HK_CONNECTION = 25, HK_WIFI_SIGNAL,
     HK_RESTART = 30,
 };
 struct Choice { const char* value; const char* label; };
@@ -258,7 +326,7 @@ template <size_t N> static std::vector<std::string> labels(const Choice (&c)[N])
     return v;
 }
 
-static std::vector<EsphomeApi::Entity> ha_entities(bool hw) {
+static std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net) {
     using E = EsphomeApi::Entity;
     using K = EsphomeApi::Kind;
     std::vector<E> v;
@@ -305,6 +373,13 @@ static std::vector<EsphomeApi::Entity> ha_entities(bool hw) {
         e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_HEADPHONES; e.object_id = "headphones"; e.name = "Headphones";
         e.device_class = "plug"; e.category = EsphomeApi::DIAGNOSTIC; add(e);
     }
+    if (net) {
+        e = {}; e.kind = K::TEXT_SENSOR; e.key = HK_CONNECTION; e.object_id = "connection"; e.name = "Connection";
+        e.icon = "mdi:lan-connect"; e.category = EsphomeApi::DIAGNOSTIC; add(e);
+        e = {}; e.kind = K::SENSOR; e.key = HK_WIFI_SIGNAL; e.object_id = "wifi_signal"; e.name = "Wi-Fi signal";
+        e.icon = "mdi:wifi"; e.unit = "dBm"; e.device_class = "signal_strength"; e.state_class = 1;
+        e.category = EsphomeApi::DIAGNOSTIC; add(e);
+    }
     e = {}; e.kind = K::BUTTON; e.key = HK_RESTART; e.object_id = "restart"; e.name = "Restart"; e.device_class = "restart";
     e.category = EsphomeApi::CONFIG; add(e);
     return v;
@@ -319,6 +394,8 @@ struct Status {
     float level = -120;
     uint16_t delay_ms = 0;
     std::string input = "-";
+    std::string iface;           // eth0, wlan0 ("" where link-net does not run)
+    int wifi_signal = 0;         // dBm while on Wi-Fi
 };
 
 #ifdef SL_LINK_HW
@@ -608,6 +685,8 @@ int main(int argc, char** argv) {
             case HK_CUR_INPUT: st.s = status.input == "RCA" ? "RCA" : status.input == "optical" ? "Optical"
                                      : status.input == "coax" ? "Coaxial" : "Off"; break;
             case HK_HEADPHONES: st.b = status.headphones; break;
+            case HK_CONNECTION: st.s = status.iface == "wlan0" ? "Wi-Fi" : status.iface == "eth0" ? "Ethernet" : ""; st.missing = status.iface.empty(); break;
+            case HK_WIFI_SIGNAL: st.f = static_cast<float>(status.wifi_signal); st.missing = status.iface != "wlan0" || !status.wifi_signal; break;
             default: st.missing = true;
         }
         return st;
@@ -680,7 +759,13 @@ int main(int argc, char** argv) {
 #else
                        false
 #endif
-        ] { return ha_entities(has_hw); };
+        ] { return ha_entities(has_hw,
+#ifdef SL_LINUX
+                                                true
+#else
+                                                false
+#endif
+                                                ); };
         ah.state = ha_state;
         ah.command = ha_command;
         ah.sendspin_client_id = [&] { return client_id_str; };
@@ -699,7 +784,7 @@ int main(int argc, char** argv) {
             // with a key Home Assistant asks for it when the device is added; without, it adds it and sets one
             return std::vector<std::string>{"mac=" + mac_plain, "friendly_name=" + friendly,
                                             std::string("version=") + EsphomeApi::ESPHOME_VERSION,
-                                            "platform=sendspin-link", "network=ethernet",
+                                            "platform=sendspin-link", std::string("network=") + (net_iface() == "wlan0" ? "wifi" : "ethernet"),
                                             std::string(api->has_key() ? "api_encryption=" : "api_encryption_supported=") +
                                                 EsphomeApi::NOISE_NAME};
         };
@@ -747,6 +832,12 @@ int main(int argc, char** argv) {
         j += std::string(",\"headphones\":") + (st.headphones ? "true" : "false");
         j += ",\"delay_ms\":" + std::to_string(st.delay_ms);
         j += ",\"net_pending\":" + std::to_string(pending);
+        j += ",\"iface\":" + json_str(st.iface);
+        if (st.iface == "wlan0") {
+            NetworkSettings n;
+            network_load(n, netconf);
+            j += ",\"wifi_ssid\":" + json_str(n.wifi_ssid) + ",\"wifi_signal\":" + std::to_string(st.wifi_signal);
+        }
         j += std::string(",\"ha_api\":") + (api ? "true" : "false");
         if (api) {
             j += std::string(",\"ha_key\":") + (api->has_key() ? "true" : "false");
@@ -771,7 +862,10 @@ int main(int argc, char** argv) {
             network_load(n, netconf);
             j += ",\"network\":{\"hostname\":" + json_str(n.hostname) + ",\"mode\":" +
                  json_str(n.address.empty() ? "dhcp" : "static") + ",\"address\":" + json_str(n.address) +
-                 ",\"gateway\":" + json_str(n.gateway) + ",\"dns\":" + json_str(n.dns) + ",\"ntp\":" + json_str(n.ntp) + "}";
+                 ",\"gateway\":" + json_str(n.gateway) + ",\"dns\":" + json_str(n.dns) + ",\"ntp\":" + json_str(n.ntp) +
+                 ",\"connection\":" + json_str(n.connection) + ",\"wifi_ssid\":" + json_str(n.wifi_ssid) +
+                 ",\"wifi_saved\":" + (n.wifi_ssid.empty() ? "false" : "true") +
+                 ",\"wifi_open\":" + (!n.wifi_ssid.empty() && n.wifi_psk.empty() ? "true" : "false") + "}";
         }
         j += std::string(",\"caps\":{\"hw\":") + (has_hw ? "true" : "false") + ",\"network\":" + (has_net ? "true" : "false") + "}";
         return j + "}";
@@ -802,7 +896,7 @@ int main(int argc, char** argv) {
         if (access("/run/link-net.pending", F_OK) == 0)
             return "{\"ok\":false,\"errors\":\"a change is already on trial: confirm it or wait for it to go back\"}";
         const std::string tmp = netconf + ".new";
-        if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0644))
+        if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600))
             return "{\"ok\":false,\"errors\":\"could not write the network settings\"}";
         fprintf(stderr, "network: trying %s\n", n.address.empty() ? "DHCP" : n.address.c_str());
         run_cmd({"/usr/local/bin/link-net", "apply", tmp}, false);
@@ -817,6 +911,42 @@ int main(int argc, char** argv) {
         return std::string("{\"ok\":") + (rc == 0 ? "true" : "false") + "}";
     };
     wh.restart = [&] { restart_at.store(mono_ms() + 300); return std::string("{\"ok\":true}"); };
+    // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
+    wh.wifi_scan = [&]() -> std::string {
+        if (!has_net) return "{\"ok\":false,\"errors\":\"no Wi-Fi in this build\"}";
+        std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 30), j = "{\"ok\":true,\"networks\":[";
+        size_t pos = 0;
+        bool first = true;
+        while (pos < out.size()) {
+            size_t nl = out.find('\n', pos);
+            if (nl == std::string::npos) nl = out.size();
+            std::string line = out.substr(pos, nl - pos);
+            pos = nl + 1;
+            size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1), c = b == std::string::npos ? b : line.find('\t', b + 1);
+            if (c == std::string::npos) continue;
+            j += std::string(first ? "" : ",") + "{\"signal\":" + std::to_string(atoi(line.substr(0, a).c_str())) +
+                 ",\"freq\":" + std::to_string(atoi(line.substr(a + 1, b - a - 1).c_str())) +
+                 ",\"security\":" + json_str(line.substr(b + 1, c - b - 1)) + ",\"ssid\":" + json_str(line.substr(c + 1)) + "}";
+            first = false;
+        }
+        return j + "]}";
+    };
+    wh.wifi_test = [&](const std::map<std::string, std::string>& form) -> std::string {
+        if (!has_net) return "{\"ok\":false,\"text\":\"no Wi-Fi in this build\"}";
+        NetworkSettings n;
+        network_load(n, netconf);
+        std::map<std::string, std::string> f = form;
+        f.erase("connection");
+        std::string err;
+        if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
+        if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
+        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), n.wifi_psk.empty() ? "-" : n.wifi_psk}, 60);
+        while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+        if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
+        bool ok = out.rfind("ok ", 0) == 0;
+        fprintf(stderr, "wifi: test of a network: %s\n", out.empty() ? "no answer" : out.c_str());
+        return std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"text\":" + json_str(out.empty() ? "no answer" : out.substr(ok ? 3 : 5)) + "}";
+    };
     wh.reboot = [&]() -> std::string {
         if (!has_net) return "{\"ok\":false}";
         fprintf(stderr, "reboot: asked from the settings page\n");
@@ -832,6 +962,8 @@ int main(int argc, char** argv) {
     Status told;                     // what Home Assistant was last sent of the status
     bool told_any = false;
     auto level_told_at = std::chrono::steady_clock::time_point{};
+    auto signal_told_at = std::chrono::steady_clock::time_point{};
+    int signal_told = 0;
     auto next_host_check = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (!server.empty()) client.connect_to(server);
     if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
@@ -871,6 +1003,10 @@ int main(int argc, char** argv) {
                 status.input = cap ? LinkHw::name(hw.input()) : "off";
                 status.headphones = hw.headphones();
 #endif
+#ifdef SL_LINUX
+                status.iface = net_iface();
+                status.wifi_signal = status.iface == "wlan0" ? wifi_signal() : 0;
+#endif
             }
         }
         if (api) {
@@ -884,6 +1020,16 @@ int main(int argc, char** argv) {
             if (!told_any || st.streaming != told.streaming) keys.push_back(HK_STREAMING);
             if (!told_any || st.input != told.input) keys.push_back(HK_CUR_INPUT);
             if (!told_any || st.headphones != told.headphones) keys.push_back(HK_HEADPHONES);
+            if (!told_any || st.iface != told.iface) {
+                keys.push_back(HK_CONNECTION);
+                keys.push_back(HK_WIFI_SIGNAL);
+                if (told_any && mdns_esphome_txt) mdns_esphome_txt();     // its network= follows (ethernet, wifi)
+            }
+            else if (now - signal_told_at >= std::chrono::seconds(30) && std::abs(st.wifi_signal - signal_told) >= 2) {
+                keys.push_back(HK_WIFI_SIGNAL);
+                signal_told_at = now;
+                signal_told = st.wifi_signal;
+            }
             if (now - level_told_at >= std::chrono::seconds(10) && std::lround(st.level) != std::lround(told.level)) {
                 keys.push_back(HK_LEVEL);
                 level_told_at = now;

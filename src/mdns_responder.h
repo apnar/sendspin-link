@@ -52,6 +52,7 @@ private:
     std::vector<Service> services_;
     std::atomic<bool> reannounce_{false};
     uint32_t addr_ = 0;             // our IPv4 (network order), 0 while none
+    unsigned ifindex_ = 0;          // the interface it is on
     int fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};

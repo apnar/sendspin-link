@@ -32,7 +32,9 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   always follow the volume; optical and coax always carry the stream unattenuated.
 - **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
   brightness; whether a volume change shows on the ring.
-- **Network** (Linux only): host name (also the mDNS name), DHCP or a static address, gateway, DNS, time servers.
+- **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
+  scan of what is in range, the password, and *Test Wi-Fi*), host name (also the mDNS name), DHCP or a static address,
+  gateway, DNS, time servers. See *Wi-Fi* below.
   Changes are tried first; see below.
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
@@ -80,15 +82,41 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `led_volume` | `on` | `on`, `off` |
 | `web_password` | empty | up to 64 characters; empty = no password |
 
-**`/data/sendspin-linux/network.conf`** (Linux only), read by `link-net up` at boot:
+**`/data/sendspin-linux/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key), read by `link-net up` at
+boot:
 
 ```sh
 HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link)
-ADDRESS=192.0.2.50/24         # a static address; without it: DHCP
+ADDRESS=192.0.2.50/24         # a static address; without it: DHCP. The interface in use gets it
 GATEWAY=192.0.2.1
 DNS=192.0.2.1                 # default: the gateway
 NTP="pool.ntp.org"            # time servers
+CONNECTION=auto               # auto (default): Ethernet while its cable has link, else Wi-Fi; or ethernet, wifi
+WIFI_SSID=6d792d6e6574        # the Wi-Fi network's name, hex (any bytes, nothing to quote)
+WIFI_PSK=<64 hex digits>      # WPA2's key derived from the passphrase; empty: an open network
 ```
+
+## Wi-Fi
+
+The Link's Wi-Fi is a MediaTek MT7668 on SDIO. It runs on Amazon's own driver and firmware, copied once from the
+system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([linux.md](linux.md#wi-fi)).
+
+- **One connection at a time.** *Automatic* uses Ethernet while its cable has link and Wi-Fi otherwise, and switches
+  within a few seconds when the cable comes or goes. *Ethernet only* and *Wi-Fi only* stay put. The address settings
+  (DHCP, or the static address) belong to whichever is in use, so the Link never holds the same address twice; with a
+  static address, a gratuitous ARP tells the network about the move at once.
+- **Scan** lists the networks in range (each name once, at its strongest; 2.4 and 5 GHz).
+- **Test Wi-Fi** joins the network beside the connection in use, asks for an address without keeping it, and says
+  what happened: it works (signal, channel, the address offered), the password was not accepted, the network did not
+  let the Link join, or it was not found. Nothing switches over.
+- **The password is never stored**: the page sends it once, and the daemon keeps WPA2's derived key
+  (PBKDF2-HMAC-SHA1 of passphrase and network name, as `wpa_passphrase` makes it). Leave the field empty to keep the
+  saved key for the same network.
+- **WPA2-Personal and open networks.** WPA3-only (SAE) networks are not supported yet: SAE needs the passphrase
+  itself, which this design does not keep. Mixed WPA2/WPA3 networks work over WPA2.
+- Like every network change, a new Wi-Fi setting is tried for 90 s and goes back unless confirmed from the address
+  it ends up on.
+- The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal.
 
 ## Security
 
@@ -111,7 +139,9 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`) |
 | `GET /api/log` | the daemon's log, last 64 kB |
 | `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
-| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`; starts a trial; `{"ok", "url", "confirm_within"}` |
+| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
+| `GET /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
+| `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |

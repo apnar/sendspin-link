@@ -17,7 +17,7 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 - part of **Home Assistant**: it shows up as an ESPHome device, its settings and status are entities, and Music
   Assistant **pairs with it by itself**, nothing to copy;
 - configurable from a **settings page** in the browser: inputs and their priority, RCA outputs fixed or
-  volume-controlled, volume limits, knob, button and lights, the network.
+  volume-controlled, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi).
 
 It runs a small **Alpine Linux** on **Amazon's own kernel**: 19 MB of RAM in use, up in about a second, no Android
 left. Everything about the hardware was found on a running Link and in its firmware, and is written down in
@@ -34,7 +34,7 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | | |
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
-| Linux (Alpine 3.25 on Amazon's 4.4.22 kernel) | **works**: watchdog, Ethernet (DHCP or static), SSH, mDNS, logging |
+| Linux (Alpine 3.25 on Amazon's 4.4.22 kernel) | **works**: watchdog, Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz (88.2/96 kHz advertised), 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume; headphones unmuted by their plug detect |
 | Optical/coax outputs | should carry the stream unattenuated; **not tested yet** |
@@ -45,7 +45,8 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, optional password |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Warm reboot back into our image | **no**: a reboot or crash comes back as stock Fire OS (see [boot-chain.md](docs/boot-chain.md#warm-resets)) |
-| Wi-Fi, Bluetooth | not done (the Link has Ethernet) |
+| Wi-Fi | **works**: Amazon's MT7668 driver, Alpine's wpa_supplicant (WPA2 or open, 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
+| Bluetooth | not done |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
 ## The catch: a tethered boot
@@ -116,7 +117,8 @@ Day to day, once installed:
 - **The knob** turns the Link's volume (clockwise is up) and shows it on the ring; **the button** plays and pauses
   whatever the Link's group is playing.
 - **Settings**: `http://echo-link.local/` (or its address): status, inputs, RCA outputs fixed or volume-controlled,
-  maximum and start-up volume, knob, button and lights, the network (changes revert unless confirmed), a password.
+  maximum and start-up volume, knob, button and lights, the network (Ethernet or Wi-Fi; changes revert unless
+  confirmed), a password.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
 - **SSH**: `ssh root@echo-link.local` with the key you built in. Restart the daemon with `killall sendspin-link`

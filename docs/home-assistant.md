@@ -66,6 +66,8 @@ Status:
 | Current input | text sensor | RCA, Optical, Coaxial |
 | Input level | sensor, dBFS (diagnostic) | sent at most every 10 s, and only when it moved by a whole dB |
 | Headphones | binary sensor (plug, diagnostic) | |
+| Connection | text sensor (diagnostic) | Ethernet or Wi-Fi |
+| Wi-Fi signal | sensor, dBm (diagnostic) | while on Wi-Fi; sent when it moved by 2 dB, at most every 30 s |
 
 Left out on purpose:
 

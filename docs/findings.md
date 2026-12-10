@@ -65,6 +65,12 @@ A log of what was learned bringing the Echo Link up, including what did not work
 - Out-of-tree **modules** load with the right version string; Amazon's modules have no `__versions`.
 - The **LED brightness** (the AW9120's global scaling of the white LEDs) is 0 at boot until Amazon's LED HAL sets
   it: set it, or the ring stays dark.
+- **Wi-Fi** works on Amazon's own MT7668 driver and firmware, copied from the system partition, with Alpine's
+  unpatched wpa_supplicant 2.12 (WPA2, 2.4 and 5 GHz). The signal in `/proc/net/wireless` is an unsigned byte.
+- A router may hand the Wi-Fi MAC the same reserved address as the Ethernet MAC: never bring both up with an address.
+  The Link uses one interface at a time, and announces a moved static address with a gratuitous ARP.
+- A shell lock (`flock` on a descriptor) is held by every daemon started while it is held, unless the descriptor is
+  closed for it (`9>&-`): link-net's first version deadlocked on its own ntpd.
 
 ## Warm resets
 

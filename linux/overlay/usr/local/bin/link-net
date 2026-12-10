@@ -1,62 +1,200 @@
 #!/bin/sh
 # link-net: the Echo Link's network, from /data/sendspin-linux/network.conf (on userdata, so a new rootfs keeps it)
 #
-#   link-net up              eth0, the host name and the time servers as the file says (at boot: link-boot)
+#   link-net up              the interface, its address, the host name and the time servers as the file says
+#   link-net watch           (link-boot, in the background) "automatic": Ethernet while its cable has link, else
+#                            Wi-Fi; switches when the cable comes or goes
 #   link-net apply NEWFILE   NEWFILE becomes the settings and is applied, on trial: the previous file comes back
 #                            unless "link-net confirm" follows within $WAIT seconds (the settings page sends it
 #                            from the new address, so a mistake cannot strand the Link)
 #   link-net confirm
+#   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
+#   link-net wifi-test SSIDHEX PSK|-   join that network beside the active interface and say whether it worked
+#                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
 #
-# network.conf (all optional; the settings page writes it):
+# network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
 #   HOSTNAME=echo-link                                        also the mDNS name (<HOSTNAME>.local)
-#   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1     a static address; without ADDRESS: DHCP
+#   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1     a static address; without ADDRESS: DHCP. It is the
+#                                                             active interface's, Ethernet's or Wi-Fi's
 #   NTP="pool.ntp.org"                                        time servers
+#   CONNECTION=auto|ethernet|wifi                             auto (default): Ethernet with a cable, else Wi-Fi
+#   WIFI_SSID=<hex>                                           the network's name, hex (any bytes, nothing to quote)
+#   WIFI_PSK=<64 hex>                                         WPA2's key (PBKDF2 of the passphrase); empty: open
+#
+# Wi-Fi is the MT7668 on SDIO with Amazon's own out-of-tree driver (wlan_mt76x8_sdio, built for this kernel) and
+# firmware, from the system partition of the slot the Link booted.  Copied once to /data/sendspin-linux/wifi, so a
+# Fire OS update that rewrites the other slot cannot leave us with modules for another kernel build.  Loaded only
+# when Wi-Fi is wanted (or scanned for), never unloaded (Amazon's MT76x8 driver is not known to unload cleanly).
+# Stock Alpine wpa_supplicant 2.12 joins with it (WPA2-PSK, CCMP; 2026-12-09); WPA3-only networks are not offered.
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 C=/data/sendspin-linux/network.conf
+W=/data/sendspin-linux/wifi
 PENDING=/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
 CONFIRMED=/run/link-net.confirm
+IFACE=/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
+LOCK=/run/link-net.lock
 WAIT=90
-
-up() {
-    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS=""
-    [ -f $C ] && . $C
-    hostname "$HOSTNAME"
-    echo "$HOSTNAME" > /run/hostname
-    ip link set lo up
-    ip link set eth0 up                       # star-eth, built into Amazon's kernel
-    pkill -x udhcpc 2>/dev/null
-    ip addr flush dev eth0
-    ip route flush dev eth0 2>/dev/null
-    if [ -n "$ADDRESS" ]; then
-        ip addr add "$ADDRESS" dev eth0
-        [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY"
-        echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
-        echo "network: $ADDRESS (static)"
-    else
-        udhcpc -i eth0 -b -t 10 -x hostname:"$HOSTNAME"    # stays running and renews
-        echo "network: DHCP"
-    fi
-    pkill -x ntpd 2>/dev/null
-    S=""; for s in $NTP; do S="$S -p $s"; done
-    ntpd $S                                   # the clock starts wherever the RTC is; Sendspin keeps its own time
-}
 
 uptime_s() { cut -d. -f1 /proc/uptime; }
 
+load() {
+    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK=""
+    [ -f $C ] && . $C
+}
+
+# The interface the settings and the cable ask for
+wanted() {
+    case "$CONNECTION" in
+        ethernet) echo eth0 ;;
+        wifi) echo wlan0 ;;
+        *) if [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0; else echo wlan0; fi ;;
+    esac
+}
+
+# Amazon's driver and firmware, copied to userdata once
+wifi_files() {
+    if [ ! -s $W/wlan_mt76x8_sdio.ko ]; then
+        slot=$(sed -n 's/.*androidboot.slot_suffix=_\([ab]\).*/\1/p' /proc/cmdline)
+        [ "$slot" = a ] && dev=13 || dev=14
+        mkdir -p /run/android
+        mountpoint -q /run/android || mount -t ext4 -o ro,noatime /dev/mmcblk0p$dev /run/android ||
+            { echo "wifi: system_$slot not readable, no driver" >&2; return 1; }
+        rm -rf $W.tmp && mkdir -p $W.tmp/firmware
+        cp /run/android/system/lib/modules/wlan_mt76x8_sdio_prealloc.ko /run/android/system/lib/modules/wlan_mt76x8_sdio.ko $W.tmp/ &&
+            cp /run/android/system/vendor/firmware/*7668* /run/android/system/vendor/firmware/*76x8* \
+               /run/android/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
+        ok=$?
+        umount /run/android
+        [ $ok = 0 ] && [ -s $W.tmp/wlan_mt76x8_sdio.ko ] || { rm -rf $W.tmp; echo "wifi: driver files missing on system_$slot" >&2; return 1; }
+        echo "slot $slot" > $W.tmp/from
+        rm -rf $W && mv $W.tmp $W && sync
+        echo "wifi: driver and firmware copied from system_$slot"
+    fi
+}
+
+# ... and loaded once
+wifi_load() {
+    wifi_files || return 1
+    [ -e /sys/class/net/wlan0 ] && return 0
+    mkdir -p /lib/firmware
+    for f in $W/firmware/*; do ln -sf "$f" /lib/firmware/; done
+    # not in the first seconds after boot (techo5-dot waits until 15 s up on the same chip)
+    while [ "$(uptime_s)" -lt 15 ]; do sleep 1; done
+    insmod $W/wlan_mt76x8_sdio_prealloc.ko 2>/dev/null
+    insmod $W/wlan_mt76x8_sdio.ko || { echo "wifi: the driver would not load" >&2; return 1; }
+    i=0
+    while [ $i -lt 30 ] && [ ! -e /sys/class/net/wlan0 ]; do sleep 1; i=$((i + 1)); done
+    [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0" >&2; return 1; }
+    echo "wifi: wlan0 after ${i} s ($(cat /sys/class/net/wlan0/address))"
+}
+
+wpa_stop() {
+    [ -f /run/wpa_supplicant.pid ] && kill "$(cat /run/wpa_supplicant.pid)" 2>/dev/null
+    rm -f /run/wpa_supplicant.pid
+    i=0; while pidof wpa_supplicant > /dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+}
+
+# The network block of a wpa_supplicant.conf, for SSIDHEX and PSK ("" or "-": open)
+wpa_net() {
+    echo "network={"
+    echo "    ssid=$1"
+    echo "    scan_ssid=1"
+    if [ -n "$2" ] && [ "$2" != - ]; then echo "    key_mgmt=WPA-PSK WPA-PSK-SHA256"; echo "    psk=$2"; else echo "    key_mgmt=NONE"; fi
+    echo "}"
+}
+
+up() {
+    load
+    hostname "$HOSTNAME"
+    echo "$HOSTNAME" > /run/hostname
+    ip link set lo up
+    ip link set eth0 up                       # star-eth, built into Amazon's kernel; up for its carrier too
+    IF=$(wanted)
+    if [ "$IF" = wlan0 ] && ! wifi_load; then echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; fi
+    pkill -x udhcpc 2>/dev/null
+    wpa_stop
+    for i in eth0 wlan0; do
+        [ -e /sys/class/net/$i ] || continue
+        ip addr flush dev $i
+        ip route flush dev $i 2>/dev/null
+    done
+    if [ "$IF" = wlan0 ]; then
+        ip link set wlan0 up
+        ( umask 077; { echo "ctrl_interface=/run/wpa_supplicant"; wpa_net "$WIFI_SSID" "$WIFI_PSK"; } > /run/wpa_supplicant.conf )
+        wpa_supplicant -B -s -i wlan0 -D nl80211 -c /run/wpa_supplicant.conf -P /run/wpa_supplicant.pid 9>&- ||
+            echo "network: wpa_supplicant did not start" >&2
+    elif [ -e /sys/class/net/wlan0 ]; then
+        ip link set wlan0 down
+    fi
+    if [ -n "$ADDRESS" ]; then
+        ip addr add "$ADDRESS" dev $IF
+        [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY" dev $IF
+        echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
+        # the address may have been the other interface's a moment ago: tell the network its new MAC at once
+        # (gratuitous ARP), or other hosts keep sending to the old one until their ARP entry ages out
+        ( sleep 1; arping -q -U -c 3 -I $IF "${ADDRESS%/*}" ) > /dev/null 2>&1 9>&- &
+        echo "network: $ADDRESS on $IF (static)"
+    else
+        udhcpc -i $IF -b -t 10 -x hostname:"$HOSTNAME" 9>&-    # stays running and renews (waits for Wi-Fi to join)
+        echo "network: DHCP on $IF"
+    fi
+    echo $IF > $IFACE
+    pkill -x ntpd 2>/dev/null
+    S=""; for s in $NTP; do S="$S -p $s"; done
+    ntpd $S 9>&-                              # the clock starts wherever the RTC is; Sendspin keeps its own time
+}
+
+# One change at a time (a trial, the watcher, a test).  Every daemon up() starts closes fd 9 (9>&-): one that kept
+# it would hold the lock for as long as it runs, and every later change would wait for ever (2026-12-09)
+locked_up() { ( flock 9; up ) 9> $LOCK; }
+
+# Scan results of `iw dev wlan0 scan`, one line a network (the strongest of each name)
+scan_parse() {
+    awk '
+        function flush() { if (bss != "" && ssid != "") { sec = rsn ? (psk ? "wpa2" : (sae ? "wpa3" : "wpa2")) : (wpa ? "wpa2" : (priv ? "wpa2" : "open"));
+                           print sig "\t" freq "\t" sec "\t" ssid } }
+        /^BSS / { flush(); bss = $2; ssid = ""; sig = ""; freq = ""; rsn = 0; wpa = 0; psk = 0; sae = 0; priv = 0; next }
+        /^\tfreq:/ { freq = int($2) }
+        /^\tsignal:/ { sig = int($2) }
+        /^\tSSID: / { ssid = substr($0, index($0, "SSID: ") + 6) }
+        /^\tcapability:.*Privacy/ { priv = 1 }
+        /^\tRSN:/ { rsn = 1 }
+        /^\tWPA:/ { wpa = 1 }
+        /Authentication suites:.*PSK/ { psk = 1 }
+        /Authentication suites:.*SAE/ { sae = 1 }
+        END { flush() }' | sort -t "$(printf '\t')" -k1,1nr | awk -F '\t' '!seen[$4]++'
+}
+
 case "$1" in
 up)
-    up
+    locked_up
+    ;;
+watch)
+    # automatic: the cable decides; two looks 3 s apart agreeing before a switch (a cable being plugged in)
+    last=""
+    while true; do
+        sleep 3
+        load
+        want=$(wanted)
+        have=$(cat $IFACE 2>/dev/null)
+        if [ "$want" != "$have" ] && [ "$want" = "$last" ]; then
+            echo "link-net: $have -> $want"
+            locked_up
+        fi
+        last=$want
+    done
     ;;
 apply)
     NEW="$2"
     [ -f "$NEW" ] || { echo "link-net: no $NEW" >&2; exit 1; }
     if [ -f $PENDING ]; then echo "link-net: a trial is already running" >&2; exit 1; fi
     if [ -f $C ]; then cp -p $C $C.prev; else rm -f $C.prev; fi
+    chmod 600 "$NEW"
     mv "$NEW" $C && sync
     rm -f $CONFIRMED
     echo $(( $(uptime_s) + WAIT )) > $PENDING
-    echo "link-net: trial of $(tr '\n' ' ' < $C)"
-    up
+    echo "link-net: new settings on trial"         # (not the file: it holds the Wi-Fi key)
+    locked_up
     (
         end=$(cat $PENDING)
         while [ "$(uptime_s)" -lt "$end" ] && [ ! -e $CONFIRMED ]; do sleep 1; done
@@ -67,7 +205,7 @@ apply)
             if [ -f $C.prev ]; then mv $C.prev $C; else rm -f $C; fi
             sync
             echo "link-net: not confirmed, back to the previous settings"
-            up
+            locked_up
         fi
         rm -f $PENDING
     ) < /dev/null >> /run/link-net.log 2>&1 &
@@ -76,8 +214,66 @@ confirm)
     [ -f $PENDING ] || { echo "link-net: no trial running" >&2; exit 1; }
     touch $CONFIRMED
     ;;
+scan)
+    wifi_load > /dev/null || exit 1
+    was_up=$(ip link show wlan0 | grep -c ",UP")
+    ip link set wlan0 up
+    out=$(iw dev wlan0 scan 2>/dev/null) || { sleep 2; out=$(iw dev wlan0 scan 2>/dev/null); } || out=$(iw dev wlan0 scan dump 2>/dev/null)
+    [ "$was_up" = 0 ] && [ "$(cat $IFACE 2>/dev/null)" != wlan0 ] && ip link set wlan0 down
+    echo "$out" | scan_parse
+    ;;
+wifi-test)
+    SSID="$2" PSK="$3"
+    case "$SSID" in ""|*[!0-9a-fA-F]*) echo "fail the network name is missing"; exit 0 ;; esac
+    if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
+        load
+        if [ "$SSID" = "$WIFI_SSID" ]; then
+            st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null)
+            echo "$st" | grep -q wpa_state=COMPLETED || { echo "fail not joined yet ($(echo "$st" | sed -n 's/^wpa_state=//p'))"; exit 0; }
+            sig=$(awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless)   # unsigned on this driver
+            echo "ok signal=$sig freq=$(echo "$st" | sed -n 's/^freq=//p') ip=$(echo "$st" | sed -n 's/^ip_address=//p') (in use)"
+        else
+            echo "fail Wi-Fi is in use for another network: apply the new one instead (it goes back if it fails)"
+        fi
+        exit 0
+    fi
+    ( flock 9
+      wifi_load > /dev/null || { echo "fail no Wi-Fi driver"; exit 0; }
+      ip link set wlan0 up
+      T=/run/wpa-test
+      ( umask 077; { echo "ctrl_interface=$T"; wpa_net "$SSID" "$PSK"; } > $T.conf )
+      wpa_supplicant -B -i wlan0 -D nl80211 -c $T.conf -P $T.pid > /dev/null 2>&1 9>&- || { echo "fail wpa_supplicant did not start"; exit 0; }
+      state="" seen=""
+      i=0
+      while [ $i -lt 25 ]; do
+          state=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
+          case "$state" in COMPLETED) break ;; ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen="$seen $state" ;; esac
+          sleep 1; i=$((i + 1))
+      done
+      if [ "$state" = COMPLETED ]; then
+          sig=$(awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless)   # unsigned on this driver
+          freq=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p')
+          # a lease asked for and not kept: the address may be the active interface's own (a reservation per MAC)
+          printf '#!/bin/sh\n[ "$1" = bound ] && echo "$ip" > %s.ip\nexit 0\n' $T > $T.dhcp && chmod +x $T.dhcp
+          rm -f $T.ip
+          udhcpc -i wlan0 -n -q -t 4 -T 2 -s $T.dhcp > /dev/null 2>&1 9>&-
+          ip=$(cat $T.ip 2>/dev/null)
+          if [ -n "$ip" ]; then echo "ok signal=$sig freq=$freq ip=$ip"; else echo "fail joined (signal $sig dBm), but no DHCP lease"; fi
+      else
+          case "$seen" in
+              *4WAY_HANDSHAKE*) echo "fail the password was not accepted" ;;
+              *ASSOC*) echo "fail the network did not let the Link join" ;;
+              *) echo "fail the network was not found" ;;
+          esac
+      fi
+      kill "$(cat $T.pid 2>/dev/null)" 2>/dev/null
+      sleep 0.5
+      rm -f $T.conf $T.pid $T.ip $T.dhcp
+      ip link set wlan0 down
+    ) 9> $LOCK
+    ;;
 *)
-    echo "usage: link-net up | apply NEWFILE | confirm" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | scan | wifi-test SSIDHEX PSK|-" >&2
     exit 2
     ;;
 esac

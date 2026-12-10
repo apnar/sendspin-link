@@ -42,7 +42,16 @@ struct NetworkSettings {
     std::string address;                   // a.b.c.d/prefix; empty: DHCP
     std::string gateway, dns;
     std::string ntp = "pool.ntp.org";      // time servers, space-separated
+    std::string connection = "auto";       // auto (Ethernet with a cable, else Wi-Fi) | ethernet | wifi
+    std::string wifi_ssid;                 // the network's name, as bytes (kept hex in the file)
+    std::string wifi_psk;                  // WPA2's 256-bit key, 64 hex digits; empty: an open network
 };
+
+// WPA2's key from a passphrase (IEEE 802.11i: PBKDF2-HMAC-SHA1, the SSID as salt, 4096 rounds, 256 bits), as
+// wpa_passphrase makes it: the passphrase itself is never stored
+std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid);
+std::string hex_encode(const std::string& bytes);
+bool hex_decode(const std::string& hex, std::string* out);
 
 // KEY=value files.  Values may be "double-quoted" (no escapes inside); blank lines and # comments are skipped.
 std::map<std::string, std::string> conf_read(const std::string& path, bool* found = nullptr);
@@ -58,6 +67,8 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings& 
 bool settings_load(Settings& s, const std::string& path);   // false only for a file that exists and is bad
 bool settings_save(const Settings& s, const std::string& path);
 
+// Form fields: hostname, mode (dhcp | static), address, gateway, dns, ntp, connection, wifi_ssid, wifi_password
+// (empty: the saved key, for the same network), wifi_open ("on": no password).  False with *errors on a bad one
 bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>& kv, std::string* errors);
 std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSettings& n);
 void network_load(NetworkSettings& n, const std::string& path);

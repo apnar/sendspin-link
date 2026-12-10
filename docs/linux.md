@@ -46,9 +46,10 @@ What Android's init and daemons did that this device needs, in this order:
 2. **the hardware watchdog**: busybox `watchdog -t 10 -T 30 /dev/watchdog`. The bootloader arms it with a 30 s
    timeout and the MediaTek driver needs userspace kicks (the kernel logs `[WDK]: kick Ex WDT`); without this the
    Link resets half a minute after boot;
-3. `link-net up`: host name, loopback, **Ethernet** (DHCP with `udhcpc`, which stays running and renews, or a
-   static address from `network.conf`), `ntpd` (the RTC's time is arbitrary; Sendspin keeps its own clock, this is
-   for the logs);
+3. `link-net up`: host name, loopback, **Ethernet or Wi-Fi** (below), DHCP with `udhcpc` (which stays running and
+   renews) or a static address from `network.conf`, `ntpd` (the RTC's time is arbitrary; Sendspin keeps its own
+   clock, this is for the logs); then `link-net watch` in the background, which switches between Ethernet and Wi-Fi
+   in *automatic* mode when the cable comes or goes;
 4. `syslogd` to
    `/run/messages` (this kernel has no SysV IPC, so busybox's ring-buffer mode fails), `klogd`;
 5. `dropbear` on port 22, keys only;
@@ -93,8 +94,28 @@ through the page reverts after 90 s unless confirmed from the new address.
 | no kexec, no `/dev/mem` | diagnostics need a module (`linux/regpeek`) |
 | modules: version string checked only | out-of-tree modules load if `struct module` matches (0x300 bytes, `init` at 0x158) |
 
-Wi-Fi and Bluetooth (MT7668) would need Amazon's out-of-tree modules from the system partition, as TECHO5 does on
-the Dot 3; not done, the Link has Ethernet.
+## Wi-Fi
+
+The MT7668 (SDIO, `037a:7668`) runs on Amazon's own out-of-tree driver, as TECHO5 runs it on the Dot 3:
+
+- `wlan_mt76x8_sdio_prealloc.ko` and `wlan_mt76x8_sdio.ko` (built for this kernel, vermagic `4.4.22+`) and the
+  firmware (`WIFI_RAM_CODE_MT7668.bin`, `WIFI_RAM_CODE2_SDIO_MT7668.bin`, `mt7668_patch_e2_hdr.bin`,
+  `EEPROM_MT7668.bin`, `TxPwrLimit_MT76x8.dat`, `wifi.cfg`) are copied once from the booted slot's system partition
+  (`androidboot.slot_suffix`: `system_b` is p14, `system_a` p13) to `/data/sendspin-linux/wifi`. Later Fire OS
+  updates rewrite the other slot, and that slot's modules would be for another kernel build.
+- The firmware is linked into `/lib/firmware`, where the kernel's loader looks. The modules load no earlier than 15 s
+  after boot (TECHO5 waits that long on the same chip). Only when Wi-Fi is wanted or scanned for, and never unloaded.
+- `wlan0` appears about a second later, with the Link's factory MAC (the same as idme's `mac_addr`). The driver also
+  makes `p2p0` and `ap0`, unused. Its log has "load manufacture data fail" and a P2P index error: harmless.
+- **Alpine's own `wpa_supplicant` 2.12** (`nl80211`) joins with it, WPA2-PSK/CCMP, in 3 to 6 s (2026-12-09). TECHO5
+  needed a patched 2.11 on the Dot 3, whose driver writes an RSN element with different replay-counter bits; the
+  Link's driver build does not show that. `iw` scans (2.4 and 5 GHz).
+- `/proc/net/wireless` gives the level as an unsigned byte (216 = -40 dBm).
+- `link-net` (`/usr/local/bin/link-net`) does the rest: which interface (*automatic*: Ethernet with link, else
+  Wi-Fi), wpa_supplicant's config in `/run` (0600), the address on the interface in use, scans and test joins.
+  Every change takes one lock, and every daemon it starts closes that lock's descriptor (one that kept it held the
+  lock for as long as it ran, and every later change waited for ever: found on the Link, 2026-12-09).
+- Bluetooth (`btmtksdio.ko`) is not done.
 
 ## `linux/regpeek`
 

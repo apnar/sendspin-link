@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -77,7 +78,110 @@ bool host_list_ok(const std::string& v) {   // NTP servers: names or addresses, 
     return true;
 }
 
+// SHA-1 (FIPS 180-4), for WPA2's PBKDF2 only
+struct Sha1 {
+    uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
+    uint8_t buf[64];
+    size_t n = 0;
+    uint64_t total = 0;
+    static uint32_t rol(uint32_t x, int k) { return (x << k) | (x >> (32 - k)); }
+    void block(const uint8_t* p) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; i++) w[i] = uint32_t(p[4 * i]) << 24 | uint32_t(p[4 * i + 1]) << 16 | uint32_t(p[4 * i + 2]) << 8 | p[4 * i + 3];
+        for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; i++) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+            uint32_t t = rol(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = rol(b, 30); b = a; a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    void update(const uint8_t* p, size_t len) {
+        total += len;
+        while (len) {
+            size_t k = std::min(len, sizeof buf - n);
+            std::memcpy(buf + n, p, k);
+            n += k; p += k; len -= k;
+            if (n == 64) { block(buf); n = 0; }
+        }
+    }
+    void final(uint8_t out[20]) {
+        uint64_t bits = total * 8;
+        uint8_t pad = 0x80;
+        update(&pad, 1);
+        uint8_t z = 0;
+        while (n != 56) update(&z, 1);
+        uint8_t l[8];
+        for (int i = 0; i < 8; i++) l[i] = static_cast<uint8_t>(bits >> (56 - 8 * i));
+        update(l, 8);
+        for (int i = 0; i < 5; i++) for (int j = 0; j < 4; j++) out[4 * i + j] = static_cast<uint8_t>(h[i] >> (24 - 8 * j));
+    }
+};
+
+void hmac_sha1(const std::string& key, const uint8_t* msg, size_t len, uint8_t out[20]) {
+    uint8_t k[64] = {}, ipad[64], opad[64], inner[20];
+    if (key.size() > 64) { Sha1 s; s.update(reinterpret_cast<const uint8_t*>(key.data()), key.size()); s.final(k); }
+    else std::memcpy(k, key.data(), key.size());
+    for (int i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+    Sha1 a; a.update(ipad, 64); a.update(msg, len); a.final(inner);
+    Sha1 b; b.update(opad, 64); b.update(inner, 20); b.final(out);
+}
+
+bool wifi_ssid_ok(const std::string& s) { return !s.empty() && s.size() <= 32; }
+
+// A WPA passphrase: 8 to 63 printable ASCII characters (802.11i), or a key of 64 hex digits
+bool wifi_pass_ok(const std::string& p) {
+    if (p.size() == 64) { std::string b; return hex_decode(p, &b); }
+    if (p.size() < 8 || p.size() > 63) return false;
+    for (unsigned char c : p) if (c < 32 || c > 126) return false;
+    return true;
+}
+
 }  // namespace
+
+std::string hex_encode(const std::string& bytes) {
+    static const char* d = "0123456789abcdef";
+    std::string o;
+    for (unsigned char c : bytes) { o += d[c >> 4]; o += d[c & 15]; }
+    return o;
+}
+
+bool hex_decode(const std::string& hex, std::string* out) {
+    if (hex.size() % 2) return false;
+    std::string o;
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        auto v = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+        int a = v(hex[i]), b = v(hex[i + 1]);
+        if (a < 0 || b < 0) return false;
+        o += static_cast<char>(a * 16 + b);
+    }
+    *out = o;
+    return true;
+}
+
+std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid) {
+    if (passphrase.size() == 64) return passphrase;      // a key already
+    uint8_t out[40];
+    for (uint32_t blk = 1; blk <= 2; blk++) {             // two 20-byte blocks, 32 bytes kept
+        std::string salt = ssid;
+        salt += static_cast<char>(blk >> 24); salt += static_cast<char>(blk >> 16);
+        salt += static_cast<char>(blk >> 8); salt += static_cast<char>(blk);
+        uint8_t u[20], t[20];
+        hmac_sha1(passphrase, reinterpret_cast<const uint8_t*>(salt.data()), salt.size(), u);
+        std::memcpy(t, u, 20);
+        for (int i = 1; i < 4096; i++) {
+            hmac_sha1(passphrase, u, 20, u);
+            for (int j = 0; j < 20; j++) t[j] ^= u[j];
+        }
+        std::memcpy(out + 20 * (blk - 1), t, 20);
+    }
+    return hex_encode(std::string(reinterpret_cast<char*>(out), 32));
+}
 
 std::map<std::string, std::string> conf_read(const std::string& path, bool* found) {
     std::map<std::string, std::string> kv;
@@ -243,10 +347,41 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
             if (v == "dhcp") { t.address.clear(); t.gateway.clear(); t.dns.clear(); }
             else if (v == "static") want_static = true;
             else err += "mode: dhcp or static\n";
+        } else if (k == "connection") {
+            if (v != "auto" && v != "ethernet" && v != "wifi") err += "connection: auto, ethernet or wifi\n";
+            else t.connection = v;
+        } else if (k == "wifi_ssid" || k == "wifi_password" || k == "wifi_open") {
+            // after the loop: the key depends on the name, and the fields come in any order
         } else {
             err += k + ": unknown setting\n";
         }
     }
+    if (auto it = kv.find("wifi_ssid"); it != kv.end()) {
+        // the name as typed (spaces are part of a name: not trimmed); the password only where given, else the saved
+        // key for the same network; an open network only when asked for
+        const std::string& ssid = it->second;
+        auto pw = kv.find("wifi_password");
+        auto op = kv.find("wifi_open");
+        bool open = op != kv.end() && (op->second == "on" || op->second == "1" || op->second == "true");
+        std::string pass = pw != kv.end() ? pw->second : "";
+        if (ssid.empty()) {
+            t.wifi_ssid.clear();
+            t.wifi_psk.clear();
+        } else if (!wifi_ssid_ok(ssid)) {
+            err += "wifi_ssid: 1 to 32 bytes\n";
+        } else if (open) {
+            t.wifi_ssid = ssid;
+            t.wifi_psk.clear();
+        } else if (!pass.empty()) {
+            if (!wifi_pass_ok(pass)) err += "wifi_password: 8 to 63 characters (or a 64-digit hex key)\n";
+            else { t.wifi_ssid = ssid; t.wifi_psk = wpa_psk_hex(pass, ssid); }
+        } else if (ssid == n.wifi_ssid && !n.wifi_psk.empty()) {
+            t.wifi_ssid = ssid;            // the saved key stays
+        } else {
+            err += "wifi_password: needed for a new network (or choose an open network)\n";
+        }
+    }
+    if (err.empty() && t.connection == "wifi" && t.wifi_ssid.empty()) err += "connection: Wi-Fi needs a network\n";
     if (err.empty() && want_static && t.address.empty()) err += "address: needed for a static address\n";
     if (err.empty() && !t.address.empty() && t.gateway.empty()) err += "gateway: needed with a static address\n";
     if (!err.empty()) { if (errors) *errors += err; return false; }
@@ -262,6 +397,11 @@ std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSett
         if (!n.dns.empty()) kv.push_back({"DNS", n.dns});
     }
     kv.push_back({"NTP", n.ntp});
+    if (n.connection != "auto") kv.push_back({"CONNECTION", n.connection});
+    if (!n.wifi_ssid.empty()) {
+        kv.push_back({"WIFI_SSID", hex_encode(n.wifi_ssid)});
+        kv.push_back({"WIFI_PSK", n.wifi_psk});
+    }
     return kv;
 }
 
@@ -272,6 +412,12 @@ void network_load(NetworkSettings& n, const std::string& path) {
     if (auto it = kv.find("GATEWAY"); it != kv.end()) n.gateway = it->second;
     if (auto it = kv.find("DNS"); it != kv.end()) n.dns = it->second;
     if (auto it = kv.find("NTP"); it != kv.end()) n.ntp = it->second;
+    if (auto it = kv.find("CONNECTION"); it != kv.end() && (it->second == "ethernet" || it->second == "wifi")) n.connection = it->second;
+    if (auto it = kv.find("WIFI_SSID"); it != kv.end()) {
+        std::string ssid;
+        if (hex_decode(it->second, &ssid) && wifi_ssid_ok(ssid)) n.wifi_ssid = ssid;
+    }
+    if (auto it = kv.find("WIFI_PSK"); it != kv.end() && it->second.size() == 64 && !n.wifi_ssid.empty()) n.wifi_psk = it->second;
 }
 
 std::string json_str(const std::string& s) {
