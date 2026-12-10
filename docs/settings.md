@@ -127,6 +127,8 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **Automatic** (default): once Home Assistant has adopted the Link, the Link asks it for the time over the keyed
   connection (ESPHome's `GetTimeRequest`), when it connects and then every 6 h, and stops `ntpd`. When no keyed
   connection has been there for 10 minutes, `ntpd` takes over again with the network settings' time servers.
+  (Tested by cutting the Link off from Home Assistant: the keyed link dropped after 90 s of silence, `ntpd` took
+  over at the 10-minute mark, and Home Assistant had the clock again seconds after it reconnected.)
 - **Time servers (NTP) only**: never asks Home Assistant.
 - **Home Assistant only**: never runs `ntpd`; the clock keeps time between Home Assistant's answers.
 - Home Assistant gives **whole seconds** (time servers are more precise); the clock is stepped only when it is more

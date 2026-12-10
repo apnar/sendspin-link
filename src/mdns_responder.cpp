@@ -106,6 +106,8 @@ void MdnsResponder::set_txt(int index, std::vector<std::string> txt) {
     reannounce_.store(true);
 }
 
+void MdnsResponder::cycle(int index) { cycle_req_.store(index); }
+
 bool MdnsResponder::start() {
     fd_ = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (fd_ < 0) { perror("mdns: socket"); return false; }
@@ -195,7 +197,7 @@ void MdnsResponder::announce(uint32_t ttl) {
     if (!addr_) return;
     std::lock_guard<std::mutex> l(mu_);
     for (int i = 0; i < static_cast<int>(services_.size()); i++)     // one packet a service: well under 1500 bytes
-        send(packet({{K_PTR, i}, {K_SRV, i}, {K_TXT, i}, {K_ENUM, i}}, {{K_A, -1}}, ttl), nullptr, 0);
+        if (i != withdrawn_) send(packet({{K_PTR, i}, {K_SRV, i}, {K_TXT, i}, {K_ENUM, i}}, {{K_A, -1}}, ttl), nullptr, 0);
 }
 
 void MdnsResponder::run() {
@@ -203,6 +205,7 @@ void MdnsResponder::run() {
     auto next_check = clock::now();
     int announces_left = 0;
     auto next_announce = clock::now();
+    auto back_at = clock::now();
     const std::string host = lower(host_) + ".local";
     while (run_.load()) {
         auto now = clock::now();
@@ -242,6 +245,20 @@ void MdnsResponder::run() {
                 } else addr_ = 0;
             }
         }
+        if (int c = cycle_req_.exchange(-1); c >= 0 && addr_ && withdrawn_ < 0) {
+            bool ok;
+            { std::lock_guard<std::mutex> l(mu_); ok = c < static_cast<int>(services_.size()); }
+            if (ok) {
+                // PTR, SRV and TXT with TTL 0; the host's A stays (the other service still uses it).  The wait is
+                // longer than a browser's expiry pass (python-zeroconf keeps a goodbye for 1 s and sweeps its cache
+                // every 10 s), so it sees the service removed and then added, not merely refreshed
+                send(packet({{K_PTR, c}, {K_SRV, c}, {K_TXT, c}}, {}, 0), nullptr, 0);
+                withdrawn_ = c;
+                back_at = now + std::chrono::seconds(WITHDRAW_S);
+                std::fprintf(stderr, "mdns: service %d withdrawn for %d s\n", c, WITHDRAW_S);
+            }
+        }
+        if (withdrawn_ >= 0 && now >= back_at) { withdrawn_ = -1; reannounce_.store(true); }
         if (reannounce_.exchange(false) && addr_) { announces_left = 2; next_announce = now; }
         if (announces_left > 0 && now >= next_announce) {
             announce(TTL);
@@ -272,6 +289,7 @@ void MdnsResponder::run() {
             bool any = type == T_ANY;
             if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
             for (int i = 0; i < static_cast<int>(services_.size()); i++) {
+                if (i == withdrawn_) continue;
                 std::string st = lower(services_[i].type) + ".local", inst = lower(services_[i].instance) + "." + st;
                 if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
                 else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});

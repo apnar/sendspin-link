@@ -72,6 +72,13 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug detects every s
 - Linux: a small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`) and
   the host's A record, announced at start and when the address changes, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
+- **After a lost connection** the Linux build withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
+  and announces it again: 5 s after the drop, then 1, 2 and 5 minutes apart, and every 5 minutes until a server is
+  back. Music Assistant (aiosendspin) treats a connection that dropped with no goodbye and no playback as a finished
+  session: it does not redial, and ignores mDNS updates for the same service until the service is removed and added
+  again. Cut off from Music Assistant for 15 minutes, the Link was never dialled again; with the cycle, Music
+  Assistant was back 46 s after the network was. An unpair in Music Assistant still holds (that block outlives a
+  removal).
 - Fire OS: Android's `mdnsd` through `libmdnssd.so` (`mdns_android.cpp`).
 - `-s` dials a known server as well. sendspin-cpp also dials back the last server it played for.
 

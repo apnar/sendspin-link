@@ -40,6 +40,10 @@ A log of what was learned bringing the Echo Link up, including what did not work
 - **mDNS**: Android's policy routing has no route for multicast (`ip route get 224.0.0.251`: unreachable), so
   every send failed silently, Android's mdnsd's included. `IP_MULTICAST_IF` fixes it (link-local multicast with an
   outgoing interface needs no route).
+- **Music Assistant after a network drop**: with no goodbye and no playback, aiosendspin counts a dropped
+  connection as a finished session and blocks redialling until the mDNS service is removed and added again, which a
+  steady device never does. The Linux build now withdraws and re-announces its service while disconnected
+  (`docs/daemon.md`, *Discovery*). Found 2026-12-10 by cutting the Link off from Music Assistant for 15 minutes.
 - **Recording**: the audio policy declares Line In as attached, but maps no recording source to it
   (`getDeviceForInputSource() no default device`); Amazon reaches it through its Java framework.
 - **noise-c and FORTIFY**: bionic aborts `memchr` with a length longer than the object, even when the match comes

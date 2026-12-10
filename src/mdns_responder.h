@@ -36,6 +36,10 @@ public:
 
     int add(Service s);                                       // before or after start; returns its index
     void set_txt(int index, std::vector<std::string> txt);    // announced again
+    // A goodbye for one service, silence about it for WITHDRAW_S, then announced again: what a reboot looks like to a
+    // browser.  Music Assistant redials a player it lost without a goodbye only on a new mDNS service (main.cpp)
+    void cycle(int index);
+    static constexpr int WITHDRAW_S = 15;
     bool start();
 
 private:
@@ -51,6 +55,8 @@ private:
     std::mutex mu_;                 // services_
     std::vector<Service> services_;
     std::atomic<bool> reannounce_{false};
+    std::atomic<int> cycle_req_{-1};
+    int withdrawn_ = -1;            // run thread only: the service not announced nor answered for, -1 for none
     uint32_t addr_ = 0;             // our IPv4 (network order), 0 while none
     unsigned ifindex_ = 0;          // the interface it is on
     int fd_ = -1;

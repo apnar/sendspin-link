@@ -1105,6 +1105,9 @@ int main(int argc, char** argv) {
     if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
 
     bool present = false, was_linked = false;
+    bool ever_connected = false;                       // since start: the cycle below is for a lost connection
+    std::chrono::steady_clock::time_point lost_since{}, next_cycle{};
+    int cycles = 0;
     auto last_log = std::chrono::steady_clock::now();
     while (!g_quit.load()) {
         client.loop();
@@ -1242,6 +1245,30 @@ int main(int argc, char** argv) {
         if (bool linked = client.is_connected() && client.is_time_synced(); linked != was_linked) {
             was_linked = linked;
             if (linked) hw.leds_connected();
+        }
+        // Music Assistant dials the Link.  A connection that dropped without a goodbye (the network, not either end)
+        // and carried no playback is a finished session to aiosendspin: it does not redial, and mDNS updates for the
+        // same service stay blocked until the service is removed and added again.  So while no server is connected
+        // the Sendspin service is withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and
+        // every 5 min after that.  An unpair in Music Assistant stays: its block outlives a removal.  (2026-12-10:
+        // with the Link cut off from MA for 15 min, MA never came back until this)
+        if (announce) {
+            auto now = std::chrono::steady_clock::now();
+            if (client.is_connected()) {
+                ever_connected = true;
+                lost_since = {};
+                cycles = 0;
+            } else if (!ever_connected) {
+                // at start Music Assistant dials on the first announcement (or finds the Link on its own start)
+            } else if (lost_since == std::chrono::steady_clock::time_point{}) {
+                lost_since = now;
+                next_cycle = now + std::chrono::seconds(5);
+            } else if (now >= next_cycle) {
+                static constexpr int GAP_S[] = {60, 120, 300};
+                announce->cycle(0);
+                next_cycle = now + std::chrono::seconds(GAP_S[cycles < 2 ? cycles : 2]);
+                cycles++;
+            }
         }
         for (int n = hw.take_presses(); n > 0; n--) {
             if (button_now == "mute") {
