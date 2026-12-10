@@ -10,7 +10,8 @@
 #   link-net confirm
 #   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
 #   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
-#   link-net wifi-test SSIDHEX PSK|- [PASSHEX]   join that network beside the active interface and say whether it worked
+#   link-net wifi-test SSIDHEX PSK|-|@/run/link-net.wifitest [PASSHEX]   join that network beside the active
+#                            interface and say whether it worked (the file: key and passphrase on two lines, removed)
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
 #
 # network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
@@ -82,6 +83,14 @@ wifi_files() {
     fi
 }
 
+# The Wi-Fi load failure mark: written whole (the watcher may read it at any moment), and its age in seconds
+# (a large number when there is none or it is unreadable)
+wifi_failed_mark() { uptime_s > $WIFI_FAILED.new && mv $WIFI_FAILED.new $WIFI_FAILED; }
+wifi_failed_age() {
+    f=$(cat $WIFI_FAILED 2>/dev/null)
+    case "$f" in ""|*[!0-9]*) echo 99999 ;; *) echo $(( $(uptime_s) - f )) ;; esac
+}
+
 # A field of the unit's IDME record (Amazon's identity data at the start of boot1): the device tree's copy when
 # the bootloader passed one, else read from the partition (records: name[16], size, export, perm (u32 each), value)
 idme() {
@@ -147,13 +156,17 @@ wifi_signal() {
     fi
 }
 
+# Every wpa_supplicant (the connection's and a test's one a killed wifi-test left behind: it daemonises out of the
+# test's process group), and the test's files
 wpa_stop() {
     [ -f /run/wpa_supplicant.pid ] && kill "$(cat /run/wpa_supplicant.pid)" 2>/dev/null
+    pkill -x wpa_supplicant 2>/dev/null
     rm -f /run/wpa_supplicant.pid
     i=0; while pidof wpa_supplicant > /dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    pkill -9 -x wpa_supplicant 2>/dev/null
+    rm -rf /run/wpa-test /run/wpa-test.conf /run/wpa-test.pid /run/wpa-test.ip /run/wpa-test.dhcp
 }
 
-# The network block of a wpa_supplicant.conf, for SSIDHEX and PSK ("" or "-": open)
 # The global lines of a wpa_supplicant.conf: its control socket directory, and SAE either way (hunting-and-pecking
 # or hash-to-element, whichever the access point takes)
 wpa_head() {
@@ -198,7 +211,7 @@ up() {
     IF=$(wanted)
     if [ "$IF" = wlan0 ]; then
         if wifi_load; then rm -f $WIFI_FAILED
-        else echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; uptime_s > $WIFI_FAILED; fi
+        else echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; wifi_failed_mark; fi
     fi
     # the interface in use from here on (scan and wifi-test read it under the same lock; DHCP below can take long)
     echo $IF > $IFACE
@@ -281,11 +294,15 @@ watch)
         load
         want=$(wanted)
         have=$(cat $IFACE 2>/dev/null)
-        # Wi-Fi failed to load a moment ago and Ethernet stands in: retry every 5 minutes, not every few seconds
-        # (each up flushes the addresses of the connection that works)
-        if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ] &&
-           [ $(( $(uptime_s) - $(cat $WIFI_FAILED) )) -lt 300 ]; then
-            last=$want; continue
+        # Wi-Fi failed to load and Ethernet stands in: retry every 5 minutes, and then only the driver load first
+        # (a full up flushes the addresses of the connection that works); up follows once the driver is there
+        if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ]; then
+            if [ "$(wifi_failed_age)" -lt 300 ]; then last=$want; continue; fi
+            if ( timeout 60 flock 9 || exit 1; wifi_load ) 9> $LOCK > /dev/null 2>&1; then
+                rm -f $WIFI_FAILED
+            else
+                wifi_failed_mark; last=$want; continue
+            fi
         fi
         if [ "$want" != "$have" ] && [ "$want" = "$last" ]; then
             echo "link-net: $have -> $want"
@@ -330,11 +347,14 @@ confirm)
     ;;
 scan)
     # under the lock: not while up switches interfaces (it would read a stale interface and down wlan0 under it)
-    ( flock 9
+    ( timeout 60 flock 9 || { echo "link-net: busy (a network change is running)" >&2; exit 1; }
+      load                                  # the country for a first driver load
       wifi_load > /dev/null || exit 1
       was_up=$(ip link show wlan0 | grep -c ",UP")
       ip link set wlan0 up
-      out=$(iw dev wlan0 scan 2>/dev/null) || { sleep 2; out=$(iw dev wlan0 scan 2>/dev/null); } || out=$(iw dev wlan0 scan dump 2>/dev/null)
+      # a scan the driver never ends would hold the lock (and with it every network change): bounded
+      out=$(timeout 20 iw dev wlan0 scan 2>/dev/null) || { sleep 2; out=$(timeout 20 iw dev wlan0 scan 2>/dev/null); } ||
+          out=$(timeout 5 iw dev wlan0 scan dump 2>/dev/null)
       [ "$was_up" = 0 ] && [ "$(cat $IFACE 2>/dev/null)" != wlan0 ] && ip link set wlan0 down
       echo "$out" | scan_parse
     ) 9> $LOCK
@@ -342,11 +362,13 @@ scan)
 wifi-test)
     SSID="$2" PSK="$3" PASS="$4"
     # "@FILE": the key and the passphrase (hex) on its two lines, so they are not on a command line; read, removed
-    case "$PSK" in @/run/*) F=${PSK#@}; PSK=$(sed -n 1p "$F" 2>/dev/null); PASS=$(sed -n 2p "$F" 2>/dev/null); rm -f "$F" ;; esac
+    if [ "$PSK" = @/run/link-net.wifitest ]; then
+        F=/run/link-net.wifitest; PSK=$(sed -n 1p $F 2>/dev/null); PASS=$(sed -n 2p $F 2>/dev/null); rm -f $F
+    fi
     case "$SSID" in ""|*[!0-9a-fA-F]*) echo "fail the network name is missing"; exit 0 ;; esac
-    ( flock 9
+    ( timeout 60 flock 9 || { echo "fail the Link is busy with a network change: try again in a minute"; exit 0; }
+    load                                    # the country for a first driver load (sets WIFI_*, not SSID/PSK/PASS)
     if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
-        load
         if [ "$SSID" = "$WIFI_SSID" ]; then
             st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null)
             echo "$st" | grep -q wpa_state=COMPLETED || { echo "fail not joined yet ($(echo "$st" | sed -n 's/^wpa_state=//p'))"; exit 0; }
@@ -360,6 +382,10 @@ wifi-test)
       wifi_load > /dev/null || { echo "fail no Wi-Fi driver"; exit 0; }
       ip link set wlan0 up
       T=/run/wpa-test
+      # a test killed before (it daemonises out of the caller's timeout): its supplicant and files go first
+      [ -f $T.pid ] && kill "$(cat $T.pid)" 2>/dev/null
+      pkill -f "wpa_supplicant .*-c $T.conf" 2>/dev/null
+      rm -rf $T $T.conf $T.pid $T.ip $T.dhcp
       ( umask 077; { wpa_head $T; wpa_net "$SSID" "$PSK" "$PASS"; } > $T.conf )
       wpa_supplicant -B -i wlan0 -D nl80211 -c $T.conf -P $T.pid > /dev/null 2>&1 9>&- ||
           { echo "fail wpa_supplicant did not start"; rm -f $T.conf $T.pid; ip link set wlan0 down; exit 0; }

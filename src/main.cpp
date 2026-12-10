@@ -1161,7 +1161,7 @@ int main(int argc, char** argv) {
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [&]() -> std::string {
         if (!has_net) return "{\"ok\":false,\"errors\":\"no Wi-Fi in this build\"}";
-        std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 30), j = "{\"ok\":true,\"networks\":[";
+        std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 90), j = "{\"ok\":true,\"networks\":[";
         size_t pos = 0;
         bool first = true;
         while (pos < out.size()) {
@@ -1201,7 +1201,7 @@ int main(int argc, char** argv) {
             if (!wrote) { unlink(kf); return "{\"ok\":false,\"text\":\"cannot hand the key to link-net\"}"; }
             keyarg = std::string("@") + kf;
         }
-        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 60);
+        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 120);
         unlink("/run/link-net.wifitest");    // (link-net removes it; this covers a link-net that never got to it)
         while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
         if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);

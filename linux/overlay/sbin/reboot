@@ -8,11 +8,14 @@ for a in "$@"; do
     case "$a" in
     -f|-*f*)
         if /usr/local/sbin/link-kexec-load; then
+            touch /run/sendspin-link.hold        # init respawns the player otherwise: held, then ended
             killall sendspin-link 2>/dev/null; sleep 1
             sync
             mount -o remount,ro / 2>/dev/null || echo "reboot: / stayed read-write" > /dev/kmsg
             echo "reboot -f: restarting through kexec" > /dev/kmsg
-            exec /run/kexec/kexec -e
+            /run/kexec/kexec -e
+            # kexec did not jump: the hardware reset after all (it boots stock Fire OS without the tether)
+            echo "reboot -f: kexec failed, resetting" > /dev/kmsg
         fi ;;
     esac
 done
