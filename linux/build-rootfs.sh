@@ -15,7 +15,7 @@ ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
 APK_STATIC=apk-tools-static-3.0.11-r0.apk
-PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw"
+PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw wireless-regdb"
 D=$H/dl R=$H/rootfs O=$H/out
 mkdir -p $D $O
 [ -f $D/$MINI ] || curl -fsSL -o $D/$MINI https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/$MINI

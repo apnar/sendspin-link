@@ -21,12 +21,16 @@
 #   CONNECTION=auto|ethernet|wifi                             auto (default): Ethernet with a cable, else Wi-Fi
 #   WIFI_SSID=<hex>                                           the network's name, hex (any bytes, nothing to quote)
 #   WIFI_PSK=<64 hex>                                         WPA2's key (PBKDF2 of the passphrase); empty: open
+#   WIFI_COUNTRY=US                                           regulatory country (ISO 3166 alpha-2), mainline
+#                                                             kernel only; default US
 #
 # Wi-Fi is the MT7668 on SDIO with Amazon's own out-of-tree driver (wlan_mt76x8_sdio, built for this kernel) and
 # firmware, from the system partition of the slot the Link booted.  Copied once to /data/sendspin-linux/wifi, so a
 # Fire OS update that rewrites the other slot cannot leave us with modules for another kernel build.  Loaded only
 # when Wi-Fi is wanted (or scanned for), never unloaded (Amazon's MT76x8 driver is not known to unload cleanly).
 # Stock Alpine wpa_supplicant 2.12 joins with it (WPA2-PSK, CCMP; 2026-12-09); WPA3-only networks are not offered.
+# On the mainline kernel the driver is MediaTek's gen4 driver as lidar-mainline and pinna ported it, built with the
+# kernel (/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko), on the same firmware files.
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 C=/data/sendspin-linux/network.conf
 W=/data/sendspin-linux/wifi
@@ -39,7 +43,7 @@ WAIT=90
 uptime_s() { cut -d. -f1 /proc/uptime; }
 
 load() {
-    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK=""
+    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_COUNTRY=US
     [ -f $C ] && . $C
 }
 
@@ -73,22 +77,69 @@ wifi_files() {
     fi
 }
 
+# A field of the unit's IDME record (Amazon's identity data at the start of boot1): the device tree's copy when
+# the bootloader passed one, else read from the partition (records: name[16], size, export, perm (u32 each), value)
+idme() {
+    if [ -r /proc/device-tree/idme/$1 ]; then tr -d '\0' < /proc/device-tree/idme/$1; return; fi
+    dev=/dev/mmcblk0boot1 off=16 n=0
+    [ "$(head -c 8 $dev 2>/dev/null)" = beefdeed ] || return 1
+    while [ $n -lt 64 ]; do
+        nm=$(dd if=$dev bs=1 skip=$off count=16 2>/dev/null | tr -d '\0')
+        sz=$(od -An -tu4 -j $((off + 16)) -N4 $dev | tr -d ' ')
+        [ -n "$nm" ] && [ -n "$sz" ] && [ "$sz" -lt 4096 ] || return 1
+        [ "$nm" = "$1" ] && { dd if=$dev bs=1 skip=$((off + 28)) count="$sz" 2>/dev/null | tr -d '\0'; return; }
+        off=$((off + 28 + sz)); n=$((n + 1))
+    done
+    return 1
+}
+
 # ... and loaded once
 wifi_load() {
     [ -e /sys/class/net/wlan0 ] && return 0
-    # Amazon's module is built for their 4.4 kernel only (the mainline kernel refuses it): fail at once
-    case "$(uname -r)" in 4.4.*) ;; *) echo "wifi: no driver for kernel $(uname -r)" >&2; return 1 ;; esac
     wifi_files || return 1
     mkdir -p /lib/firmware
     for f in $W/firmware/*; do ln -sf "$f" /lib/firmware/; done
-    # not in the first seconds after boot (techo5-dot waits until 15 s up on the same chip)
-    while [ "$(uptime_s)" -lt 15 ]; do sleep 1; done
-    insmod $W/wlan_mt76x8_sdio_prealloc.ko 2>/dev/null
-    insmod $W/wlan_mt76x8_sdio.ko || { echo "wifi: the driver would not load" >&2; return 1; }
+    case "$(uname -r)" in
+    4.4.*)
+        # Amazon's own module; not in the first seconds after boot (techo5-dot waits until 15 s up on the same chip)
+        while [ "$(uptime_s)" -lt 15 ]; do sleep 1; done
+        insmod $W/wlan_mt76x8_sdio_prealloc.ko 2>/dev/null
+        insmod $W/wlan_mt76x8_sdio.ko || { echo "wifi: the driver would not load" >&2; return 1; }
+        ;;
+    *)
+        M=/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
+        [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
+        # this driver cannot change its address once up, and would use a placeholder shared by every unit: the
+        # unit's own (IDME mac_addr, as Fire OS uses) goes in through wifi.cfg
+        mac=$(idme mac_addr | tr A-F a-f | sed -n 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/p')
+        if [ -n "$mac" ]; then
+            { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > /run/wifi.cfg
+            ln -sf /run/wifi.cfg /lib/firmware/wifi.cfg
+        fi
+        insmod $M || { echo "wifi: the driver would not load" >&2; return 1; }
+        ;;
+    esac
     i=0
     while [ $i -lt 30 ] && [ ! -e /sys/class/net/wlan0 ]; do sleep 1; i=$((i + 1)); done
     [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0" >&2; return 1; }
+    case "$(uname -r)" in 4.4.*) ;; *)
+        # the driver hears the regulatory domain only when it changes after its probe, and its firmware scans no
+        # channel until it has; cfg80211 could not read regulatory.db when it started (no root yet)
+        iw reg reload 2>/dev/null
+        iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
+        sleep 1 ;;
+    esac
     echo "wifi: wlan0 after ${i} s ($(cat /sys/class/net/wlan0/address))"
+}
+
+# wlan0's signal in dBm: /proc/net/wireless with Amazon's driver (unsigned there), iw on the mainline kernel (no
+# wireless extensions)
+wifi_signal() {
+    if [ -r /proc/net/wireless ]; then
+        awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless
+    else
+        iw dev wlan0 link 2>/dev/null | awk '/signal:/ { print int($2) }'
+    fi
 }
 
 wpa_stop() {
@@ -248,7 +299,7 @@ wifi-test)
         if [ "$SSID" = "$WIFI_SSID" ]; then
             st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null)
             echo "$st" | grep -q wpa_state=COMPLETED || { echo "fail not joined yet ($(echo "$st" | sed -n 's/^wpa_state=//p'))"; exit 0; }
-            sig=$(awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless)   # unsigned on this driver
+            sig=$(wifi_signal)
             echo "ok signal=$sig freq=$(echo "$st" | sed -n 's/^freq=//p') ip=$(echo "$st" | sed -n 's/^ip_address=//p') (in use)"
         else
             echo "fail Wi-Fi is in use for another network: apply the new one instead (it goes back if it fails)"
@@ -269,7 +320,7 @@ wifi-test)
           sleep 1; i=$((i + 1))
       done
       if [ "$state" = COMPLETED ]; then
-          sig=$(awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless)   # unsigned on this driver
+          sig=$(wifi_signal)
           freq=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p')
           # a lease asked for and not kept: the address may be the active interface's own (a reservation per MAC)
           printf '#!/bin/sh\n[ "$1" = bound ] && echo "$ip" > %s.ip\nexit 0\n' $T > $T.dhcp && chmod +x $T.dhcp
