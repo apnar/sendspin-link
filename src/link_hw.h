@@ -102,6 +102,7 @@ private:
     std::atomic<bool> run_{false};
     int knob_fd_ = -1, keys_fd_ = -1;
     int opt_fd_ = -1, coax_fd_ = -1;    // the digital inputs' plug switches (mainline kernel)
+    int hp_fd_ = -1;                    // the headphone jack's switch (mainline kernel)
     std::atomic<int> knob_{0};
     std::atomic<int> presses_{0};
 };
