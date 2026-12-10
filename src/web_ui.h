@@ -8,6 +8,7 @@
 //   POST /api/network           the same for the network: applied, reverted unless confirmed (link-net)
 //   POST /api/network/confirm
 //   POST /api/restart | /api/reboot
+//   POST /api/esphome/forget    forget Home Assistant's key (esphome_api.h)
 //
 // Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS
 // preflight, which this server never grants, so another site open in a browser on the LAN cannot change
@@ -34,6 +35,7 @@ public:
         std::function<std::string()> confirm_network;
         std::function<std::string()> restart;
         std::function<std::string()> reboot;
+        std::function<std::string()> forget_ha;   // Home Assistant's key forgotten: it adopts the device again
         std::function<std::string()> password;   // empty: none
     };
 

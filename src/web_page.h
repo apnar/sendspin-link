@@ -165,6 +165,18 @@ a { color:var(--accent); }
   </form>
 </section>
 
+<section id="ha-card" class="hidden">
+  <h2>Home Assistant</h2>
+  <p class="note">The Link appears in Home Assistant as an ESPHome device (<span id="ha-node"></span>): open Settings,
+  Devices &amp; services, and add it where Home Assistant offers it. Home Assistant then sets its own encryption key,
+  and Music Assistant pairs with the player by itself.</p>
+  <div class="grid"><div class="stat"><div class="k">Adopted</div><div class="v" id="ha-key">?</div></div>
+    <div class="stat"><div class="k">Connections</div><div class="v" id="ha-clients">?</div></div></div>
+  <div class="actions"><button class="plain" id="ha-forget">Forget Home Assistant's key</button><span class="msg" id="ha-msg"></span></div>
+  <p class="note" style="margin-top:8px">Forgetting the key lets a Home Assistant adopt the Link again, for example
+  after the device was removed there while the Link was off.</p>
+</section>
+
 <section>
   <h2>Password</h2>
   <p class="note" id="pw-state">This page has no password.</p>
@@ -254,6 +266,12 @@ async function loadStatus() {
   h += stat("Up", dur(d.uptime));
   $("#status").innerHTML = h;
   $("#level-now").textContent = d.level.toFixed(0);
+  $("#ha-card").classList.toggle("hidden", !d.ha_api);
+  if (d.ha_api) {
+    $("#ha-node").textContent = d.ha_node;
+    $("#ha-key").innerHTML = dot(d.ha_key, "Yes, key set", "Not yet");
+    $("#ha-clients").textContent = d.ha_clients;
+  }
   const left = d.net_pending || 0;
   $("#confirm-banner").style.display = left > 0 ? "block" : "none";
   $("#confirm-left").textContent = left;
@@ -296,6 +314,13 @@ async function waitBack(m) {
 $("#confirm-btn").addEventListener("click", async () => {
   try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
   catch (e) { alert("Not confirmed: " + e.message); }
+});
+$("#ha-forget").addEventListener("click", async () => {
+  if (!confirm("Forget Home Assistant's key?\n\nHome Assistant's current connection stops working until the Link is " +
+               "added again (or Home Assistant re-adopts it).")) return;
+  const m = $("#ha-msg");
+  try { const r = await post("/api/esphome/forget", {}); msg(m, r.ok ? "Forgotten." : "Not done.", r.ok ? "ok" : "err"); loadStatus(); }
+  catch (e) { msg(m, e.message, "err"); }
 });
 $("#log-btn").addEventListener("click", async () => {
   const p = $("#log");

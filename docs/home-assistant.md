@@ -1,0 +1,116 @@
+# Home Assistant
+
+The Link shows up in Home Assistant as an **ESPHome device**. The daemon speaks a reduced server side of ESPHome's
+native API (`src/esphome_api.cpp`), so Home Assistant's own ESPHome integration discovers it, adopts it, encrypts the
+link, shows its settings and status as entities, and lets Music Assistant pair with the player by itself. Nothing
+extra to install in Home Assistant.
+
+## Why ESPHome
+
+Music Assistant pairs Sendspin players automatically only through Home Assistant's ESPHome integration: Music
+Assistant asks Home Assistant for the Sendspin client ids it can get a pairing token for
+(`sendspin/subscribe_clients`), and only ESPHome devices provide them (HA's `esphome/sendspin.py`, MA's
+`providers/sendspin/hass_auto_pair.py`; Home Assistant 2026.11 and Music Assistant 2.10.9 or later). MQTT discovery
+or a custom integration would give entities, but no pairing. echo-dot-assist's hassmic does the same for converted
+Echos; this is a reduced port of its `proto_esphome.c` (MIT).
+
+## Adding it
+
+1. Boot the Link. It announces `_esphomelib._tcp` beside `_sendspin._tcp` over mDNS.
+2. In Home Assistant: Settings, Devices & services. It offers the discovered "Echo Link"; add it.
+3. Home Assistant sets an encryption key of its own on the Link (it starts without one) and connects with it.
+4. Within a minute Music Assistant pairs with the player through Home Assistant: no token to copy.
+
+The settings page's *Home Assistant* card shows whether a key is set and how many connections there are.
+
+Tested on the Link (2026-12-09, Home Assistant with ESPHome 2026.11, Music Assistant 2.10.15): discovered, adopted,
+key set, entities created; a change from Home Assistant reached the DAC and LEDs, a change on the page reached
+Home Assistant; Music Assistant logged "Paired <client id> with the token from Home Assistant".
+
+## Identity
+
+| | |
+|---|---|
+| Node name | `echo-link-` and the Ethernet MAC's last three bytes, e.g. `echo-link-5a1b2c`. Stable: it does not follow the host name or the player name, because Home Assistant matches the device by it |
+| Unique id | the Ethernet MAC |
+| Shown as | the player name (*Echo Link* by default), model "Echo Link", manufacturer "sendspin-link", firmware the daemon's version |
+| Visit link | the settings page (the device info names its port) |
+
+## Entities
+
+Settings (category *config*), each the same setting as on the settings page ([settings.md](settings.md)): a change
+from either side shows on the other at once.
+
+| Entity | Kind | Setting |
+|---|---|---|
+| Input | select: Automatic, RCA, Optical, Coaxial | `input` |
+| Digital input priority | select: Optical first, Coaxial first | `auto_priority` |
+| RCA outputs | select: Volume-controlled, Fixed line level | `line_out` |
+| RCA fixed level | number 0-100 % | `line_out_level` |
+| Maximum volume | number 10-100 % | `max_volume` |
+| Line-in streaming | switch (restarts the player) | `line_in` |
+| Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
+| Silence before stopped | number 1-600 s | `signal_hold` |
+| Knob sensitivity | number 1-10 | `knob_step` |
+| Action button | select: Play / pause, Mute / unmute, Nothing | `button` |
+| Light brightness | number 0-100 % | `led_brightness` |
+| Show volume on the ring | switch | `led_volume` |
+| Restart | button | restarts the player |
+
+Status:
+
+| Entity | Kind | |
+|---|---|---|
+| Input signal | binary sensor (sound) | the selected input is above the threshold |
+| Line-in streaming now | binary sensor (running) | Music Assistant is taking the line input |
+| Current input | text sensor | RCA, Optical, Coaxial |
+| Input level | sensor, dBFS (diagnostic) | sent at most every 10 s, and only when it moved by a whole dB |
+| Headphones | binary sensor (plug, diagnostic) | |
+
+Left out on purpose:
+
+- **No media player**: the Music Assistant integration already gives Home Assistant one for the Link.
+- **Network and password**: page-only. An automation that changes the address can lose the device, and the page has
+  the trial-and-revert safety ([settings.md](settings.md)).
+- **Where the line-in plays** when a signal appears: Music Assistant's player setting (*Source autostart target*).
+  The *Input signal* sensor is there for automations that want to decide themselves.
+
+Entity keys are fixed (Home Assistant keeps an entity by its key): a new entity takes a new key, a removed one's key
+is never reused (`main.cpp`, `HK_*`).
+
+## Encryption
+
+As ESPHome's `api: encryption:` without a key in the YAML:
+
+- Without a key the Link takes plaintext connections and a Noise connection with the all-zero PSK. Home Assistant
+  sets its key over the latter (`NoiseEncryptionSetKeyRequest`), so the key never crosses the network readable.
+- With a key only that key gets in (`Noise_NNpsk0_25519_ChaChaPoly_SHA256`); plaintext and other keys are refused, and
+  a connection that got in before the key was set is closed.
+- The key is in `/data/local/sendspin-link/esphome-key` (0600).
+- Deleting the device in Home Assistant sends an empty key, which starts over. The settings page's *Forget Home
+  Assistant's key* does the same from the Link's side (for example when Home Assistant lost the device while the Link
+  was off).
+- The Sendspin pairing token goes only over the connection that holds the key, as ESPHome hands it out.
+
+## Notes
+
+- **Music Assistant after an unpair.** If you unpair the Link in Music Assistant, Music Assistant does not dial it again
+  by itself (it blocks redialling a client after an `unpaired` goodbye, in memory), so the automatic pairing does not
+  happen until Music Assistant restarts. A new Link, or one Music Assistant never unpaired, pairs at once.
+- **Two Links.** The node names differ (the MAC), but both default to the host name `echo-link`; give each its own on
+  the settings page so `<host>.local` stays unique.
+- **The Fire OS rescue mode** runs the API too, but does not announce it (its mDNS goes through Android's mdnsd);
+  Home Assistant reaches it only if added by address.
+- The daemon's `-e PORT` moves the API (default 6053), `-e 0` turns it off.
+
+## Testing
+
+`tests/esphome_api_test.py` runs the PC build against `aioesphomeapi` (the library Home Assistant's integration
+uses): plaintext before a key, device info, capabilities with Sendspin's client id, entities, states, commands that
+change `settings.conf`, a page change pushed to Home Assistant, the key set over the zero PSK, plaintext, the zero PSK
+and other keys refused afterwards, the pairing token only over the keyed link, the key cleared.
+
+```sh
+pip install aioesphomeapi
+python3 tests/esphome_api_test.py build-host/sendspin-link
+```

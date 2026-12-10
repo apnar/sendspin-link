@@ -26,7 +26,7 @@ if(NOT SL_TARGET)
 endif()
 message(STATUS "sendspin-link target: ${SL_TARGET}")
 
-set(SL_SOURCES src/main.cpp src/settings.cpp src/web_ui.cpp sendspin-cpp/examples/common/file_persistence_provider.cpp)
+set(SL_SOURCES src/main.cpp src/settings.cpp src/web_ui.cpp src/esphome_api.cpp sendspin-cpp/examples/common/file_persistence_provider.cpp)
 set(SL_HW_SOURCES src/alsa_capture.cpp src/alsa_output.cpp src/alsa_ctl.cpp src/link_hw.cpp src/latency_probe.cpp)
 if(SL_TARGET STREQUAL "android")
     list(APPEND SL_SOURCES ${SL_HW_SOURCES} src/opensl_output.cpp src/mdns_android.cpp)

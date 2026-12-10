@@ -1,0 +1,693 @@
+// sendspin-link: the ESPHome native API (esphome_api.h says what and why)
+#include "esphome_api.h"
+
+#include <noise/protocol.h>
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+// Message ids (api.proto's `option (id)`)
+enum : unsigned {
+    HELLO_REQ = 1, HELLO_RESP = 2, AUTH_REQ = 3, AUTH_RESP = 4, DISCONNECT_REQ = 5, DISCONNECT_RESP = 6,
+    PING_REQ = 7, PING_RESP = 8, DEVICE_INFO_REQ = 9, DEVICE_INFO_RESP = 10, LIST_ENTITIES_REQ = 11,
+    LIST_BINARY_SENSOR = 12, LIST_SENSOR = 16, LIST_SWITCH = 17, LIST_TEXT_SENSOR = 18, LIST_DONE = 19,
+    SUBSCRIBE_STATES = 20, BINARY_SENSOR_STATE = 21, SENSOR_STATE = 25, SWITCH_STATE = 26, TEXT_SENSOR_STATE = 27,
+    SWITCH_COMMAND = 33, LIST_NUMBER = 49, NUMBER_STATE = 50, NUMBER_COMMAND = 51, LIST_SELECT = 52,
+    SELECT_STATE = 53, SELECT_COMMAND = 54, LIST_BUTTON = 61, BUTTON_COMMAND = 62, SET_KEY_REQ = 124,
+    SET_KEY_RESP = 125, DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP = 150, SENDSPIN_TOKEN_REQ = 159,
+    SENDSPIN_TOKEN_RESP = 160,
+};
+enum { SS_FEAT_PAIRING_TOKEN = 1 };
+enum { SS_TOKEN_NOT_READY = 0, SS_TOKEN_OK = 1, SS_TOKEN_ENCRYPTION_REQUIRED = 2, SS_TOKEN_DISABLED = 3 };
+constexpr int MAX_CLIENTS = 4;
+constexpr size_t MAX_MESSAGE = 16384;    // what Home Assistant sends us is small; more is not a client of ours
+
+// ---- protobuf's wire format, as much as this needs
+struct Pb {
+    std::string b;
+    void varint(uint64_t v) {
+        do { uint8_t c = v & 0x7f; v >>= 7; if (v) c |= 0x80; b += static_cast<char>(c); } while (v);
+    }
+    void u(int f, uint64_t v) { if (v) { varint(static_cast<uint64_t>(f) << 3); varint(v); } }
+    void bytes(int f, const std::string& s) { if (!s.empty()) { varint(static_cast<uint64_t>(f) << 3 | 2); varint(s.size()); b += s; } }
+    void str(int f, const std::string& s) { bytes(f, s); }
+    void fixed32(int f, uint32_t v) {
+        varint(static_cast<uint64_t>(f) << 3 | 5);
+        for (int i = 0; i < 4; i++) b += static_cast<char>(v >> (8 * i) & 0xff);
+    }
+    void flt(int f, float v) { uint32_t x; std::memcpy(&x, &v, 4); fixed32(f, x); }
+    void sint(int f, int32_t v) { u(f, (static_cast<uint32_t>(v) << 1) ^ static_cast<uint32_t>(v >> 31)); }
+};
+
+struct Field { unsigned field = 0, wire = 0; uint64_t v = 0; const uint8_t* data = nullptr; size_t len = 0; };
+
+bool uvarint(const uint8_t** p, const uint8_t* end, uint64_t* out) {
+    uint64_t v = 0;
+    for (int sh = 0; sh < 64 && *p < end; sh += 7) {
+        uint8_t c = *(*p)++;
+        v |= static_cast<uint64_t>(c & 0x7f) << sh;
+        if (!(c & 0x80)) { *out = v; return true; }
+    }
+    return false;
+}
+
+// One field, or false at the end or on anything malformed (what comes before a key is set comes from anyone)
+bool next(const uint8_t** p, const uint8_t* end, Field* f) {
+    uint64_t k, v;
+    if (!uvarint(p, end, &k) || !(k >> 3) || (k >> 3) > 0x1fffffffu) return false;
+    *f = Field{};
+    f->field = static_cast<unsigned>(k >> 3);
+    f->wire = k & 7;
+    switch (f->wire) {
+        case 0: if (!uvarint(p, end, &v)) return false; f->v = v; break;
+        case 1: if (end - *p < 8) return false; *p += 8; break;
+        case 2:
+            if (!uvarint(p, end, &v) || static_cast<uint64_t>(end - *p) < v) return false;
+            f->data = *p; f->len = static_cast<size_t>(v); *p += v;
+            break;
+        case 5: { if (end - *p < 4) return false; uint32_t x = 0; for (int i = 0; i < 4; i++) x |= static_cast<uint32_t>((*p)[i]) << (8 * i); f->v = x; *p += 4; break; }
+        default: return false;
+    }
+    return true;
+}
+
+// ---- base64 (the key as Home Assistant sends and the file keeps it)
+const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string b64_encode(const uint8_t* d, size_t n) {
+    std::string o;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = d[i] << 16 | (i + 1 < n ? d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0);
+        o += B64[v >> 18 & 63];
+        o += B64[v >> 12 & 63];
+        o += i + 1 < n ? B64[v >> 6 & 63] : '=';
+        o += i + 2 < n ? B64[v & 63] : '=';
+    }
+    return o;
+}
+
+int b64_decode(const std::string& in, uint8_t* out, size_t cap) {
+    uint32_t buf = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (char c : in) {
+        const char* q = c ? std::strchr(B64, c) : nullptr;
+        if (!q) { if (c == '=' || c == '\n' || c == '\r') break; return -1; }
+        buf = buf << 6 | static_cast<uint32_t>(q - B64);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n >= cap) return -1;
+            out[n++] = static_cast<uint8_t>(buf >> bits & 0xff);
+        }
+    }
+    return static_cast<int>(n);
+}
+
+void wipe(void* p, size_t n) { volatile uint8_t* c = static_cast<volatile uint8_t*>(p); while (n--) *c++ = 0; }
+
+bool read_full(int fd, void* buf, size_t n) {
+    uint8_t* p = static_cast<uint8_t*>(buf);
+    while (n) {
+        ssize_t r = ::recv(fd, p, n, 0);
+        if (r <= 0) { if (r < 0 && errno == EINTR) continue; return false; }
+        p += r;
+        n -= static_cast<size_t>(r);
+    }
+    return true;
+}
+
+bool write_full(int fd, const void* buf, size_t n) {
+    const uint8_t* p = static_cast<const uint8_t*>(buf);
+    while (n) {
+        ssize_t w = ::send(fd, p, n, MSG_NOSIGNAL);
+        if (w <= 0) { if (w < 0 && errno == EINTR) continue; return false; }
+        p += w;
+        n -= static_cast<size_t>(w);
+    }
+    return true;
+}
+
+// A Noise frame: 0x01, the length big-endian, the bytes (a handshake message or a ciphertext)
+bool write_frame(int fd, const uint8_t* d, size_t n) {
+    if (n > 0xffff) return false;
+    std::string f;
+    f += '\x01';
+    f += static_cast<char>(n >> 8);
+    f += static_cast<char>(n & 0xff);
+    f.append(reinterpret_cast<const char*>(d), n);
+    return write_full(fd, f.data(), f.size());
+}
+
+// The body of a Noise frame whose 0x01 was read
+long read_frame(int fd, uint8_t* buf) {
+    uint8_t h[2];
+    if (!read_full(fd, h, 2)) return -1;
+    size_t len = static_cast<size_t>(h[0]) << 8 | h[1];
+    return len && !read_full(fd, buf, len) ? -1 : static_cast<long>(len);
+}
+
+}  // namespace
+
+struct EsphomeApi::Client {
+    int fd = -1;
+    bool states = false;        // subscribed to states
+    bool enc = false;           // Noise frames
+    bool keyed = false;         // with the device key (not the zero PSK of adoption)
+    NoiseCipherState* tx = nullptr;
+    NoiseCipherState* rx = nullptr;
+    ~Client() {
+        if (tx) noise_cipherstate_free(tx);
+        if (rx) noise_cipherstate_free(rx);
+    }
+};
+
+EsphomeApi::EsphomeApi(uint16_t port, std::string key_path, Handlers h)
+    : port_(port), key_path_(std::move(key_path)), h_(std::move(h)) {}
+
+EsphomeApi::~EsphomeApi() {
+    run_.store(false);
+    if (accept_.joinable()) accept_.join();
+    if (listen_fd_ >= 0) ::close(listen_fd_);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (auto& c : clients_) ::shutdown(c->fd, SHUT_RDWR);
+    }
+    for (int i = 0; i < 40; i++) {      // the readers end and remove themselves
+        { std::lock_guard<std::mutex> l(mu_); if (clients_.empty()) break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    wipe(key_, sizeof key_);
+}
+
+void EsphomeApi::key_load() {
+    have_key_ = false;
+    FILE* f = std::fopen(key_path_.c_str(), "r");
+    if (!f) return;
+    char t[128] = "";
+    if (std::fgets(t, sizeof t, f) && b64_decode(t, key_, sizeof key_) == 32) have_key_ = true;
+    else std::fprintf(stderr, "esphome: %s is not a key, ignored\n", key_path_.c_str());
+    std::fclose(f);
+    wipe(t, sizeof t);
+}
+
+bool EsphomeApi::start() {
+    { std::lock_guard<std::mutex> l(mu_); key_load(); }
+    listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listen_fd_ < 0) { perror("esphome: socket"); return false; }
+    int one = 1;
+    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port_);
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) || ::listen(listen_fd_, 4)) {
+        std::fprintf(stderr, "esphome: port %u: %s\n", port_, std::strerror(errno));
+        ::close(listen_fd_);
+        listen_fd_ = -1;
+        return false;
+    }
+    run_.store(true);
+    accept_ = std::thread([this] { accept_run(); });
+    std::fprintf(stderr, "esphome: API on port %u (%s)\n", port_, has_key() ? "encrypted, key set" : "no key yet: Home Assistant sets one when it adopts the device");
+    return true;
+}
+
+bool EsphomeApi::has_key() { std::lock_guard<std::mutex> l(mu_); return have_key_; }
+
+int EsphomeApi::connected() { std::lock_guard<std::mutex> l(mu_); return static_cast<int>(clients_.size()); }
+
+// lock held.  b64: as Home Assistant sends it; empty clears
+bool EsphomeApi::key_set(const std::string& b64) {
+    if (b64.empty()) {
+        if (::unlink(key_path_.c_str()) && errno != ENOENT) { std::fprintf(stderr, "esphome: cannot remove %s\n", key_path_.c_str()); return false; }
+        wipe(key_, sizeof key_);
+        have_key_ = false;
+        std::fprintf(stderr, "esphome: key cleared, Home Assistant may adopt the device again\n");
+        return true;
+    }
+    uint8_t raw[32];
+    if (b64.size() > 64 || b64_decode(b64, raw, sizeof raw) != 32) { std::fprintf(stderr, "esphome: refused a key that is not 32 bytes\n"); return false; }
+    std::string tmp = key_path_ + ".tmp";
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    std::string line = b64_encode(raw, 32) + "\n";
+    bool ok = fd >= 0 && ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) && fsync(fd) == 0;
+    if (fd >= 0) ::close(fd);
+    if (ok) ok = ::rename(tmp.c_str(), key_path_.c_str()) == 0;
+    wipe(&line[0], line.size());
+    if (!ok) { ::unlink(tmp.c_str()); wipe(raw, 32); std::fprintf(stderr, "esphome: cannot write %s\n", key_path_.c_str()); return false; }
+    std::memcpy(key_, raw, 32);
+    wipe(raw, 32);
+    have_key_ = true;
+    std::fprintf(stderr, "esphome: key set, only encrypted connections with it from now on\n");
+    return true;
+}
+
+bool EsphomeApi::forget_key() {
+    bool ok;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        ok = key_set("");
+        for (auto& c : clients_) ::shutdown(c->fd, SHUT_RDWR);
+    }
+    if (ok && on_key_changed) on_key_changed();
+    return ok;
+}
+
+void EsphomeApi::relist() {
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto& c : clients_) ::shutdown(c->fd, SHUT_RDWR);
+}
+
+void EsphomeApi::accept_run() {
+    while (run_.load()) {
+        pollfd p{listen_fd_, POLLIN, 0};
+        if (poll(&p, 1, 250) <= 0) continue;
+        int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
+        if (fd < 0) continue;
+        int one = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        // Home Assistant pings every 20 s or so: a link silent for 90 s is gone
+        timeval tv{90, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        timeval stv{10, 0};
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+        auto c = std::make_shared<Client>();
+        c->fd = fd;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (static_cast<int>(clients_.size()) >= MAX_CLIENTS) {
+                std::fprintf(stderr, "esphome: client refused, %d connected already\n", MAX_CLIENTS);
+                ::close(fd);
+                continue;
+            }
+            clients_.push_back(c);
+        }
+        std::thread([this, c] { serve(c); }).detach();
+    }
+}
+
+// Client hello (ignored), handshake message 1, our server hello and message 2.  With a key only that key gets in;
+// without one only the all-zero PSK, which is what Home Assistant adopts with.  True: encrypted from here on
+bool EsphomeApi::handshake(Client& c) {
+    static uint8_t buf[65536];   // (one handshake at a time: the readers hold hs_mu below)
+    static std::mutex hs_mu;
+    std::lock_guard<std::mutex> hl(hs_mu);
+    uint8_t pre = 0;
+    long n;
+    if (read_frame(c.fd, buf) < 0 || !read_full(c.fd, &pre, 1) || pre != 1 || (n = read_frame(c.fd, buf)) < 1 || buf[0] != 0)
+        return false;
+    uint8_t psk[32] = {};
+    bool keyed;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        keyed = have_key_;
+        if (keyed) std::memcpy(psk, key_, 32);
+    }
+    Device d = h_.device();
+    std::string mac_plain;
+    for (char ch : d.mac) if (ch != ':') mac_plain += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    std::string hello;
+    hello += '\x01';                    // the protocol chosen: Noise
+    hello += d.node;
+    hello += '\0';
+    hello += mac_plain;
+    hello += '\0';
+    if (!write_frame(c.fd, reinterpret_cast<const uint8_t*>(hello.data()), hello.size())) return false;
+
+    NoiseHandshakeState* hs = nullptr;
+    bool ok = noise_handshakestate_new_by_name(&hs, NOISE_NAME, NOISE_ROLE_RESPONDER) == NOISE_ERROR_NONE &&
+              noise_handshakestate_set_prologue(hs, "NoiseAPIInit\0\0", 14) == NOISE_ERROR_NONE &&
+              noise_handshakestate_set_pre_shared_key(hs, psk, 32) == NOISE_ERROR_NONE &&
+              noise_handshakestate_start(hs) == NOISE_ERROR_NONE;
+    wipe(psk, sizeof psk);
+    if (ok) {
+        NoiseBuffer mb, pb;
+        uint8_t payload[256];
+        noise_buffer_set_input(mb, buf + 1, static_cast<size_t>(n - 1));
+        noise_buffer_set_output(pb, payload, sizeof payload);
+        if (noise_handshakestate_read_message(hs, &mb, &pb) != NOISE_ERROR_NONE) {
+            static const char fail[] = "\x01Handshake MAC failure";     // what the client reports as a wrong key
+            write_frame(c.fd, reinterpret_cast<const uint8_t*>(fail), sizeof fail - 1);
+            std::fprintf(stderr, "esphome: handshake with the wrong key (%s)\n",
+                         keyed ? "not the device key" : "no key set yet: the zero PSK was expected");
+            noise_handshakestate_free(hs);
+            return false;
+        }
+    }
+    uint8_t out[1 + 128];
+    NoiseBuffer ob;
+    noise_buffer_set_output(ob, out + 1, sizeof out - 1);
+    NoiseCipherState *tx = nullptr, *rx = nullptr;
+    ok = ok && noise_handshakestate_write_message(hs, &ob, nullptr) == NOISE_ERROR_NONE &&
+         noise_handshakestate_split(hs, &tx, &rx) == NOISE_ERROR_NONE;
+    if (hs) noise_handshakestate_free(hs);
+    if (!ok) {
+        if (tx) noise_cipherstate_free(tx);
+        if (rx) noise_cipherstate_free(rx);
+        std::fprintf(stderr, "esphome: handshake failed\n");
+        return false;
+    }
+    out[0] = 0;                         // handshake OK
+    std::lock_guard<std::mutex> l(mu_); // no state may overtake it
+    c.tx = tx;
+    c.rx = rx;
+    c.enc = true;
+    c.keyed = keyed;
+    return write_frame(c.fd, out, ob.size + 1);
+}
+
+// lock held
+void EsphomeApi::send(Client& c, unsigned type, const std::string& body) {
+    if (c.fd < 0) return;
+    bool ok;
+    if (c.enc) {
+        // inside: type and length big-endian, then the message; the cipher adds its 16-byte tag
+        if (body.size() > 0xffff - 4 - 16) { std::fprintf(stderr, "esphome: message %u too long\n", type); return; }
+        std::string pt;
+        pt += static_cast<char>(type >> 8);
+        pt += static_cast<char>(type & 0xff);
+        pt += static_cast<char>(body.size() >> 8);
+        pt += static_cast<char>(body.size() & 0xff);
+        pt += body;
+        std::string ct(pt.size() + 16, '\0');
+        std::memcpy(&ct[0], pt.data(), pt.size());
+        NoiseBuffer b;
+        noise_buffer_set_inout(b, reinterpret_cast<uint8_t*>(&ct[0]), pt.size(), ct.size());
+        ok = noise_cipherstate_encrypt(c.tx, &b) == NOISE_ERROR_NONE &&
+             write_frame(c.fd, reinterpret_cast<const uint8_t*>(ct.data()), b.size);
+    } else {
+        Pb h;
+        h.b += '\0';
+        h.varint(body.size());
+        h.varint(type);
+        h.b += body;
+        ok = write_full(c.fd, h.b.data(), h.b.size());
+    }
+    if (!ok) ::shutdown(c.fd, SHUT_RDWR);   // its reader cleans up
+}
+
+std::string EsphomeApi::state_msg(const Entity& e, const State& s, unsigned* type) {
+    Pb b;
+    b.fixed32(1, e.key);
+    switch (e.kind) {
+        case Kind::BINARY_SENSOR: *type = BINARY_SENSOR_STATE; b.u(2, s.b); b.u(3, s.missing); break;
+        case Kind::SENSOR: *type = SENSOR_STATE; b.flt(2, s.f); b.u(3, s.missing); break;
+        case Kind::SWITCH: *type = SWITCH_STATE; b.u(2, s.b); break;
+        case Kind::TEXT_SENSOR: *type = TEXT_SENSOR_STATE; b.str(2, s.s); b.u(3, s.missing); break;
+        case Kind::NUMBER: *type = NUMBER_STATE; b.flt(2, s.f); b.u(3, s.missing); break;
+        case Kind::SELECT: *type = SELECT_STATE; b.str(2, s.s); b.u(3, s.missing); break;
+        case Kind::BUTTON: *type = 0; break;     // no state
+    }
+    return b.b;
+}
+
+void EsphomeApi::publish(uint32_t key) {
+    std::vector<Entity> list = h_.entities();
+    for (auto& e : list) {
+        if (e.key != key) continue;
+        unsigned type = 0;
+        std::string m = state_msg(e, h_.state(key), &type);
+        if (!type) return;
+        std::lock_guard<std::mutex> l(mu_);
+        for (auto& c : clients_) if (c->states) send(*c, type, m);
+        return;
+    }
+}
+
+void EsphomeApi::publish_all() {
+    std::vector<Entity> list = h_.entities();
+    std::vector<std::pair<unsigned, std::string>> msgs;
+    for (auto& e : list) {
+        unsigned type = 0;
+        std::string m = state_msg(e, h_.state(e.key), &type);
+        if (type) msgs.push_back({type, m});
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto& c : clients_)
+        if (c->states) for (auto& [t, m] : msgs) send(*c, t, m);
+}
+
+// False: close the connection
+bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) {
+    const uint8_t* end = p + len;
+    Field f;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        // in before the key was set (the client that set it has had its answer): the key counts from here on
+        if (have_key_ && !c.keyed && type != DISCONNECT_REQ) {
+            std::fprintf(stderr, "esphome: closing a connection without the key\n");
+            return false;
+        }
+    }
+    switch (type) {
+        case HELLO_REQ: {
+            Device d = h_.device();
+            Pb b;
+            b.u(1, 1);
+            b.u(2, API_MINOR);
+            b.str(3, "sendspin-link " + d.version);
+            b.str(4, d.node);
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, HELLO_RESP, b.b);
+            break;
+        }
+        case AUTH_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, AUTH_RESP, ""); break; }   // no password
+        case DISCONNECT_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, DISCONNECT_RESP, ""); return false; }
+        case PING_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, PING_RESP, ""); break; }
+        case DEVICE_INFO_REQ: {
+            Device d = h_.device();
+            bool provisionable;
+            { std::lock_guard<std::mutex> l(mu_); provisionable = !have_key_; }
+            Pb b;
+            b.str(2, d.node);
+            b.str(3, d.mac);
+            b.str(4, ESPHOME_VERSION);
+            b.str(5, __DATE__ ", " __TIME__);
+            // With a project name Home Assistant shows its two halves as manufacturer and model, and the project
+            // version as the firmware (model and manufacturer fields then go unused)
+            b.str(6, d.model);
+            b.str(8, "sendspin-link." + d.model);
+            b.str(9, d.version);
+            if (d.web_port) b.u(10, d.web_port);
+            b.str(12, "Amazon");
+            b.str(13, d.friendly);
+            b.u(19, 1);                     // api_encryption_supported
+            b.u(26, provisionable);         // api_encryption_provisionable: Home Assistant sets the key
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, DEVICE_INFO_RESP, b.b);
+            break;
+        }
+        case DEVICE_CAPS_REQ: {
+            // The client id is the player id Music Assistant knows us by (public: every Sendspin hello carries
+            // it); with PAIRING_TOKEN Home Assistant asks for the token and Music Assistant pairs by itself
+            std::string id = h_.sendspin_client_id ? h_.sendspin_client_id() : "";
+            Pb b;
+            if (!id.empty()) {
+                Pb s;
+                s.u(1, SS_FEAT_PAIRING_TOKEN);
+                s.str(2, id);
+                b.bytes(6, s.b);
+            }
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, DEVICE_CAPS_RESP, b.b);
+            break;
+        }
+        case SENDSPIN_TOKEN_REQ: {
+            // Only over the connection with the device key, as ESPHome hands it out: whoever has the token can pair a
+            // server with this player.  No key yet: ENCRYPTION_REQUIRED; Home Assistant asks again once it set one
+            bool keyed;
+            { std::lock_guard<std::mutex> l(mu_); keyed = c.keyed; }
+            std::string id = h_.sendspin_client_id ? h_.sendspin_client_id() : "";
+            Pb b;
+            if (id.empty()) b.u(1, SS_TOKEN_DISABLED);
+            else if (!keyed) b.u(1, SS_TOKEN_ENCRYPTION_REQUIRED);
+            else {
+                std::string tok = h_.pairing_token ? h_.pairing_token() : "";
+                if (tok.empty()) b.u(1, SS_TOKEN_NOT_READY);
+                else { b.u(1, SS_TOKEN_OK); b.str(2, tok); }
+                wipe(&tok[0], tok.size());
+            }
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, SENDSPIN_TOKEN_RESP, b.b);
+            wipe(&b.b[0], b.b.size());
+            break;
+        }
+        case LIST_ENTITIES_REQ: {
+            std::vector<std::pair<unsigned, std::string>> msgs;
+            for (auto& e : h_.entities()) {
+                Pb b;
+                b.str(1, e.object_id);
+                b.fixed32(2, e.key);
+                b.str(3, e.name);
+                unsigned t = 0;
+                switch (e.kind) {
+                    case Kind::BINARY_SENSOR:
+                        t = LIST_BINARY_SENSOR;
+                        b.str(5, e.device_class); b.u(7, e.disabled_by_default); b.str(8, e.icon); b.u(9, e.category);
+                        break;
+                    case Kind::SENSOR:
+                        t = LIST_SENSOR;
+                        b.str(5, e.icon); b.str(6, e.unit); b.u(7, static_cast<uint64_t>(e.decimals));
+                        b.str(9, e.device_class); b.u(10, e.state_class); b.u(12, e.disabled_by_default); b.u(13, e.category);
+                        break;
+                    case Kind::SWITCH:
+                        t = LIST_SWITCH;
+                        b.str(5, e.icon); b.u(7, e.disabled_by_default); b.u(8, e.category); b.str(9, e.device_class);
+                        break;
+                    case Kind::TEXT_SENSOR:
+                        t = LIST_TEXT_SENSOR;
+                        b.str(5, e.icon); b.u(6, e.disabled_by_default); b.u(7, e.category); b.str(8, e.device_class);
+                        break;
+                    case Kind::NUMBER:
+                        t = LIST_NUMBER;
+                        b.str(5, e.icon); b.flt(6, e.min); b.flt(7, e.max); b.flt(8, e.step); b.u(9, e.disabled_by_default);
+                        b.u(10, e.category); b.str(11, e.unit); b.u(12, e.mode); b.str(13, e.device_class);
+                        break;
+                    case Kind::SELECT:
+                        t = LIST_SELECT;
+                        b.str(5, e.icon);
+                        for (auto& o : e.options) b.str(6, o);
+                        b.u(7, e.disabled_by_default); b.u(8, e.category);
+                        break;
+                    case Kind::BUTTON:
+                        t = LIST_BUTTON;
+                        b.str(5, e.icon); b.u(6, e.disabled_by_default); b.u(7, e.category); b.str(8, e.device_class);
+                        break;
+                }
+                msgs.push_back({t, b.b});
+            }
+            std::lock_guard<std::mutex> l(mu_);
+            for (auto& [t, m] : msgs) send(c, t, m);
+            send(c, LIST_DONE, "");
+            break;
+        }
+        case SUBSCRIBE_STATES: {
+            { std::lock_guard<std::mutex> l(mu_); c.states = true; }
+            std::vector<std::pair<unsigned, std::string>> msgs;
+            for (auto& e : h_.entities()) {
+                unsigned t = 0;
+                std::string m = state_msg(e, h_.state(e.key), &t);
+                if (t) msgs.push_back({t, m});
+            }
+            std::lock_guard<std::mutex> l(mu_);
+            for (auto& [t, m] : msgs) send(c, t, m);
+            break;
+        }
+        case SWITCH_COMMAND: case NUMBER_COMMAND: case SELECT_COMMAND: case BUTTON_COMMAND: {
+            uint32_t key = 0;
+            State v;
+            bool has_key = false;
+            while (next(&p, end, &f)) {
+                if (f.field == 1 && f.wire == 5) { key = static_cast<uint32_t>(f.v); has_key = true; }
+                else if (f.field == 2 && type == SWITCH_COMMAND && f.wire == 0) v.b = f.v != 0;
+                else if (f.field == 2 && type == NUMBER_COMMAND && f.wire == 5) { uint32_t x = static_cast<uint32_t>(f.v); std::memcpy(&v.f, &x, 4); }
+                else if (f.field == 2 && type == SELECT_COMMAND && f.data) v.s.assign(reinterpret_cast<const char*>(f.data), f.len);
+            }
+            // (a command needs the key field; protobuf leaves a zero out, and no entity of ours has key 0)
+            if (has_key && h_.command) h_.command(key, v);
+            break;
+        }
+        case SET_KEY_REQ: {
+            // Without a key: from an encrypted (zero-PSK) connection only, so the key never crosses the network
+            // readable.  With one: only from a connection that has it (Home Assistant rotating or clearing it)
+            std::string k;
+            while (next(&p, end, &f)) if (f.field == 1 && f.data) k.assign(reinterpret_cast<const char*>(f.data), f.len);
+            bool ok = false, changed = false;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                if (have_key_ ? c.keyed : c.enc) {
+                    ok = key_set(k);
+                    changed = ok;
+                    if (ok && have_key_) c.keyed = true;
+                } else {
+                    std::fprintf(stderr, "esphome: key change refused (%s connection)\n", have_key_ ? "unkeyed" : "plaintext");
+                }
+                Pb b;
+                b.u(1, ok);
+                send(c, SET_KEY_RESP, b.b);
+            }
+            wipe(&k[0], k.size());
+            if (changed && on_key_changed) on_key_changed();
+            break;
+        }
+        default:
+            break;      // subscriptions to logs, actions, HA states, time: nothing of ours uses them
+    }
+    return true;
+}
+
+void EsphomeApi::serve(std::shared_ptr<Client> cp) {
+    Client& c = *cp;
+    std::vector<uint8_t> buf(65536), pt(65536);
+    uint8_t pre = 0;
+    bool keyed_dev;
+    { std::lock_guard<std::mutex> l(mu_); keyed_dev = have_key_; }
+    bool ok = read_full(c.fd, &pre, 1);
+    if (ok && pre == 1) {
+        ok = handshake(c);
+    } else if (ok && keyed_dev) {               // the client sees 0x01 and reports "requires encryption"
+        std::fprintf(stderr, "esphome: plaintext connection refused, the device has a key\n");
+        write_frame(c.fd, nullptr, 0);
+        ok = false;
+    } else if (ok && pre != 0) {
+        ok = false;
+    }
+    if (ok) std::fprintf(stderr, "esphome: client connected (%s)\n", c.enc ? (c.keyed ? "encrypted" : "zero PSK, to set the key") : "plaintext");
+    for (bool first = true; ok; first = false) {
+        unsigned type;
+        size_t len;
+        const uint8_t* msg;
+        if (c.enc) {
+            long fl;
+            if (!read_full(c.fd, &pre, 1) || pre != 1 || (fl = read_frame(c.fd, buf.data())) < 0) break;
+            NoiseBuffer b;
+            noise_buffer_set_inout(b, buf.data(), static_cast<size_t>(fl), buf.size());
+            if (noise_cipherstate_decrypt(c.rx, &b) != NOISE_ERROR_NONE || b.size < 4) {
+                std::fprintf(stderr, "esphome: bad frame, closing\n");
+                break;
+            }
+            type = static_cast<unsigned>(buf[0]) << 8 | buf[1];
+            len = static_cast<size_t>(buf[2]) << 8 | buf[3];
+            if (len != b.size - 4) break;
+            msg = buf.data() + 4;
+        } else {
+            if (!first && !read_full(c.fd, &pre, 1)) break;
+            if (pre != 0) break;
+            uint64_t l64 = 0, t64 = 0;
+            uint8_t vb[10];
+            auto rd_varint = [&](uint64_t* out) {
+                for (int i = 0; i < 10; i++) {
+                    if (!read_full(c.fd, &vb[i], 1)) return false;
+                    if (!(vb[i] & 0x80)) { const uint8_t* q = vb; return uvarint(&q, vb + i + 1, out); }
+                }
+                return false;
+            };
+            if (!rd_varint(&l64) || !rd_varint(&t64) || l64 > MAX_MESSAGE) break;
+            len = static_cast<size_t>(l64);
+            type = static_cast<unsigned>(t64);
+            if (len && !read_full(c.fd, pt.data(), len)) break;
+            msg = pt.data();
+        }
+        if (!handle(c, type, msg, len)) break;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    ::close(c.fd);
+    c.fd = -1;
+    for (auto it = clients_.begin(); it != clients_.end(); ++it)
+        if (it->get() == &c) { clients_.erase(it); break; }
+    std::fprintf(stderr, "esphome: client disconnected (%zu left)\n", clients_.size());
+}

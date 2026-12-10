@@ -13,6 +13,7 @@ its *management* role only handles pairing. So settings fall in two places:
 |---|---|
 | **Music Assistant**, the Link player's settings | where the line input plays when a signal appears (*Source autostart target*: off, the Link itself, another player or a group); the sync delay (Sendspin's `set_output_delay`, which the library stores on the Link) |
 | **The Link's page** | everything about the device itself: below |
+| **Home Assistant** | the same device settings as entities, both ways ([home-assistant.md](home-assistant.md)); network and password stay page-only |
 
 The page shows the sync delay and points to Music Assistant for both. It does not duplicate them.
 
@@ -33,6 +34,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   brightness; whether a volume change shows on the ring.
 - **Network** (Linux only): host name (also the mDNS name), DHCP or a static address, gateway, DNS, time servers.
   Changes are tried first; see below.
+- **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
+  ([home-assistant.md](home-assistant.md)).
 - **Password**: optional, see *Security*.
 - **Maintenance**: the daemon's log, restart the daemon, reboot the Link (the page warns that without a permanent
   unlock a reboot comes back as stock Fire OS).
@@ -111,5 +114,6 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`; starts a trial; `{"ok", "url", "confirm_within"}` |
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
+| `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |
 
 The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

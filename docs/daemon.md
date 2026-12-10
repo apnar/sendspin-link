@@ -27,6 +27,7 @@ sendspin-link [options]
   -t DBFS       signal-present threshold (default -50)
   -k STEP       volume points per knob step (default 2)
   -w PORT       the settings page's port (default 80; 8080 on a PC build; 0: none)
+  -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)
   -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)
   -m            no mDNS announcement
   -H HOST       mDNS host name, Linux build (default echo-link: echo-link.local)
@@ -75,6 +76,9 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug detects every s
 - `-s` dials a known server as well. sendspin-cpp also dials back the last server it played for.
 
 ## Pairing with Music Assistant
+
+With Home Assistant (2026.11 or later) and Music Assistant (2.10.9 or later), adding the Link in Home Assistant is
+enough: Music Assistant pairs through it by itself ([home-assistant.md](home-assistant.md)). By hand:
 
 Sendspin players pair with a token. sendspin-link writes it to `<state>/pairing-token` (mode 0600) on first start
 and never logs it (sendspin-cpp logs the Pairing PSK at info level, so the default log level is warnings).

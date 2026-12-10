@@ -37,6 +37,7 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | selected per Amazon's own code; **not tested yet** |
 | Volume knob, action button, LED ring | **work** |
+| Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself |
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, optional password |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Warm reboot back into our image | **no**: a reboot or crash comes back as stock Fire OS (see [boot-chain.md](docs/boot-chain.md#warm-resets)) |
@@ -94,6 +95,9 @@ Day to day, once installed:
 - **Every boot**: both cables out, hold the action button, power up, release after about a second, run your BROM
   step. The knob ring shows a comet while Linux starts, then "ready" (the ring fills, flashes and fades), then two
   pulses when Music Assistant connects.
+- **In Home Assistant** add the discovered "Echo Link" (Settings, Devices & services). Music Assistant then pairs
+  with the player by itself, and the Link's settings and status are entities. See
+  [docs/home-assistant.md](docs/home-assistant.md).
 - **In Music Assistant** the Link is a player like any other (and in Home Assistant through the Music Assistant
   integration). Its line input appears as *Sendspin Source (Echo Link)*: Music Assistant starts it on the Link
   itself when it hears a signal; play it elsewhere by selecting it on another player or grouping.
@@ -108,8 +112,8 @@ Day to day, once installed:
 
 Installing from scratch: [docs/install.md](docs/install.md). In short: back up the eMMC; build the patched
 preloader, the trampoline, stage0 and the `swdl` image from your own dumps; build the daemon and the Alpine root;
-write `swdl` from the unlocked fastboot; put the root on userdata; boot; pair with
-`tools/ma-pair.py`.
+write `swdl` from the unlocked fastboot; put the root on userdata; boot; add it in Home Assistant (Music Assistant
+pairs through it), or pair by hand with `tools/ma-pair.py`.
 
 ## Building
 
@@ -140,7 +144,7 @@ for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.
 ```
 src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
                         volume, inputs, LEDs, knob/button), settings (the settings files), web_ui + web_page.h
-                        (the settings page), mdns_responder (Linux), mdns_android + opensl_output (Fire OS),
+                        (the settings page), esphome_api (Home Assistant), mdns_responder (Linux), mdns_android + opensl_output (Fire OS),
                         latency_probe (-L), host_audio.h (PC stand-ins)
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
@@ -151,7 +155,8 @@ boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 boot/stage0/            the ramdisk's /init and the swdl image builder
 boot/sepolicy-dev.rules the Fire OS rescue mode's SELinux rules (magiskpolicy)
-tools/ma-pair.py        pairs the player in Music Assistant with its token
+tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
+tests/                  esphome_api_test.py: the ESPHome API against aioesphomeapi
 docs/                   everything found
 ```
 
@@ -169,7 +174,7 @@ your own device's backup and are only modified in memory. Use at your own risk.
 - [TECHO5](https://github.com/HuskerMinion/techo5) and [techo5-dot](https://github.com/HuskerMinion/techo5-dot),
   whose Alpine-on-stock-kernel design for the Echo Dot 3 confirmed the approach and saved several dead ends.
 - [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist), for the Echo reverse-engineering groundwork and
-  the Fire OS root-boot conventions.
+  the Fire OS root-boot conventions; its hassmic's ESPHome API code, which `src/esphome_api.cpp` ports.
 - [Alpine Linux](https://alpinelinux.org/), [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html),
   [zig](https://ziglang.org/), [Ghidra](https://ghidra-sre.org/), [Capstone](https://www.capstone-engine.org/) and
   [Keystone](https://www.keystone-engine.org/).

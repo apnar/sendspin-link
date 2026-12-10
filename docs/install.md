@@ -91,7 +91,9 @@ connects. Then:
 ssh root@echo-link.local 'tail /data/local/sendspin-link/log'
 ```
 
-and pair it ([daemon.md](daemon.md), "Pairing").
+Then add it in Home Assistant (Settings, Devices & services: it is offered as a discovered ESPHome device); Music
+Assistant pairs with the player through Home Assistant by itself ([home-assistant.md](home-assistant.md)). Without
+Home Assistant, pair it by hand ([daemon.md](daemon.md), "Pairing").
 
 ## Every boot after
 

@@ -225,5 +225,6 @@ void WebUi::serve(int fd) {
     else if (path == "/api/network/confirm") respond(fd, 200, "application/json", h_.confirm_network());
     else if (path == "/api/restart") respond(fd, 200, "application/json", h_.restart());
     else if (path == "/api/reboot") respond(fd, 200, "application/json", h_.reboot());
+    else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
     else respond(fd, 404, "text/plain", "not found\n");
 }

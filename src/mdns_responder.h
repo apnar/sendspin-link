@@ -1,40 +1,57 @@
-// sendspin-link: a minimal mDNS responder (RFC 6762/6763) for _sendspin._tcp, for Linux on the Echo Link.
+// sendspin-link: a minimal mDNS responder (RFC 6762/6763), for Linux on the Echo Link.
 //
-// Alpine on the Link has no avahi (it would bring D-Bus and package scripts with it), and the service needs only
-// a handful of records: PTR _sendspin._tcp.local -> "<name>._sendspin._tcp.local", its SRV (port, <host>.local)
-// and TXT (path=/sendspin), the host's A record, and the DNS-SD enumeration PTR.  Answers queries for them
-// (multicast, or unicast to the asker for a QU question or one from another port than 5353), announces at start
-// and whenever the address changes, says goodbye (TTL 0) at the end.  No probing: the names are the owner's to
-// keep unique.  One thread; IPv4 only.
+// Alpine on the Link has no avahi (it would bring D-Bus and package scripts with it), and the device needs only a
+// handful of records per service: PTR <type>.local -> "<instance>.<type>.local", its SRV (port, <host>.local) and
+// TXT, the host's A record, and the DNS-SD enumeration PTRs.  Two services: _sendspin._tcp (Music Assistant dials the
+// player) and _esphomelib._tcp (Home Assistant finds the device; esphome_api.h).  Answers queries for them (multicast,
+// or unicast to the asker for a QU question or one from another port than 5353), announces at start, whenever the
+// address changes and when a TXT record changes, says goodbye (TTL 0) at the end.  No probing: the names are the
+// owner's to keep unique.  One thread; IPv4 only.
 #pragma once
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 class MdnsResponder {
 public:
-    MdnsResponder(std::string instance, std::string host, uint16_t port, std::string path)
-        : instance_(std::move(instance)), host_(std::move(host)), port_(port), path_(std::move(path)) {}
+    struct Service {
+        std::string instance;           // "Echo Link"
+        std::string type;               // "_sendspin._tcp"
+        uint16_t port = 0;
+        std::vector<std::string> txt;   // "key=value" strings
+    };
+
+    explicit MdnsResponder(std::string host) : host_(std::move(host)) {}
+    // The Sendspin service alone (the original interface)
+    MdnsResponder(std::string instance, std::string host, uint16_t port, std::string path) : host_(std::move(host)) {
+        add({std::move(instance), "_sendspin._tcp", port, {"path=" + path}});
+    }
     ~MdnsResponder();
     MdnsResponder(const MdnsResponder&) = delete;
     MdnsResponder& operator=(const MdnsResponder&) = delete;
 
+    int add(Service s);                                       // before or after start; returns its index
+    void set_txt(int index, std::vector<std::string> txt);    // announced again
     bool start();
 
 private:
-    enum Rec : unsigned { R_PTR = 1, R_SRV = 2, R_TXT = 4, R_A = 8, R_ENUM = 16 };
+    enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM };
+    struct Rec { Kind kind; int svc; bool operator==(const Rec& o) const { return kind == o.kind && svc == o.svc; } };
     void run();
-    std::vector<uint8_t> packet(unsigned answers, unsigned additional, uint32_t ttl, uint16_t id = 0) const;
+    std::vector<uint8_t> packet(const std::vector<Rec>& answers, const std::vector<Rec>& additional, uint32_t ttl,
+                                uint16_t id = 0);
     void send(const std::vector<uint8_t>& p, const void* to, unsigned tolen);
     void announce(uint32_t ttl);
 
-    std::string instance_, host_;
-    uint16_t port_;
-    std::string path_;
-    uint32_t addr_ = 0;          // our IPv4 (network order), 0 while none
+    std::string host_;
+    std::mutex mu_;                 // services_
+    std::vector<Service> services_;
+    std::atomic<bool> reannounce_{false};
+    uint32_t addr_ = 0;             // our IPv4 (network order), 0 while none
     int fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};

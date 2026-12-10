@@ -8,13 +8,15 @@
 // role: the action button plays and pauses; the knob sets this player's volume, shown on the white LEDs.
 // Discovery: _sendspin._tcp through Android's mdnsd (mdns_android), so the server dials our WebSocket; -s dials a
 // known server as well.  Settings: settings.conf in the state folder and, on Linux, network.conf, both
-// changed through the settings page the daemon serves itself (web_ui; docs/settings.md).
+// changed through the settings page the daemon serves itself (web_ui; docs/settings.md).  Home Assistant: an ESPHome
+// device (esphome_api; docs/home-assistant.md), through which Music Assistant pairs by itself.
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
 
 #include "file_persistence_provider.h"
+#include "esphome_api.h"
 #include "settings.h"
 #include "web_ui.h"
 // Targets (CMake SL_TARGET): android (the tethered Fire OS boot: SL_LINK_HW + __ANDROID__), link (Linux on the Link:
@@ -204,6 +206,110 @@ static long uptime_s() {
     return static_cast<long>(u);
 }
 
+// The Ethernet MAC ("AA:BB:CC:DD:EE:FF"): Home Assistant's unique id for the device and the end of its node name.
+// eth0 on the Link; elsewhere the first interface with one
+static std::string iface_mac() {
+    auto read = [](const std::string& ifc) {
+        std::string m;
+        if (FILE* f = fopen(("/sys/class/net/" + ifc + "/address").c_str(), "r")) {
+            char b[32] = "";
+            if (fscanf(f, "%31s", b) == 1) m = b;
+            fclose(f);
+        }
+        for (auto& c : m) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        return m == "00:00:00:00:00:00" ? std::string() : m;
+    };
+    std::string m = read("eth0");
+    if (!m.empty()) return m;
+    ifaddrs* ifs = nullptr;
+    if (!getifaddrs(&ifs)) {
+        for (ifaddrs* i = ifs; i && m.empty(); i = i->ifa_next)
+            if (!(i->ifa_flags & IFF_LOOPBACK)) m = read(i->ifa_name);
+        freeifaddrs(ifs);
+    }
+    return m.empty() ? "02:00:00:00:00:01" : m;
+}
+
+// Home Assistant's entities (esphome_api.h): the device's own settings and its status.  Keys are a promise (Home
+// Assistant keeps an entity by its key): a new entity takes a new key, a removed one's key is never used again
+enum : uint32_t {
+    HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
+    HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
+    HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
+    HK_RESTART = 30,
+};
+struct Choice { const char* value; const char* label; };
+static const Choice INPUT_CHOICES[] = {{"auto", "Automatic"}, {"rca", "RCA"}, {"optical", "Optical"}, {"coax", "Coaxial"}};
+static const Choice PRIORITY_CHOICES[] = {{"optical", "Optical first"}, {"coax", "Coaxial first"}};
+static const Choice LINE_OUT_CHOICES[] = {{"variable", "Volume-controlled"}, {"fixed", "Fixed line level"}};
+static const Choice BUTTON_CHOICES[] = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}};
+
+template <size_t N> static std::string label_of(const Choice (&c)[N], const std::string& v) {
+    for (auto& x : c) if (v == x.value) return x.label;
+    return "";
+}
+template <size_t N> static std::string value_of(const Choice (&c)[N], const std::string& label) {
+    for (auto& x : c) if (label == x.label) return x.value;
+    return "";
+}
+template <size_t N> static std::vector<std::string> labels(const Choice (&c)[N]) {
+    std::vector<std::string> v;
+    for (auto& x : c) v.push_back(x.label);
+    return v;
+}
+
+static std::vector<EsphomeApi::Entity> ha_entities(bool hw) {
+    using E = EsphomeApi::Entity;
+    using K = EsphomeApi::Kind;
+    std::vector<E> v;
+    auto add = [&](E e) { v.push_back(std::move(e)); };
+    E e;
+    if (hw) {
+        e = {}; e.kind = K::SELECT; e.key = HK_INPUT; e.object_id = "input"; e.name = "Input"; e.icon = "mdi:import";
+        e.category = EsphomeApi::CONFIG; e.options = labels(INPUT_CHOICES); add(e);
+        e = {}; e.kind = K::SELECT; e.key = HK_PRIORITY; e.object_id = "digital_input_priority"; e.name = "Digital input priority";
+        e.icon = "mdi:sort"; e.category = EsphomeApi::CONFIG; e.options = labels(PRIORITY_CHOICES); add(e);
+        e = {}; e.kind = K::SELECT; e.key = HK_LINE_OUT; e.object_id = "rca_outputs"; e.name = "RCA outputs"; e.icon = "mdi:export";
+        e.category = EsphomeApi::CONFIG; e.options = labels(LINE_OUT_CHOICES); add(e);
+        e = {}; e.kind = K::NUMBER; e.key = HK_LINE_LEVEL; e.object_id = "rca_fixed_level"; e.name = "RCA fixed level";
+        e.icon = "mdi:volume-equal"; e.category = EsphomeApi::CONFIG; e.min = 0; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
+    }
+    e = {}; e.kind = K::NUMBER; e.key = HK_MAX_VOLUME; e.object_id = "maximum_volume"; e.name = "Maximum volume";
+    e.icon = "mdi:volume-high"; e.category = EsphomeApi::CONFIG; e.min = 10; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
+    e = {}; e.kind = K::SWITCH; e.key = HK_LINE_IN; e.object_id = "line_in_streaming"; e.name = "Line-in streaming";
+    e.icon = "mdi:record-player"; e.category = EsphomeApi::CONFIG; add(e);
+    e = {}; e.kind = K::NUMBER; e.key = HK_THRESHOLD; e.object_id = "signal_threshold"; e.name = "Signal threshold";
+    e.icon = "mdi:waveform"; e.category = EsphomeApi::CONFIG; e.min = -90; e.max = -10; e.step = 1; e.unit = "dBFS"; e.mode = 2; add(e);
+    e = {}; e.kind = K::NUMBER; e.key = HK_HOLD; e.object_id = "silence_before_stopped"; e.name = "Silence before stopped";
+    e.icon = "mdi:timer-sand"; e.category = EsphomeApi::CONFIG; e.min = 1; e.max = 600; e.step = 1; e.unit = "s"; e.mode = 1;
+    e.device_class = "duration"; add(e);
+    if (hw) {
+        e = {}; e.kind = K::NUMBER; e.key = HK_KNOB; e.object_id = "knob_sensitivity"; e.name = "Knob sensitivity";
+        e.icon = "mdi:knob"; e.category = EsphomeApi::CONFIG; e.min = 1; e.max = 10; e.step = 1; e.mode = 2; add(e);
+        e = {}; e.kind = K::SELECT; e.key = HK_BUTTON; e.object_id = "action_button"; e.name = "Action button";
+        e.icon = "mdi:gesture-tap-button"; e.category = EsphomeApi::CONFIG; e.options = labels(BUTTON_CHOICES); add(e);
+        e = {}; e.kind = K::NUMBER; e.key = HK_LED_BRIGHTNESS; e.object_id = "light_brightness"; e.name = "Light brightness";
+        e.icon = "mdi:brightness-6"; e.category = EsphomeApi::CONFIG; e.min = 0; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
+        e = {}; e.kind = K::SWITCH; e.key = HK_LED_VOLUME; e.object_id = "show_volume_on_ring"; e.name = "Show volume on the ring";
+        e.icon = "mdi:circle-slice-5"; e.category = EsphomeApi::CONFIG; add(e);
+    }
+    e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_SIGNAL; e.object_id = "input_signal"; e.name = "Input signal";
+    e.device_class = "sound"; add(e);
+    e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_STREAMING; e.object_id = "line_in_streaming_now"; e.name = "Line-in streaming now";
+    e.icon = "mdi:access-point"; e.device_class = "running"; add(e);
+    e = {}; e.kind = K::SENSOR; e.key = HK_LEVEL; e.object_id = "input_level"; e.name = "Input level"; e.icon = "mdi:waveform";
+    e.unit = "dBFS"; e.decimals = 0; e.state_class = 1; e.category = EsphomeApi::DIAGNOSTIC; add(e);
+    if (hw) {
+        e = {}; e.kind = K::TEXT_SENSOR; e.key = HK_CUR_INPUT; e.object_id = "current_input"; e.name = "Current input";
+        e.icon = "mdi:import"; add(e);
+        e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_HEADPHONES; e.object_id = "headphones"; e.name = "Headphones";
+        e.device_class = "plug"; e.category = EsphomeApi::DIAGNOSTIC; add(e);
+    }
+    e = {}; e.kind = K::BUTTON; e.key = HK_RESTART; e.object_id = "restart"; e.name = "Restart"; e.device_class = "restart";
+    e.category = EsphomeApi::CONFIG; add(e);
+    return v;
+}
+
 // What the status page shows, copied by the main loop (the web thread only reads it)
 struct Status {
     bool connected = false, synced = false, playing = false, muted = false, signal = false, streaming = false;
@@ -237,6 +343,7 @@ static void usage(const char* p) {
             "  -t DBFS       signal-present threshold (default -50)\n"
             "  -k STEP       volume points per knob step (default 2)\n"
             "  -w PORT       the settings page's port (default %u; 0: none)\n"
+            "  -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)\n"
             "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)\n"
             "                (-n, -i, -t, -k: defaults; the state folder's settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
@@ -249,13 +356,13 @@ static void usage(const char* p) {
 int main(int argc, char** argv) {
     std::string name = "Echo Link", state = "/data/local/sendspin-link", server, output = "alsa", input = "auto",
                 mdns_host = "echo-link", netconf = "/data/sendspin-linux/network.conf";
-    unsigned port = SendspinClientConfig::DEFAULT_SERVER_PORT, web_port = DEFAULT_WEB_PORT;
+    unsigned port = SendspinClientConfig::DEFAULT_SERVER_PORT, web_port = DEFAULT_WEB_PORT, esphome_port = 6053;
     double latency_ms = -1;
     int capdev = 2, knob_step = 2;
     double threshold = -50.0;
     int verbose = 0;
     bool mdns = true, probe = false;
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:o:l:c:i:t:k:w:N:H:mLvh")) != -1;) {
+    for (int c; (c = getopt(argc, argv, "n:d:s:p:o:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {
         switch (c) {
             case 'n': name = optarg; break;
             case 'd': state = optarg; break;
@@ -268,6 +375,7 @@ int main(int argc, char** argv) {
             case 't': threshold = atof(optarg); break;
             case 'k': knob_step = atoi(optarg); break;
             case 'w': web_port = static_cast<unsigned>(atoi(optarg)); break;
+            case 'e': esphome_port = static_cast<unsigned>(atoi(optarg)); break;
             case 'N': netconf = optarg; break;
             case 'm': mdns = false; break;
             case 'H': mdns_host = optarg; break;
@@ -420,7 +528,10 @@ int main(int argc, char** argv) {
     fprintf(stderr, "client id %s\n", std::string(client.client_id()).c_str());
     // The pairing token (client id + Pairing PSK) is a secret: a 0600 file in the state folder, never the
     // log.  Music Assistant pairs with it (tools/ma-pair.py reads it on stdin)
+    const std::string client_id_str(client.client_id());
+    std::string pairing_token_str;
     if (auto tok = client.client_pairing_token()) {
+        pairing_token_str.assign(tok->data(), tok->size());
         std::string path = state + "/pairing-token";
         int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd >= 0) { (void)!::write(fd, tok->data(), tok->size()); (void)!::write(fd, "\n", 1); ::close(fd); }
@@ -469,6 +580,135 @@ int main(int argc, char** argv) {
 #else
         false;
 #endif
+    // Home Assistant (esphome_api.h): the node name is a host name that never changes (Home Assistant matches the
+    // device by it and by the MAC): "echo-link-" and the MAC's last three bytes, as ESPHome's name_add_mac_suffix
+    const std::string mac = iface_mac();
+    std::string node = "echo-link-";
+    for (size_t i = mac.size() >= 8 ? mac.size() - 8 : 0; i < mac.size(); i++)
+        if (mac[i] != ':') node += static_cast<char>(tolower(static_cast<unsigned char>(mac[i])));
+    auto ha_state = [&](uint32_t key) {
+        EsphomeApi::State st;
+        std::lock_guard<std::mutex> l(cfg_mu);
+        switch (key) {
+            case HK_INPUT: st.s = label_of(INPUT_CHOICES, cfg.input); break;
+            case HK_PRIORITY: st.s = label_of(PRIORITY_CHOICES, cfg.auto_priority); break;
+            case HK_LINE_OUT: st.s = label_of(LINE_OUT_CHOICES, cfg.line_out); break;
+            case HK_LINE_LEVEL: st.f = static_cast<float>(cfg.line_out_level); break;
+            case HK_MAX_VOLUME: st.f = static_cast<float>(cfg.max_volume); break;
+            case HK_THRESHOLD: st.f = static_cast<float>(cfg.signal_threshold); break;
+            case HK_HOLD: st.f = static_cast<float>(cfg.signal_hold); break;
+            case HK_KNOB: st.f = static_cast<float>(cfg.knob_step); break;
+            case HK_BUTTON: st.s = label_of(BUTTON_CHOICES, cfg.button); break;
+            case HK_LED_BRIGHTNESS: st.f = static_cast<float>(cfg.led_brightness); break;
+            case HK_LED_VOLUME: st.b = cfg.led_volume; break;
+            case HK_LINE_IN: st.b = cfg.line_in; break;
+            case HK_SIGNAL: st.b = status.signal; st.missing = !cap; break;
+            case HK_STREAMING: st.b = status.streaming; st.missing = !cap; break;
+            case HK_LEVEL: st.f = static_cast<float>(std::lround(status.level)); st.missing = !cap; break;
+            case HK_CUR_INPUT: st.s = status.input == "RCA" ? "RCA" : status.input == "optical" ? "Optical"
+                                     : status.input == "coax" ? "Coaxial" : "Off"; break;
+            case HK_HEADPHONES: st.b = status.headphones; break;
+            default: st.missing = true;
+        }
+        return st;
+    };
+    // A settings change from the page, Home Assistant or the knob: checked, saved, applied by the main loop.  Under
+    // cfg_mu; returns the error text ("" = taken) and whether the daemon restarts for it
+    auto change_settings = [&](const std::map<std::string, std::string>& form, bool* restart_out) -> std::string {
+        Settings t = cfg;
+        std::string err;
+        auto changed = settings_apply(t, form, &err);
+        if (!err.empty()) return err;
+        bool restart = false;
+        for (auto& k : changed) restart |= Settings::needs_restart(k);
+        if (!changed.empty()) {
+            if (!settings_save(t, settings_path)) return "could not write settings.conf\n";
+            cfg = t;
+            cfg_changed.store(true);
+            std::string list;
+            for (auto& k : changed) list += " " + k;
+            fprintf(stderr, "settings: changed%s\n", list.c_str());
+            if (restart) restart_at.store(mono_ms() + 500);
+        }
+        if (restart_out) *restart_out = restart;
+        return "";
+    };
+    std::unique_ptr<EsphomeApi> api;
+    auto ha_command = [&](uint32_t key, const EsphomeApi::State& v) {
+        std::map<std::string, std::string> form;
+        auto num = [](float f) { return std::to_string(static_cast<int>(std::lround(f))); };
+        switch (key) {
+            case HK_INPUT: form["input"] = value_of(INPUT_CHOICES, v.s); break;
+            case HK_PRIORITY: form["auto_priority"] = value_of(PRIORITY_CHOICES, v.s); break;
+            case HK_LINE_OUT: form["line_out"] = value_of(LINE_OUT_CHOICES, v.s); break;
+            case HK_LINE_LEVEL: form["line_out_level"] = num(v.f); break;
+            case HK_MAX_VOLUME: form["max_volume"] = num(v.f); break;
+            case HK_THRESHOLD: form["signal_threshold"] = num(v.f); break;
+            case HK_HOLD: form["signal_hold"] = num(v.f); break;
+            case HK_KNOB: form["knob_step"] = num(v.f); break;
+            case HK_BUTTON: form["button"] = value_of(BUTTON_CHOICES, v.s); break;
+            case HK_LED_BRIGHTNESS: form["led_brightness"] = num(v.f); break;
+            case HK_LED_VOLUME: form["led_volume"] = v.b ? "on" : "off"; break;
+            case HK_LINE_IN: form["line_in"] = v.b ? "on" : "off"; break;
+            case HK_RESTART:
+                fprintf(stderr, "restart: asked by Home Assistant\n");
+                restart_at.store(mono_ms() + 300);
+                return;
+            default: return;
+        }
+        std::string err;
+        { std::lock_guard<std::mutex> l(cfg_mu); err = change_settings(form, nullptr); }
+        if (!err.empty()) fprintf(stderr, "esphome: a command refused: %s", err.c_str());
+        if (api) api->publish(key);      // the state Home Assistant shows: the new one, or the old one back
+    };
+    std::function<void()> mdns_esphome_txt;
+    if (esphome_port) {
+        EsphomeApi::Handlers ah;
+        ah.device = [&] {
+            EsphomeApi::Device d;
+            d.node = node;
+            { std::lock_guard<std::mutex> l(cfg_mu); d.friendly = cfg.name; }
+            d.mac = mac;
+            d.version = SENDSPIN_LINK_VERSION;
+            d.model = "Echo Link";
+            d.web_port = static_cast<uint16_t>(web_port);
+            return d;
+        };
+        ah.entities = [has_hw = (bool)
+#ifdef SL_LINK_HW
+                       true
+#else
+                       false
+#endif
+        ] { return ha_entities(has_hw); };
+        ah.state = ha_state;
+        ah.command = ha_command;
+        ah.sendspin_client_id = [&] { return client_id_str; };
+        ah.pairing_token = [&] { return pairing_token_str; };
+        api = std::make_unique<EsphomeApi>(static_cast<uint16_t>(esphome_port), state + "/esphome-key", ah);
+        if (!api->start()) api.reset();
+    }
+#ifdef SL_LINUX
+    // The device for Home Assistant's zeroconf discovery: the node name as the instance, as ESPHome announces it
+    if (api && announce) {
+        std::string friendly;
+        { std::lock_guard<std::mutex> l(cfg_mu); friendly = cfg.name; }
+        std::string mac_plain;
+        for (char ch : mac) if (ch != ':') mac_plain += static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        auto txt = [&api, mac_plain, friendly] {
+            // with a key Home Assistant asks for it when the device is added; without, it adds it and sets one
+            return std::vector<std::string>{"mac=" + mac_plain, "friendly_name=" + friendly,
+                                            std::string("version=") + EsphomeApi::ESPHOME_VERSION,
+                                            "platform=sendspin-link", "network=ethernet",
+                                            std::string(api->has_key() ? "api_encryption=" : "api_encryption_supported=") +
+                                                EsphomeApi::NOISE_NAME};
+        };
+        int idx = announce->add({node, "_esphomelib._tcp", static_cast<uint16_t>(esphome_port), txt()});
+        mdns_esphome_txt = [&announce, idx, txt] { announce->set_txt(idx, txt()); };
+        api->on_key_changed = [&mdns_esphome_txt] { if (mdns_esphome_txt) mdns_esphome_txt(); };
+    }
+#endif
+
     WebUi::Handlers wh;
     wh.password = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.web_password; };
     wh.status_json = [&] {
@@ -507,6 +747,12 @@ int main(int argc, char** argv) {
         j += std::string(",\"headphones\":") + (st.headphones ? "true" : "false");
         j += ",\"delay_ms\":" + std::to_string(st.delay_ms);
         j += ",\"net_pending\":" + std::to_string(pending);
+        j += std::string(",\"ha_api\":") + (api ? "true" : "false");
+        if (api) {
+            j += std::string(",\"ha_key\":") + (api->has_key() ? "true" : "false");
+            j += ",\"ha_clients\":" + std::to_string(api->connected());
+            j += ",\"ha_node\":" + json_str(node);
+        }
         return j + "}";
     };
     wh.settings_json = [&] {
@@ -532,23 +778,18 @@ int main(int argc, char** argv) {
     };
     wh.log_text = [&] { return read_tail(state + "/log", 65536); };
     wh.save_settings = [&](const std::map<std::string, std::string>& form) {
-        std::lock_guard<std::mutex> l(cfg_mu);
-        Settings t = cfg;
-        std::string err;
-        auto changed = settings_apply(t, form, &err);
-        if (!err.empty()) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
         bool restart = false;
-        for (auto& k : changed) restart |= Settings::needs_restart(k);
-        if (!changed.empty()) {
-            if (!settings_save(t, settings_path)) return std::string("{\"ok\":false,\"errors\":\"could not write settings.conf\"}");
-            cfg = t;
-            cfg_changed.store(true);
-            std::string list;
-            for (auto& k : changed) list += " " + k;
-            fprintf(stderr, "settings: changed%s\n", list.c_str());
-            if (restart) restart_at.store(mono_ms() + 500);
-        }
+        std::string err;
+        { std::lock_guard<std::mutex> l(cfg_mu); err = change_settings(form, &restart); }
+        if (!err.empty()) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
+        if (api) api->publish_all();     // Home Assistant follows the page (outside cfg_mu: its states take it)
         return std::string("{\"ok\":true,\"restart\":") + (restart ? "true" : "false") + "}";
+    };
+    wh.forget_ha = [&]() -> std::string {
+        if (!api) return "{\"ok\":false}";
+        bool ok = api->forget_key();
+        fprintf(stderr, "esphome: key forgotten from the settings page\n");
+        return std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
     };
     wh.save_network = [&](const std::map<std::string, std::string>& form) -> std::string {
         if (!has_net) return "{\"ok\":false,\"errors\":\"no network settings in this build\"}";
@@ -588,6 +829,9 @@ int main(int argc, char** argv) {
         if (!web->start()) web.reset();
     }
     auto next_status = std::chrono::steady_clock::time_point{};
+    Status told;                     // what Home Assistant was last sent of the status
+    bool told_any = false;
+    auto level_told_at = std::chrono::steady_clock::time_point{};
     auto next_host_check = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (!server.empty()) client.connect_to(server);
     if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
@@ -628,6 +872,28 @@ int main(int argc, char** argv) {
                 status.headphones = hw.headphones();
 #endif
             }
+        }
+        if (api) {
+            // Status changes to Home Assistant (outside cfg_mu: the states take it).  The level at most every 10 s
+            // and only by a whole dB or more: it moves all the time, and Home Assistant records every state
+            std::vector<uint32_t> keys;
+            Status st;
+            { std::lock_guard<std::mutex> l(cfg_mu); st = status; }
+            auto now = std::chrono::steady_clock::now();
+            if (!told_any || st.signal != told.signal) keys.push_back(HK_SIGNAL);
+            if (!told_any || st.streaming != told.streaming) keys.push_back(HK_STREAMING);
+            if (!told_any || st.input != told.input) keys.push_back(HK_CUR_INPUT);
+            if (!told_any || st.headphones != told.headphones) keys.push_back(HK_HEADPHONES);
+            if (now - level_told_at >= std::chrono::seconds(10) && std::lround(st.level) != std::lround(told.level)) {
+                keys.push_back(HK_LEVEL);
+                level_told_at = now;
+                told.level = st.level;
+            }
+            float level = told.level;
+            told = st;
+            told.level = level;
+            told_any = true;
+            for (uint32_t k : keys) api->publish(k);
         }
 #ifdef SL_LINUX
         // The host name changed (a network change confirmed, or reverted back): start again, for the mDNS name
@@ -707,6 +973,7 @@ int main(int argc, char** argv) {
 
     fprintf(stderr, "stopping\n");
     web.reset();
+    api.reset();
     if (cap) cap->stop();
     client.stop();
 #ifdef SL_LINK_HW
