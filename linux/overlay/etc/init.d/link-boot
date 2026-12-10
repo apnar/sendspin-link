@@ -20,6 +20,9 @@ echo "link-boot $(cat /proc/uptime)"
 # 30 s timeout (/proc/wdk: "enabled timeout 1 30"); first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
+# The timezone Home Assistant last gave (the daemon keeps it there): local time in logs from the start
+[ -f /data/sendspin-linux/localtime ] && cp /data/sendspin-linux/localtime /etc/localtime
+
 # The network: /data/sendspin-linux/network.conf (DHCP on Ethernet without one), changed through the settings
 # page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up

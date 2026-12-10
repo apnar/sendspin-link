@@ -70,6 +70,11 @@ public:
         std::function<void(uint32_t key, const State& value)> command;
         std::function<std::string()> sendspin_client_id;    // empty: no Sendspin pairing offered
         std::function<std::string()> pairing_token;
+        // The time from Home Assistant (GetTimeRequest/Response, whole seconds) and its timezone as a POSIX TZ rule
+        // ("" when it sent none).  Asked only over the connection with the device key, when it subscribes and then
+        // every 6 h on its pings, and only while want_time says so: it decides which clock the Link keeps
+        std::function<bool()> want_time;
+        std::function<void(uint32_t epoch, const std::string& tz)> time;
     };
 
     EsphomeApi(uint16_t port, std::string key_path, Handlers h);
@@ -89,6 +94,7 @@ public:
     bool has_key();
     bool forget_key();              // the settings page: Home Assistant adopts the device again
     int connected();
+    int keyed_connected();          // connections that hold the device key (Home Assistant itself)
     // Called whenever the key changes (set, cleared): the mDNS record names whether there is one
     std::function<void()> on_key_changed;
 
@@ -104,6 +110,7 @@ private:
     bool handle(Client& c, unsigned type, const uint8_t* p, size_t len);
     void send(Client& c, unsigned type, const std::string& body);
     void send_state(Client& c, uint32_t key);
+    void ask_time(Client& c, bool force);
     std::string state_msg(const Entity& e, const State& s, unsigned* type);
     bool key_set(const std::string& b64);
     void key_load();

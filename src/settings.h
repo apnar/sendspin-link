@@ -32,6 +32,7 @@ struct Settings {
     int led_brightness = 40;               // % (40: the 100 of 255 Amazon's LED HAL leaves)
     bool led_volume = true;                // show the volume on the ring when it changes
     std::string web_password;              // empty: no password
+    std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
 
     // Fields that need the daemon restarted to take effect
     static bool needs_restart(const std::string& key) { return key == "name" || key == "line_in"; }

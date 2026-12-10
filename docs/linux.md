@@ -46,9 +46,10 @@ What Android's init and daemons did that this device needs, in this order:
 2. **the hardware watchdog**: busybox `watchdog -t 10 -T 30 /dev/watchdog`. The bootloader arms it with a 30 s
    timeout and the MediaTek driver needs userspace kicks (the kernel logs `[WDK]: kick Ex WDT`); without this the
    Link resets half a minute after boot;
-3. `link-net up`: host name, loopback, **Ethernet or Wi-Fi** (below), DHCP with `udhcpc` (which stays running and
-   renews) or a static address from `network.conf`, `ntpd` (the RTC's time is arbitrary; Sendspin keeps its own
-   clock, this is for the logs); then `link-net watch` in the background, which switches between Ethernet and Wi-Fi
+3. the timezone Home Assistant last gave (`/data/sendspin-linux/localtime` to `/etc/localtime`); `link-net up`:
+   host name, loopback, **Ethernet or Wi-Fi** (below), DHCP with `udhcpc` (which stays running and
+   renews) or a static address from `network.conf`, `ntpd` unless Home Assistant keeps the clock (`/run/time-ha`,
+   [settings.md](settings.md#time)); then `link-net watch` in the background, which switches between Ethernet and Wi-Fi
    in *automatic* mode when the cable comes or goes;
 4. `syslogd` to
    `/run/messages` (this kernel has no SysV IPC, so busybox's ring-buffer mode fails), `klogd`;

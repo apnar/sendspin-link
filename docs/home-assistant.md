@@ -94,6 +94,12 @@ As ESPHome's `api: encryption:` without a key in the YAML:
   was off).
 - The Sendspin pairing token goes only over the connection that holds the key, as ESPHome hands it out.
 
+## Time
+
+With the time source on *Automatic* (the default) the Link takes its clock and timezone from Home Assistant over
+the keyed connection, and falls back to NTP when Home Assistant has been away for 10 minutes
+([settings.md](settings.md#time)).
+
 ## Notes
 
 - **Music Assistant after an unpair.** If you unpair the Link in Music Assistant, Music Assistant does not dial it again

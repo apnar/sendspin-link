@@ -272,6 +272,9 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
         } else if (k == "led_volume") {
             if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
             s.led_volume = b;
+        } else if (k == "time_source") {
+            if (!one_of(v, {"auto", "ntp", "ha"})) { bad(k, "auto, ntp or ha"); continue; }
+            s.time_source = v;
         } else if (k == "web_password") {
             if (!plain_text(raw, 64)) { bad(k, "up to 64 characters, no quotes, backslashes or $"); continue; }
             s.web_password = raw;   // not trimmed: spaces are the owner's
@@ -300,6 +303,7 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings& 
         {"button", s.button},
         {"led_brightness", std::to_string(s.led_brightness)},
         {"led_volume", s.led_volume ? "on" : "off"},
+        {"time_source", s.time_source},
         {"web_password", s.web_password},
     };
 }

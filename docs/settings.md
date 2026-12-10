@@ -80,6 +80,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `button` | `play_pause` | `play_pause`, `mute`, `none` |
 | `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
 | `led_volume` | `on` | `on`, `off` |
+| `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
 
 **`/data/sendspin-linux/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key), read by `link-net up` at
@@ -117,6 +118,25 @@ system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([li
 - Like every network change, a new Wi-Fi setting is tried for 90 s and goes back unless confirmed from the address
   it ends up on.
 - The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal.
+
+## Time
+
+The Link's wall clock is only for its logs and the time of day. Playback does not use it: Sendspin keeps its own
+clock against Music Assistant, to well under a millisecond, whatever the system time says.
+
+- **Automatic** (default): once Home Assistant has adopted the Link, the Link asks it for the time over the keyed
+  connection (ESPHome's `GetTimeRequest`), when it connects and then every 6 h, and stops `ntpd`. When no keyed
+  connection has been there for 10 minutes, `ntpd` takes over again with the network settings' time servers.
+- **Time servers (NTP) only**: never asks Home Assistant.
+- **Home Assistant only**: never runs `ntpd`; the clock keeps time between Home Assistant's answers.
+- Home Assistant gives **whole seconds** (time servers are more precise); the clock is stepped only when it is more
+  than 1.5 s off. Only Home Assistant itself, over the connection with the device key, can set it.
+- Home Assistant also gives its **timezone** as a POSIX rule (`CET-1CEST,M3.5.0,M10.5.0/3`). The daemon writes it as a
+  minimal `/etc/localtime` (TZif with the rule in its footer, which musl reads) and keeps a copy on userdata for the
+  next boot, so `date`, the logs and the page show local time.
+- The page's *Time* card shows the Link's time and which source set it.
+- The Link has no usable RTC (Amazon's kernel registers none): at boot the clock starts where the bootloader left it
+  until Home Assistant or `ntpd` corrects it.
 
 ## Security
 

@@ -210,6 +210,54 @@ static std::string run_capture(const std::vector<std::string>& args, int secs) {
     return out;
 }
 
+// The wall clock (Linux on the Link).  Sendspin keeps its own clock against the server, so this one is only for logs
+// and the time of day: from Home Assistant while it is connected (the time in whole seconds and its timezone, over
+// the keyed connection), else ntpd with the network settings' servers (time_source; docs/settings.md "Time").
+#define TIME_HA_FLAG "/run/time-ha"                          // link-net starts no ntpd while it exists
+#define TZ_SAVED "/data/sendspin-linux/localtime"           // the zone file, kept on userdata (link-boot copies it)
+
+// A minimal TZif (RFC 8536) whose footer is the POSIX TZ rule: musl reads the rule from there.  One transition long
+// ago to UTC, so every real time is past the table and goes by the rule
+static std::string tzif_from_posix(const std::string& posix) {
+    auto u32 = [](std::string& o, uint32_t v) { for (int i = 3; i >= 0; i--) o += static_cast<char>(v >> (8 * i) & 0xff); };
+    auto u64 = [](std::string& o, uint64_t v) { for (int i = 7; i >= 0; i--) o += static_cast<char>(v >> (8 * i) & 0xff); };
+    auto header = [&](std::string& o) {
+        o += "TZif2";
+        o.append(15, '\0');
+        u32(o, 0); u32(o, 0); u32(o, 0);    // isutcnt, isstdcnt, leapcnt
+        u32(o, 1); u32(o, 1); u32(o, 4);    // timecnt, typecnt, charcnt
+    };
+    auto body = [&](std::string& o, bool wide) {
+        if (wide) u64(o, static_cast<uint64_t>(INT64_C(-2147483648))); else u32(o, 0x80000000u);
+        o += '\0';                          // the transition's type
+        u32(o, 0); o += '\0'; o += '\0';    // ttinfo: UTC, not DST, name at 0
+        o.append("UTC", 4);
+    };
+    std::string o;
+    header(o); body(o, false);
+    header(o); body(o, true);
+    o += "\n" + posix + "\n";
+    return o;
+}
+
+// A POSIX TZ rule as Home Assistant sends it: printable, no slash (no file path), bounded
+static bool tz_rule_ok(const std::string& tz) {
+    if (tz.empty() || tz.size() > 100) return false;
+    for (unsigned char c : tz) if (c < 0x20 || c > 0x7e || c == '/') return false;
+    return true;
+}
+
+static bool write_file(const std::string& path, const std::string& data, unsigned mode) {
+    std::string tmp = path + ".tmp";
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+    if (fd < 0) return false;
+    bool ok = ::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) && fsync(fd) == 0;
+    close(fd);
+    if (ok) ok = rename(tmp.c_str(), path.c_str()) == 0;
+    if (!ok) unlink(tmp.c_str());
+    return ok;
+}
+
 // The interface link-net uses (eth0, wlan0) and Wi-Fi's signal (dBm, /proc/net/wireless; 0: none)
 static std::string net_iface() {
     std::string s;
@@ -396,6 +444,8 @@ struct Status {
     std::string input = "-";
     std::string iface;           // eth0, wlan0 ("" where link-net does not run)
     int wifi_signal = 0;         // dBm while on Wi-Fi
+    std::string clock_source;    // "Home Assistant", "NTP" ("" off Linux)
+    int64_t clock_set = 0;       // when Home Assistant last set it (Unix time), 0: not yet
 };
 
 #ifdef SL_LINK_HW
@@ -740,6 +790,73 @@ int main(int argc, char** argv) {
         if (!err.empty()) fprintf(stderr, "esphome: a command refused: %s", err.c_str());
         if (api) api->publish(key);      // the state Home Assistant shows: the new one, or the old one back
     };
+    // The clock: Home Assistant's time sets it (from the API's thread); the main loop hands it back to ntpd when Home
+    // Assistant has been gone a while (time_source auto)
+    std::mutex time_mu;
+    bool clock_by_ha = access(TIME_HA_FLAG, F_OK) == 0;     // (a restart keeps the hand-over)
+    int64_t clock_set_at = 0;
+    std::string tz_now;
+    {
+        FILE* f = fopen("/etc/localtime", "r");
+        if (f) {
+            char b[4096];
+            size_t n = fread(b, 1, sizeof b, f);
+            fclose(f);
+            std::string z(b, n);
+            size_t e = z.size() > 1 ? z.rfind('\n', z.size() - 2) : std::string::npos;
+            if (z.rfind("TZif", 0) == 0 && e != std::string::npos) tz_now = z.substr(e + 1, z.size() - e - 2);
+        }
+    }
+#ifdef SL_LINUX
+    if (!tz_now.empty()) { setenv("TZ", tz_now.c_str(), 1); tzset(); }
+#endif
+    auto want_time = [&] {
+        std::lock_guard<std::mutex> l(cfg_mu);
+        return cfg.time_source != "ntp";
+    };
+    auto ha_time = [&](uint32_t epoch, const std::string& tz) {
+#ifdef SL_LINUX
+        // whole seconds, cut off where Home Assistant read its clock: half a second later on average
+        timespec now{};
+        clock_gettime(CLOCK_REALTIME, &now);
+        double target = epoch + 0.5, have = now.tv_sec + now.tv_nsec / 1e9, diff = target - have;
+        bool stepped = false;
+        if (diff > 1.5 || diff < -1.5) {      // within that, its resolution says nothing
+            timespec t{static_cast<time_t>(epoch), 500000000L};
+            stepped = clock_settime(CLOCK_REALTIME, &t) == 0;
+            if (!stepped) perror("clock: settime");
+        }
+        bool first;
+        {
+            std::lock_guard<std::mutex> l(time_mu);
+            first = !clock_by_ha;
+            if (first) {
+                clock_by_ha = true;
+                write_file(TIME_HA_FLAG, "", 0644);
+                run_cmd({"/usr/bin/pkill", "-x", "ntpd"}, true);
+            }
+            clock_set_at = epoch;
+        }
+        if (first || stepped)
+            fprintf(stderr, "clock: from Home Assistant%s (it was %+.1f s off)%s\n", stepped ? ", set" : "", -diff,
+                    first ? "; ntpd stopped" : "");
+        // (no hwclock: Amazon's kernel registers no RTC device; at boot the clock starts wherever lk left it)
+        if (tz_rule_ok(tz)) {
+            std::lock_guard<std::mutex> l(time_mu);
+            if (tz != tz_now) {
+                std::string z = tzif_from_posix(tz);
+                if (write_file(TZ_SAVED, z, 0644) && write_file("/etc/localtime", z, 0644)) {
+                    tz_now = tz;
+                    setenv("TZ", tz.c_str(), 1);     // this process's local time too (status page)
+                    tzset();
+                    fprintf(stderr, "clock: timezone %s, from Home Assistant\n", tz.c_str());
+                }
+            }
+        }
+#else
+        (void)epoch; (void)tz;
+#endif
+    };
     std::function<void()> mdns_esphome_txt;
     if (esphome_port) {
         EsphomeApi::Handlers ah;
@@ -770,6 +887,10 @@ int main(int argc, char** argv) {
         ah.command = ha_command;
         ah.sendspin_client_id = [&] { return client_id_str; };
         ah.pairing_token = [&] { return pairing_token_str; };
+#ifdef SL_LINUX
+        ah.want_time = want_time;
+        ah.time = ha_time;
+#endif
         api = std::make_unique<EsphomeApi>(static_cast<uint16_t>(esphome_port), state + "/esphome-key", ah);
         if (!api->start()) api.reset();
     }
@@ -833,6 +954,18 @@ int main(int argc, char** argv) {
         j += ",\"delay_ms\":" + std::to_string(st.delay_ms);
         j += ",\"net_pending\":" + std::to_string(pending);
         j += ",\"iface\":" + json_str(st.iface);
+        {
+            timespec now{};
+            clock_gettime(CLOCK_REALTIME, &now);
+            std::lock_guard<std::mutex> l(time_mu);
+            char text[48] = "";
+            time_t secs = now.tv_sec;
+            tm lt{};
+            if (localtime_r(&secs, &lt)) strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %Z", &lt);
+            j += ",\"clock_text\":" + json_str(text);
+            j += ",\"clock\":" + std::to_string(static_cast<long long>(now.tv_sec)) + ",\"clock_source\":" + json_str(st.clock_source) +
+                 ",\"clock_set\":" + std::to_string(static_cast<long long>(clock_set_at)) + ",\"tz\":" + json_str(tz_now);
+        }
         if (st.iface == "wlan0") {
             NetworkSettings n;
             network_load(n, netconf);
@@ -959,6 +1092,9 @@ int main(int argc, char** argv) {
         if (!web->start()) web.reset();
     }
     auto next_status = std::chrono::steady_clock::time_point{};
+    auto next_clock_check = std::chrono::steady_clock::time_point{};
+    auto ha_seen = std::chrono::steady_clock::now();        // (a restart with the clock Home Assistant's: grace first)
+    constexpr auto HA_GONE = std::chrono::minutes(10);
     Status told;                     // what Home Assistant was last sent of the status
     bool told_any = false;
     auto level_told_at = std::chrono::steady_clock::time_point{};
@@ -1004,11 +1140,41 @@ int main(int argc, char** argv) {
                 status.headphones = hw.headphones();
 #endif
 #ifdef SL_LINUX
+                { std::lock_guard<std::mutex> tl(time_mu); status.clock_source = clock_by_ha ? "Home Assistant" : "NTP"; }
                 status.iface = net_iface();
                 status.wifi_signal = status.iface == "wlan0" ? wifi_signal() : 0;
 #endif
             }
         }
+#ifdef SL_LINUX
+        // The clock's hand-over (time_source): ntp keeps ntpd; ha never runs it; auto takes Home Assistant's time while
+        // a keyed connection is there and gives the clock back to ntpd when none was for HA_GONE
+        if (auto now = std::chrono::steady_clock::now(); now >= next_clock_check) {
+            next_clock_check = now + std::chrono::seconds(5);
+            std::string mode;
+            { std::lock_guard<std::mutex> l(cfg_mu); mode = cfg.time_source; }
+            if (api && api->keyed_connected() > 0) ha_seen = now;
+            bool back_to_ntp = false;
+            {
+                std::lock_guard<std::mutex> l(time_mu);
+                if (mode == "ha" && access(TIME_HA_FLAG, F_OK) != 0) {
+                    write_file(TIME_HA_FLAG, "", 0644);        // before Home Assistant's first answer too
+                    run_cmd({"/usr/bin/pkill", "-x", "ntpd"}, true);
+                    fprintf(stderr, "clock: Home Assistant only, ntpd stopped\n");
+                }
+                if (clock_by_ha && (mode == "ntp" || (mode == "auto" && now - ha_seen > HA_GONE))) {
+                    clock_by_ha = false;
+                    back_to_ntp = true;
+                }
+                if (mode == "ntp" && access(TIME_HA_FLAG, F_OK) == 0) back_to_ntp = true;
+            }
+            if (back_to_ntp) {
+                unlink(TIME_HA_FLAG);
+                fprintf(stderr, "clock: back to NTP (%s)\n", mode == "ntp" ? "the setting" : "Home Assistant gone");
+                run_cmd({"/usr/local/bin/link-net", "ntp"}, false);
+            }
+        }
+#endif
         if (api) {
             // Status changes to Home Assistant (outside cfg_mu: the states take it).  The level at most every 10 s
             // and only by a whole dB or more: it moves all the time, and Home Assistant records every state

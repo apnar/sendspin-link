@@ -150,7 +150,7 @@ a { color:var(--accent); }
       <div class="help">Also its mDNS name: <span id="mdns-name"></span></div></div></div>
     <div class="row"><label for="connection">Connection</label>
       <div><select id="connection" name="connection">
-        <option value="auto">Automatic (Ethernet when plugged in)</option>
+        <option value="auto">Automatic</option>
         <option value="ethernet">Ethernet only</option><option value="wifi">Wi-Fi only</option></select>
       <div class="help">Automatic uses Ethernet while its cable is plugged in and Wi-Fi otherwise, switching within
       seconds. The address settings below are the connection's in use.</div></div></div>
@@ -179,8 +179,26 @@ a { color:var(--accent); }
     </div>
     <div class="row"><label for="ntp">Time servers</label>
       <div><input type="text" id="ntp" name="ntp">
-      <div class="help">Separated by spaces.</div></div></div>
+      <div class="help">Separated by spaces. Used while Home Assistant does not keep the clock (see Time).</div></div></div>
     <div class="actions"><button>Apply</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section class="net">
+  <h2>Time</h2>
+  <p class="note">The Link's clock is for its logs and the time of day; playback keeps its own clock with Music
+  Assistant either way.</p>
+  <div class="grid"><div class="stat"><div class="k">Now on the Link</div><div class="v" id="clock-now">?</div></div>
+    <div class="stat"><div class="k">Set by</div><div class="v" id="clock-src">?</div></div></div>
+  <form data-api="/api/settings">
+    <div class="row"><label for="time_source">Time source</label>
+      <div><select id="time_source" name="time_source">
+        <option value="auto">Automatic</option>
+        <option value="ntp">Time servers (NTP) only</option><option value="ha">Home Assistant only</option></select>
+      <div class="help">Automatic takes the time and timezone from Home Assistant once it has adopted the Link, and
+      uses the time servers in the network settings when Home Assistant has been away for 10 minutes. Home
+      Assistant gives whole seconds; time servers are more precise.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
 
@@ -293,6 +311,11 @@ async function loadStatus() {
   h += stat("Up", dur(d.uptime));
   $("#status").innerHTML = h;
   $("#level-now").textContent = d.level.toFixed(0);
+  if (d.clock_text) {
+    $("#clock-now").textContent = d.clock_text;
+    $("#clock-src").textContent = d.clock_source === "Home Assistant" && d.clock_set ?
+      "Home Assistant (" + Math.max(0, Math.round((d.clock - d.clock_set) / 60)) + " min ago)" : (d.clock_source || "?");
+  }
   $("#ha-card").classList.toggle("hidden", !d.ha_api);
   if (d.ha_api) {
     $("#ha-node").textContent = d.ha_node;

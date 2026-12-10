@@ -25,7 +25,7 @@ enum : unsigned {
     PING_REQ = 7, PING_RESP = 8, DEVICE_INFO_REQ = 9, DEVICE_INFO_RESP = 10, LIST_ENTITIES_REQ = 11,
     LIST_BINARY_SENSOR = 12, LIST_SENSOR = 16, LIST_SWITCH = 17, LIST_TEXT_SENSOR = 18, LIST_DONE = 19,
     SUBSCRIBE_STATES = 20, BINARY_SENSOR_STATE = 21, SENSOR_STATE = 25, SWITCH_STATE = 26, TEXT_SENSOR_STATE = 27,
-    SWITCH_COMMAND = 33, LIST_NUMBER = 49, NUMBER_STATE = 50, NUMBER_COMMAND = 51, LIST_SELECT = 52,
+    SWITCH_COMMAND = 33, GET_TIME_REQ = 36, GET_TIME_RESP = 37, LIST_NUMBER = 49, NUMBER_STATE = 50, NUMBER_COMMAND = 51, LIST_SELECT = 52,
     SELECT_STATE = 53, SELECT_COMMAND = 54, LIST_BUTTON = 61, BUTTON_COMMAND = 62, SET_KEY_REQ = 124,
     SET_KEY_RESP = 125, DEVICE_CAPS_REQ = 149, DEVICE_CAPS_RESP = 150, SENDSPIN_TOKEN_REQ = 159,
     SENDSPIN_TOKEN_RESP = 160,
@@ -33,6 +33,11 @@ enum : unsigned {
 enum { SS_FEAT_PAIRING_TOKEN = 1 };
 enum { SS_TOKEN_NOT_READY = 0, SS_TOKEN_OK = 1, SS_TOKEN_ENCRYPTION_REQUIRED = 2, SS_TOKEN_DISABLED = 3 };
 constexpr int MAX_CLIENTS = 4;
+constexpr int64_t TIME_ASK_MS = 6LL * 3600 * 1000;     // Home Assistant pings every ~20 s; the time every 6 h of them
+
+int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 constexpr size_t MAX_MESSAGE = 16384;    // what Home Assistant sends us is small; more is not a client of ours
 
 // ---- protobuf's wire format, as much as this needs
@@ -167,6 +172,7 @@ struct EsphomeApi::Client {
     bool states = false;        // subscribed to states
     bool enc = false;           // Noise frames
     bool keyed = false;         // with the device key (not the zero PSK of adoption)
+    int64_t time_asked = 0;     // when the time was last asked for on this connection (now_ms)
     NoiseCipherState* tx = nullptr;
     NoiseCipherState* rx = nullptr;
     ~Client() {
@@ -229,6 +235,21 @@ bool EsphomeApi::start() {
 bool EsphomeApi::has_key() { std::lock_guard<std::mutex> l(mu_); return have_key_; }
 
 int EsphomeApi::connected() { std::lock_guard<std::mutex> l(mu_); return static_cast<int>(clients_.size()); }
+
+int EsphomeApi::keyed_connected() {
+    std::lock_guard<std::mutex> l(mu_);
+    int n = 0;
+    for (auto& c : clients_) n += c->keyed;
+    return n;
+}
+
+// lock held.  Only Home Assistant itself (the keyed connection) may set the clock: nobody else on the network
+void EsphomeApi::ask_time(Client& c, bool force) {
+    if (!c.keyed || !h_.time) return;
+    if (!force && c.time_asked && now_ms() - c.time_asked < TIME_ASK_MS) return;
+    c.time_asked = now_ms();
+    send(c, GET_TIME_REQ, "");
+}
 
 // lock held.  b64: as Home Assistant sends it; empty clears
 bool EsphomeApi::key_set(const std::string& b64) {
@@ -467,7 +488,25 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
         }
         case AUTH_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, AUTH_RESP, ""); break; }   // no password
         case DISCONNECT_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, DISCONNECT_RESP, ""); return false; }
-        case PING_REQ: { std::lock_guard<std::mutex> l(mu_); send(c, PING_RESP, ""); break; }
+        case PING_REQ: {
+            bool want = h_.want_time && h_.want_time();
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, PING_RESP, "");
+            if (want) ask_time(c, false);
+            break;
+        }
+        case GET_TIME_RESP: {
+            uint32_t epoch = 0;
+            std::string tz;
+            while (next(&p, end, &f)) {
+                if (f.field == 1 && f.wire == 5) epoch = static_cast<uint32_t>(f.v);
+                else if (f.field == 2 && f.data) tz.assign(reinterpret_cast<const char*>(f.data), f.len);
+            }
+            bool keyed;
+            { std::lock_guard<std::mutex> l(mu_); keyed = c.keyed; }
+            if (keyed && epoch && h_.time && (!h_.want_time || h_.want_time())) h_.time(epoch, tz);
+            break;
+        }
         case DEVICE_INFO_REQ: {
             Device d = h_.device();
             bool provisionable;
@@ -583,8 +622,10 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
                 std::string m = state_msg(e, h_.state(e.key), &t);
                 if (t) msgs.push_back({t, m});
             }
+            bool want = h_.want_time && h_.want_time();
             std::lock_guard<std::mutex> l(mu_);
             for (auto& [t, m] : msgs) send(c, t, m);
+            if (want) ask_time(c, true);
             break;
         }
         case SWITCH_COMMAND: case NUMBER_COMMAND: case SELECT_COMMAND: case BUTTON_COMMAND: {

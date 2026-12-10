@@ -34,14 +34,14 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | | |
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
-| Linux (Alpine 3.25 on Amazon's 4.4.22 kernel) | **works**: watchdog, Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging |
+| Linux (Alpine 3.25 on Amazon's 4.4.22 kernel) | **works**: watchdog, Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging; the clock and timezone from Home Assistant, NTP otherwise |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz (88.2/96 kHz advertised), 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume; headphones unmuted by their plug detect |
 | Optical/coax outputs | should carry the stream unattenuated; **not tested yet** |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | selected per Amazon's own code; **not tested yet** |
 | Volume knob, action button, LED ring | **work** |
-| Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself |
+| Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, optional password |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Warm reboot back into our image | **no**: a reboot or crash comes back as stock Fire OS (see [boot-chain.md](docs/boot-chain.md#warm-resets)) |

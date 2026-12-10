@@ -8,6 +8,7 @@
 #                            unless "link-net confirm" follows within $WAIT seconds (the settings page sends it
 #                            from the new address, so a mistake cannot strand the Link)
 #   link-net confirm
+#   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
 #   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
 #   link-net wifi-test SSIDHEX PSK|-   join that network beside the active interface and say whether it worked
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
@@ -139,7 +140,13 @@ up() {
         echo "network: DHCP on $IF"
     fi
     echo $IF > $IFACE
+    ntp_start
+}
+
+# ntpd with the settings' servers, unless Home Assistant keeps the clock (the daemon's time_source: /run/time-ha)
+ntp_start() {
     pkill -x ntpd 2>/dev/null
+    [ -e /run/time-ha ] && return 0
     S=""; for s in $NTP; do S="$S -p $s"; done
     ntpd $S 9>&-                              # the clock starts wherever the RTC is; Sendspin keeps its own time
 }
@@ -210,6 +217,10 @@ apply)
         rm -f $PENDING
     ) < /dev/null >> /run/link-net.log 2>&1 &
     ;;
+ntp)
+    load
+    ntp_start
+    ;;
 confirm)
     [ -f $PENDING ] || { echo "link-net: no trial running" >&2; exit 1; }
     touch $CONFIRMED
@@ -273,7 +284,7 @@ wifi-test)
     ) 9> $LOCK
     ;;
 *)
-    echo "usage: link-net up | watch | apply NEWFILE | confirm | scan | wifi-test SSIDHEX PSK|-" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
     exit 2
     ;;
 esac
