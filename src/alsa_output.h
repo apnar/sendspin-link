@@ -1,15 +1,13 @@
 // sendspin-link: the player role's output, straight to ALSA.
 //
-// Amazon's audio HAL plays the Link's "speaker" through card 0 PCM 0 (HMDI_PLayback): a 6-channel 24-bit TDM link
-// into the CS42526's three stereo DACs, a 32 ms buffer, behind AudioFlinger's mixer (seen on the Link,
-// 2026-12-09).  With Amazon's framework not running nothing else plays, so the stream goes there itself:
-//   - at the stream's own rate (44.1, 48, 88.2, 96 kHz: PCM 0 ran at each), never resampled; 16 or 24 bits in,
-//     S24_LE out, the stereo pair on every DAC pair;
+// Card 0 PCM 0 ("Playback", the HDMI memory interface into the TDM output): 6 channels on three data lines, into
+// the CS42526's three stereo DACs (the second line also into the CS8406, the S/PDIF outputs):
+//   - at the stream's own rate (44.1 or 48 kHz: the card runs the codecs in single-speed mode), never resampled;
+//     16 or 24 bits in, S24_LE out, the stereo pair on every DAC pair;
 //   - timed by the driver: after each period written, what ALSA still holds ahead of its last frame
 //     (SNDRV_PCM_IOCTL_DELAY) is when that frame leaves, plus latency_us below the DMA (the DAC's own delay;
 //     not measured yet);
 //   - silence between streams keeps the clock running; a format change reopens it.
-// Same interface as opensl_output.h, the AudioFlinger path, which stays as a fallback (-o opensl).
 #pragma once
 
 #include <atomic>

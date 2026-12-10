@@ -1,0 +1,1799 @@
+Subject: [PATCH] ASoC: codecs: add CS42526, CS8422 and CS8406 from Amazon's Echo Link source
+
+Add the Cirrus Logic CS42526 (2-in/6-out codec with S/PDIF receiver) and
+CS8422 (S/PDIF receiver + SRC) codec drivers used by the Amazon Echo Link
+(MT8167). Both are derived from Amazon's GPL-2.0 kernel release for the
+Echo Link (kernel/mediatek/mt8167/4.4/sound/soc/codecs/), license
+GPL-2.0-only, original copyright Amazon.
+
+Changes for Linux 6.18:
+ - snd_soc_codec -> snd_soc_component_driver, devm_snd_soc_register_component
+ - i2c probe without i2c_device_id, no .remove (devm everything)
+ - legacy GPIO numbers -> gpiod ("reset" matches the legacy "reset-gpio"
+   DT property); /RST is driven at physical levels like the 4.4 driver
+   (high, 50 ms low, high), independent of the DT polarity flag
+ - regulator: -EPROBE_DEFER is honoured, disabled again on unbind
+ - per-device state instead of globals (cs42526 init table copy,
+   cs8422 PCM-status work), REGCACHE_MAPLE
+ - cs8422 PCM-status poll moved to the system workqueue and paused
+   across suspend; I2C read errors keep the previous status
+ - mixer put handlers return 1 on change; debug logging at dev_dbg
+Control names, enum texts, DAPM widget/route names, DAI names, rates,
+formats, DT properties, the "pcm" sysfs attribute and all probe-time
+register programming are unchanged from the vendor driver.
+ - the CS8422's stream is a capture stream (the vendor declared it as playback named "Capture"), so it can be
+   the codec of a back-end capture link
+ - CS8406 S/PDIF transmitter added (Amazon's driver, same register programming)
+ - CS42526 and CS8406 rates widened to 32/44.1/48 kHz (single-speed mode; the vendor drivers listed 48 kHz only, which a DPCM card with merged rates would enforce)
+
+---
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -93,6 +93,7 @@
+ 	imply SND_SOC_CS4270
+ 	imply SND_SOC_CS4271_I2C
+ 	imply SND_SOC_CS4271_SPI
++	imply SND_SOC_CS42526
+ 	imply SND_SOC_CS42XX8_I2C
+ 	imply SND_SOC_CS43130
+ 	imply SND_SOC_CS4341
+@@ -106,6 +107,8 @@
+ 	imply SND_SOC_CS48L32
+ 	imply SND_SOC_CS53L30
+ 	imply SND_SOC_CS530X_I2C
++	imply SND_SOC_CS8406
++	imply SND_SOC_CS8422
+ 	imply SND_SOC_CX20442
+ 	imply SND_SOC_CX2072X
+ 	imply SND_SOC_DA7210
+@@ -1014,6 +1017,16 @@
+ 	select SND_SOC_CS4271
+ 	select REGMAP_SPI
+ 
++# Cirrus Logic CS42526 CODEC (Amazon Echo Link)
++config SND_SOC_CS42526
++	tristate "Cirrus Logic CS42526 CODEC"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  Enable support for the Cirrus Logic CS42526 2-in/6-out audio
++	  CODEC with S/PDIF receiver, as used in the Amazon Echo Link.
++	  The driver is derived from Amazon's GPL kernel release.
++
+ config SND_SOC_CS42XX8
+ 	tristate
+ 
+@@ -1088,6 +1101,24 @@
+ 	  Enable support for Cirrus Logic CS530X ADCs
+ 	  with I2C control.
+ 
++# Cirrus Logic CS8422 SRC (Amazon Echo Link)
++config SND_SOC_CS8406
++	tristate "Cirrus Logic CS8406 S/PDIF transmitter"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  The S/PDIF transmitter of the Amazon Echo Link (optical and coaxial
++	  outputs), from Amazon's GPL release.
++
++config SND_SOC_CS8422
++	tristate "Cirrus Logic CS8422 SRC"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  Enable support for the Cirrus Logic CS8422 digital audio
++	  receiver with sample rate converter, as used in the Amazon Echo
++	  Link. The driver is derived from Amazon's GPL kernel release.
++
+ config SND_SOC_CX20442
+ 	tristate
+ 	depends on TTY
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -101,6 +101,7 @@
+ snd-soc-cs4271-y := cs4271.o
+ snd-soc-cs4271-i2c-y := cs4271-i2c.o
+ snd-soc-cs4271-spi-y := cs4271-spi.o
++snd-soc-cs42526-y := cs42526.o
+ snd-soc-cs42xx8-y := cs42xx8.o
+ snd-soc-cs42xx8-i2c-y := cs42xx8-i2c.o
+ snd-soc-cs43130-y := cs43130.o
+@@ -116,6 +117,8 @@
+ snd-soc-cs53l30-y := cs53l30.o
+ snd-soc-cs530x-y := cs530x.o
+ snd-soc-cs530x-i2c-y := cs530x-i2c.o
++snd-soc-cs8406-y := cs8406.o
++snd-soc-cs8422-y := cs8422.o
+ snd-soc-cx20442-y := cx20442.o
+ snd-soc-cx2072x-y := cx2072x.o
+ snd-soc-da7210-y := da7210.o
+@@ -534,6 +537,7 @@
+ obj-$(CONFIG_SND_SOC_CS4271)	+= snd-soc-cs4271.o
+ obj-$(CONFIG_SND_SOC_CS4271_I2C)	+= snd-soc-cs4271-i2c.o
+ obj-$(CONFIG_SND_SOC_CS4271_SPI)	+= snd-soc-cs4271-spi.o
++obj-$(CONFIG_SND_SOC_CS42526)	+= snd-soc-cs42526.o
+ obj-$(CONFIG_SND_SOC_CS42XX8)	+= snd-soc-cs42xx8.o
+ obj-$(CONFIG_SND_SOC_CS42XX8_I2C) += snd-soc-cs42xx8-i2c.o
+ obj-$(CONFIG_SND_SOC_CS43130)   += snd-soc-cs43130.o
+@@ -549,6 +553,8 @@
+ obj-$(CONFIG_SND_SOC_CS53L30)	+= snd-soc-cs53l30.o
+ obj-$(CONFIG_SND_SOC_CS530X)	+= snd-soc-cs530x.o
+ obj-$(CONFIG_SND_SOC_CS530X_I2C)	+= snd-soc-cs530x-i2c.o
++obj-$(CONFIG_SND_SOC_CS8406)	+= snd-soc-cs8406.o
++obj-$(CONFIG_SND_SOC_CS8422)	+= snd-soc-cs8422.o
+ obj-$(CONFIG_SND_SOC_CX20442)	+= snd-soc-cx20442.o
+ obj-$(CONFIG_SND_SOC_CX2072X)	+= snd-soc-cx2072x.o
+ obj-$(CONFIG_SND_SOC_DA7210)	+= snd-soc-da7210.o
+--- a/sound/soc/codecs/cs42526.c
++++ b/sound/soc/codecs/cs42526.c
+@@ -0,0 +1,708 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * cs42526.c -- CS42526 driver
++ *
++ * Copyright 2018 Amazon.
++ *
++ * Ported to the ASoC component API (Linux 6.18) from Amazon's GPL kernel
++ * release for the Echo Link (MT8167, Linux 4.4). Control names, DAI and
++ * DAPM names, the device-tree binding and the register programming are
++ * kept as in the vendor driver, since userspace drives the controls by
++ * name.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++#include <sound/core.h>
++#include <sound/pcm.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/soc-dapm.h>
++#include <sound/tlv.h>
++
++#include "cs42526.h"
++
++enum {
++	CS42526_MODEX_RXP_INPUT = 0x0,
++	CS42526_MODEX_MUTE_MODE = 0x1,
++	CS42526_MODEX_GPO_DRIVE_LOW = 0x2,
++	CS42526_MODEX_GPO_DRIVE_HIGH = 0x3
++};
++
++/*
++ * Register initialisation, written at component probe (and from hw_params
++ * when "CS42526 Init" was set and "init-only" is not). FUNC_MODE and
++ * MISC_CTL are adjusted per device from the "adc-sp-selx" and
++ * "sai-sp-master" DT properties. Note PWRCTL is written twice: first with
++ * everything powered down, last to power up.
++ */
++static const struct reg_default cs42526_init_list[] = {
++	{ CS42526_PWRCTL, 0x6F },
++	{ CS42526_FUNC_MODE, 0x08 },
++	{ CS42526_IF_FORMAT, 0x40 },
++	{ CS42526_MISC_CTL, 0x00 },
++	{ CS42526_CLK_CTL, 0x02 },
++	{ CS42526_VTR_CTL, 0x20 },
++	{ CS42526_MUTEC_CTR, 0x20 },
++	{ CS42526_PWRCTL, 0x40 }
++};
++
++/*
++ * Power-on default values for the registers
++ *
++ * This array contains the power-on default values of the registers, with the
++ * exception of the "CHIPID" register (01h).  The lower four bits of that
++ * register contain the hardware revision, so it is treated as volatile.
++ */
++static const struct reg_default cs42526_reg_defaults[] = {
++	{ CS42526_PWRCTL, 0x81 },
++	{ CS42526_FUNC_MODE, 0x00 },
++	{ CS42526_IF_FORMAT, 0x40 },
++	{ CS42526_MISC_CTL, 0x0 },
++	{ CS42526_CLK_CTL, 0x0 },
++	{ CS42526_VOLUME_CTRL_A1, 0x0 },
++	{ CS42526_VOLUME_CTRL_B1, 0x0 },
++	{ CS42526_VOLUME_CTRL_A2, 0x0 },
++	{ CS42526_VOLUME_CTRL_B2, 0x0 },
++	{ CS42526_VOLUME_CTRL_A3, 0x0 },
++	{ CS42526_VOLUME_CTRL_B3, 0x0 },
++	{ CS42526_ADC_LEFT_CH_GAIN, 0x0 },
++	{ CS42526_ADC_RIGHT_CH_GAIN, 0x0 },
++};
++
++struct cs42526_private {
++	struct regmap *regmap;
++	struct regulator *audio_regulator; /* NULL if not available */
++	struct gpio_desc *reset_gpio; /* NULL if not described */
++	struct reg_default init_list[ARRAY_SIZE(cs42526_init_list)];
++	unsigned int mclk; /* Input frequency of the MCLK pin */
++	unsigned int fmt; /* Last format requested through set_fmt */
++	unsigned int adc_left_gain_idx;
++	unsigned int adc_right_gain_idx;
++	unsigned int rxp_gpo_mod_ctl[CS42526_RXP_GPO_NUM];
++	unsigned int init_only;
++	bool reinit;
++};
++
++static const struct snd_soc_dapm_widget cs42526_dapm_widgets[] = {
++	SND_SOC_DAPM_OUTPUT("OUT"),
++	SND_SOC_DAPM_INPUT("LINEINL"),
++	SND_SOC_DAPM_INPUT("LINEINR"),
++};
++
++static const struct snd_soc_dapm_route cs42526_dapm_routes[] = {
++	{ "OUT", NULL, "Playback" },
++	{ "Capture", NULL, "LINEINL" },
++	{ "Capture", NULL, "LINEINR" },
++};
++
++/* single-speed mode (FUNC_MODE CODEC_FM = 00): 4 to 50 kHz */
++#define CS42526_RATES (SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000)
++
++#define CS42526_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
++			SNDRV_PCM_FMTBIT_S24_LE | \
++			SNDRV_PCM_FMTBIT_S32_LE)
++
++static bool cs42526_reg_is_readable(struct device *dev, unsigned int reg)
++{
++	return reg <= CS42526_MAX_REGISTER;
++}
++
++static bool cs42526_reg_is_volatile(struct device *dev, unsigned int reg)
++{
++	/* Unreadable registers are considered volatile */
++	if (reg > CS42526_MAX_REGISTER)
++		return true;
++
++	return reg == CS42526_CHIP_ID;
++}
++
++static int cs42526_write_init_list(struct snd_soc_component *component,
++				   bool stop_on_error)
++{
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(cs42526->init_list); i++) {
++		ret = snd_soc_component_write(component,
++					      cs42526->init_list[i].reg,
++					      cs42526->init_list[i].def);
++		if (ret < 0) {
++			dev_err(component->dev,
++				"i2c write failed reg: 0x%x val: 0x%x\n",
++				cs42526->init_list[i].reg,
++				cs42526->init_list[i].def);
++			if (stop_on_error)
++				return ret;
++		}
++	}
++
++	return 0;
++}
++
++static int cs42526_set_dai_sysclk(struct snd_soc_dai *codec_dai,
++				  int clk_id, unsigned int freq, int dir)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++
++	dev_dbg(component->dev, "%s: freq=%u\n", __func__, freq);
++
++	cs42526->mclk = freq;
++	return 0;
++}
++
++static int cs42526_set_dai_fmt(struct snd_soc_dai *codec_dai,
++			       unsigned int format)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++
++	/*
++	 * As in the vendor driver, the serial port format and the clock
++	 * provider/consumer roles are fixed by the init table (IF_FORMAT,
++	 * and MISC_CTL/FUNC_MODE via "sai-sp-master"/"adc-sp-selx"), not by
++	 * the DAI format. Just record what the machine driver asked for.
++	 */
++	cs42526->fmt = format;
++
++	dev_dbg(component->dev, "%s: fmt 0x%x, codec is clock %s\n", __func__,
++		format,
++		(format & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) ==
++			SND_SOC_DAIFMT_CBC_CFC ? "consumer" : "provider/mixed");
++	return 0;
++}
++
++static int cs42526_hw_params(struct snd_pcm_substream *substream,
++			     struct snd_pcm_hw_params *params,
++			     struct snd_soc_dai *codec_dai)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++
++	dev_dbg(component->dev, "%s stream_ch %u width %d dir %d reinit %d\n",
++		__func__, params_channels(params), params_width(params),
++		substream->stream, cs42526->reinit);
++
++	if (cs42526->init_only)
++		return 0;
++
++	if (!cs42526->reinit)
++		return 0;
++
++	/* Errors are logged but, as in the vendor driver, not fatal here */
++	cs42526_write_init_list(component, false);
++
++	cs42526->reinit = false;
++
++	return 0;
++}
++
++/*
++ * DAC volume control.
++ * -127.5 dB, 0.5dB per step
++ * -127.5 dB is actually mute
++ */
++static DECLARE_TLV_DB_SCALE(volume_tlv, -12750, 50, 0);
++
++/*
++ * ADC gain control. -15 dB, 1 dB per step
++ */
++static DECLARE_TLV_DB_SCALE(adc_tlv, -1500, 100, 0);
++
++static int cs42526_adc_get(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.integer.value[0] = cs42526->adc_left_gain_idx;
++	ucontrol->value.integer.value[1] = cs42526->adc_right_gain_idx;
++	return 0;
++}
++
++static int cs42526_adc_put(struct snd_kcontrol *kcontrol,
++			   struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	struct soc_mixer_control *mc =
++		(struct soc_mixer_control *)kcontrol->private_value;
++	long sel_left = ucontrol->value.integer.value[0];
++	long sel_right = ucontrol->value.integer.value[1];
++	bool changed;
++
++	/*
++	 * Compliment code: negative value in reg
++	 * -15 (0xf1), -14 (0xf2), -13 (0xf3), ......, 0, 1, 2, ...... 15
++	 * (only the low 6 bits, CS42526_ADC_GAIN_MASK, reach the register)
++	 */
++	static const u8 compliment[31] = {
++		0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6,
++		0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc,
++		0xfd, 0xfe, 0xff, 0, 1, 2, 3, 4,
++		5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
++	};
++
++	if (sel_left < 0 || sel_right < 0 ||
++	    sel_left > mc->max || sel_right > mc->max ||
++	    sel_left >= ARRAY_SIZE(compliment) ||
++	    sel_right >= ARRAY_SIZE(compliment))
++		return -EINVAL;
++
++	changed = cs42526->adc_left_gain_idx != sel_left ||
++		  cs42526->adc_right_gain_idx != sel_right;
++
++	cs42526->adc_left_gain_idx = sel_left;
++	cs42526->adc_right_gain_idx = sel_right;
++
++	snd_soc_component_update_bits(component, mc->reg,
++				      CS42526_ADC_GAIN_MASK,
++				      compliment[sel_left] << mc->shift);
++	snd_soc_component_update_bits(component, mc->rreg,
++				      CS42526_ADC_GAIN_MASK,
++				      compliment[sel_right] << mc->rshift);
++
++	return changed;
++}
++
++static const char * const rxp_gpo_mode_ctrl[] = {
++	"RXP Input", "Mute", "GPO Drive Low", "GPO Drive High"
++};
++
++/*
++ * One enum per RXP/GPO pin. The ".reg" field carries the pin's register
++ * (control n -> CS42526_RXP_GPO_1 - (n - 1)), which the handlers use to
++ * find the pin; the value itself is kept in software, as in the vendor
++ * driver.
++ */
++#define CS42526_RXP_GPO_ENUM(idx)					\
++	SOC_ENUM_SINGLE(CS42526_RXP_GPO_1 - (idx),			\
++			CS42526_RXP_GPO_MOD_CTL_SHIFT,			\
++			ARRAY_SIZE(rxp_gpo_mode_ctrl), rxp_gpo_mode_ctrl)
++
++static const struct soc_enum cs42526_rxp_gpo_mode_ctrl_enum[CS42526_RXP_GPO_NUM] = {
++	CS42526_RXP_GPO_ENUM(0),
++	CS42526_RXP_GPO_ENUM(1),
++	CS42526_RXP_GPO_ENUM(2),
++	CS42526_RXP_GPO_ENUM(3),
++	CS42526_RXP_GPO_ENUM(4),
++	CS42526_RXP_GPO_ENUM(5),
++	CS42526_RXP_GPO_ENUM(6),
++};
++
++static int rxp_gpo_mode_ctrl_index(struct snd_soc_component *component,
++				   struct snd_kcontrol *kcontrol)
++{
++	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
++	int index = CS42526_RXP_GPO_1 - (int)e->reg;
++
++	if (index < 0 || index >= CS42526_RXP_GPO_NUM) {
++		dev_err(component->dev, "%s: invalid index %d\n",
++			__func__, index);
++		return -EINVAL;
++	}
++
++	return index;
++}
++
++static int rxp_gpo_mode_ctrl_put(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	unsigned int mode = ucontrol->value.enumerated.item[0];
++	int index = rxp_gpo_mode_ctrl_index(component, kcontrol);
++	bool changed;
++
++	if (index < 0)
++		return index;
++
++	dev_dbg(component->dev, "%s RXP/GPO %d mode=%u previous_mode=%u\n",
++		__func__, index + 1, mode, cs42526->rxp_gpo_mod_ctl[index]);
++
++	switch (mode) {
++	case CS42526_MODEX_RXP_INPUT:
++	case CS42526_MODEX_MUTE_MODE:
++	case CS42526_MODEX_GPO_DRIVE_LOW:
++	case CS42526_MODEX_GPO_DRIVE_HIGH:
++		break;
++	default:
++		dev_err(component->dev, "%s: invalid value %u\n",
++			__func__, mode);
++		return -EINVAL;
++	}
++
++	snd_soc_component_update_bits(component, CS42526_RXP_GPO_1 - index,
++				      CS42526_RXP_GPO_MOD_CTL_MASK,
++				      mode << CS42526_RXP_GPO_MOD_CTL_SHIFT);
++
++	changed = cs42526->rxp_gpo_mod_ctl[index] != mode;
++	cs42526->rxp_gpo_mod_ctl[index] = mode;
++
++	return changed;
++}
++
++static int rxp_gpo_mode_ctrl_get(struct snd_kcontrol *kcontrol,
++				 struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	int index = rxp_gpo_mode_ctrl_index(component, kcontrol);
++
++	if (index < 0)
++		return index;
++
++	ucontrol->value.enumerated.item[0] = cs42526->rxp_gpo_mod_ctl[index];
++
++	return 0;
++}
++
++static int cs42526_init_get(struct snd_kcontrol *kcontrol,
++			    struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.integer.value[0] = cs42526->reinit;
++	return 0;
++}
++
++static int cs42526_init_set(struct snd_kcontrol *kcontrol,
++			    struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	bool reinit = ucontrol->value.integer.value[0] == 1;
++	bool changed = cs42526->reinit != reinit;
++
++	dev_dbg(component->dev, "%s: reinit: before %d now %d\n", __func__,
++		cs42526->reinit, (int)ucontrol->value.integer.value[0]);
++
++	cs42526->reinit = reinit;
++
++	return changed;
++}
++
++#define CS42526_RXP_GPO_CTL(name, idx)					\
++	SOC_ENUM_EXT(name, cs42526_rxp_gpo_mode_ctrl_enum[idx],	\
++		     rxp_gpo_mode_ctrl_get, rxp_gpo_mode_ctrl_put)
++
++static const struct snd_kcontrol_new cs42526_snd_controls[] = {
++	SOC_DOUBLE_R_TLV("CS42526 Volume Control AOUT1",
++		CS42526_VOLUME_CTRL_A1, CS42526_VOLUME_CTRL_B1,
++		0, 0xff, 1, volume_tlv),
++	SOC_DOUBLE_R_TLV("CS42526 Volume Control AOUT2",
++		CS42526_VOLUME_CTRL_A2, CS42526_VOLUME_CTRL_B2,
++		0, 0xff, 1, volume_tlv),
++	SOC_DOUBLE_R_TLV("CS42526 Volume Control AOUT3",
++		CS42526_VOLUME_CTRL_A3, CS42526_VOLUME_CTRL_B3,
++		0, 0xff, 1, volume_tlv),
++	SOC_DOUBLE_R_EXT_TLV("CS42526 ADC Gain",
++		CS42526_ADC_LEFT_CH_GAIN, CS42526_ADC_RIGHT_CH_GAIN,
++		0, 0x1e, 0, cs42526_adc_get, cs42526_adc_put, adc_tlv),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 1", 0),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 2", 1),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 3", 2),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 4", 3),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 5", 4),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 6", 5),
++	CS42526_RXP_GPO_CTL("CS42526 RXP GPO Mode Ctrl 7", 6),
++	SOC_SINGLE("CS42526 SHUTDOWN", CS42526_PWRCTL, 0, 1, 0),
++	SOC_SINGLE_BOOL_EXT("CS42526 Init", 0,
++		cs42526_init_get, cs42526_init_set),
++};
++
++static const struct snd_soc_dai_ops cs42526_dai_ops = {
++	.hw_params = cs42526_hw_params,
++	.set_sysclk = cs42526_set_dai_sysclk,
++	.set_fmt = cs42526_set_dai_fmt,
++};
++
++static struct snd_soc_dai_driver cs42526_dai[] = {
++	{
++		.name = "cs42526-dai",
++		.playback = {
++			.stream_name = "Playback",
++			.channels_min = 1,
++			.channels_max = 8,
++			.rates = CS42526_RATES,
++			.formats = CS42526_FORMATS,
++		},
++		.capture = {
++			.stream_name = "Capture",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = CS42526_RATES,
++			.formats = CS42526_FORMATS,
++		},
++		.ops = &cs42526_dai_ops,
++	},
++};
++
++static int cs42526_probe(struct snd_soc_component *component)
++{
++	int ret;
++
++	/*
++	 * Runs when the sound card binds, as the 4.4 codec probe did. The
++	 * last write powers the device up (PWRCTL = 0x40), so MCLK should be
++	 * running by then for the chip to actually start.
++	 */
++	ret = cs42526_write_init_list(component, true);
++	if (ret)
++		return ret;
++
++	dev_dbg(component->dev, "%s: init table written\n", __func__);
++
++	return 0;
++}
++
++static int cs42526_suspend(struct snd_soc_component *component)
++{
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	int ret;
++
++	/* Hold the chip in reset (/RST low) */
++	if (cs42526->reset_gpio)
++		gpiod_set_raw_value_cansleep(cs42526->reset_gpio, 0);
++
++	if (cs42526->audio_regulator) {
++		ret = regulator_disable(cs42526->audio_regulator);
++		if (ret) {
++			dev_err(component->dev,
++				"%s failed to disable audio regulator(%d)\n",
++				__func__, ret);
++			return ret;
++		}
++	}
++	return 0;
++}
++
++static int cs42526_resume(struct snd_soc_component *component)
++{
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	int ret;
++
++	if (cs42526->audio_regulator) {
++		ret = regulator_enable(cs42526->audio_regulator);
++		if (ret) {
++			dev_err(component->dev,
++				"%s failed to enable audio regulator(%d)\n",
++				__func__, ret);
++			return ret;
++		}
++	}
++
++	/* Release reset (/RST high) */
++	if (cs42526->reset_gpio)
++		gpiod_set_raw_value_cansleep(cs42526->reset_gpio, 1);
++
++	return 0;
++}
++
++static const struct snd_soc_component_driver soc_component_dev_cs42526 = {
++	.probe			= cs42526_probe,
++	.suspend		= cs42526_suspend,
++	.resume			= cs42526_resume,
++	.controls		= cs42526_snd_controls,
++	.num_controls		= ARRAY_SIZE(cs42526_snd_controls),
++	.dapm_widgets		= cs42526_dapm_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(cs42526_dapm_widgets),
++	.dapm_routes		= cs42526_dapm_routes,
++	.num_dapm_routes	= ARRAY_SIZE(cs42526_dapm_routes),
++	.idle_bias_on		= 1,
++	.use_pmdown_time	= 1,
++	.endianness		= 1,
++};
++
++static const struct regmap_config cs42526_regmap = {
++	.reg_bits = 8,
++	.val_bits = 8,
++	.max_register = CS42526_MAX_REGISTER,
++	.reg_defaults = cs42526_reg_defaults,
++	.num_reg_defaults = ARRAY_SIZE(cs42526_reg_defaults),
++	.cache_type = REGCACHE_MAPLE,
++
++	.readable_reg = cs42526_reg_is_readable,
++	.volatile_reg = cs42526_reg_is_volatile,
++};
++
++static void cs42526_regulator_disable(void *data)
++{
++	regulator_disable(data);
++}
++
++static void cs42526_apply_dt_field(struct cs42526_private *cs42526,
++				   unsigned int reg, unsigned int mask,
++				   unsigned int shift, u32 val)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(cs42526->init_list); i++) {
++		if (cs42526->init_list[i].reg == reg) {
++			cs42526->init_list[i].def &= ~(mask << shift);
++			cs42526->init_list[i].def |= (val & mask) << shift;
++			break;
++		}
++	}
++}
++
++static int cs42526_i2c_probe(struct i2c_client *i2c_client)
++{
++	struct device *dev = &i2c_client->dev;
++	struct cs42526_private *cs42526;
++	unsigned int devid, reg;
++	u32 val32;
++	int ret, i;
++
++	cs42526 = devm_kzalloc(dev, sizeof(*cs42526), GFP_KERNEL);
++	if (!cs42526)
++		return -ENOMEM;
++
++	memcpy(cs42526->init_list, cs42526_init_list,
++	       sizeof(cs42526->init_list));
++
++	/* DT: audio-regulator-supply. Optional, as in the vendor driver. */
++	cs42526->audio_regulator = devm_regulator_get(dev, "audio-regulator");
++	if (IS_ERR(cs42526->audio_regulator)) {
++		ret = PTR_ERR(cs42526->audio_regulator);
++		if (ret == -EPROBE_DEFER)
++			return ret;
++		dev_warn(dev, "failed to get audio regulator (%d)\n", ret);
++		cs42526->audio_regulator = NULL;
++	} else {
++		ret = regulator_enable(cs42526->audio_regulator);
++		if (ret) {
++			dev_err(dev, "failed to regulator_enable(%d)\n", ret);
++			return ret;
++		}
++		ret = devm_add_action_or_reset(dev, cs42526_regulator_disable,
++					       cs42526->audio_regulator);
++		if (ret)
++			return ret;
++	}
++
++	/*
++	 * Bring the CODEC out of reset. DT: reset-gpio (or reset-gpios).
++	 * Like the vendor driver, drive physical levels regardless of the
++	 * DT polarity flag: start high, pulse low for 50 ms (reset), then
++	 * high (running).
++	 */
++	cs42526->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(cs42526->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(cs42526->reset_gpio),
++				     "Failed to request /RST\n");
++	if (cs42526->reset_gpio) {
++		gpiod_set_consumer_name(cs42526->reset_gpio, "CS42526 /RST");
++		ret = gpiod_direction_output_raw(cs42526->reset_gpio, 1);
++		if (ret)
++			return dev_err_probe(dev, ret,
++					     "Failed to drive /RST\n");
++		gpiod_set_raw_value_cansleep(cs42526->reset_gpio, 0);
++		msleep(50);
++		gpiod_set_raw_value_cansleep(cs42526->reset_gpio, 1);
++		msleep(50);
++	}
++
++	cs42526->regmap = devm_regmap_init_i2c(i2c_client, &cs42526_regmap);
++	if (IS_ERR(cs42526->regmap))
++		return dev_err_probe(dev, PTR_ERR(cs42526->regmap),
++				     "regmap_init() failed\n");
++
++	/* Verify that we have a cs42526 */
++	ret = regmap_read(cs42526->regmap, CS42526_CHIP_ID, &reg);
++	if (ret < 0) {
++		dev_err(dev, "failed to read i2c at addr %X\n",
++			i2c_client->addr);
++		return ret;
++	}
++	devid = reg & CS42526_CHIP_ID_MASK;
++	if (devid != CS42526_CHIP_ID_VAL) {
++		dev_err(dev, "CS42526 Device ID (%X). Expected %X\n",
++			devid, CS42526_CHIP_ID_VAL);
++		return -ENODEV;
++	}
++	dev_info(dev, "CS42526 Version %x\n", reg & CS42526_REV_ID_MASK);
++
++	/* The initial index value for adc gain after reboot, 0 dB */
++	cs42526->adc_left_gain_idx = 15;
++	cs42526->adc_right_gain_idx = 15;
++
++	/* The initial value after reboot, RXP Input */
++	for (i = 0; i < CS42526_RXP_GPO_NUM; i++)
++		cs42526->rxp_gpo_mod_ctl[i] = CS42526_MODEX_RXP_INPUT;
++
++	if (!device_property_read_u32(dev, "adc-sp-selx", &val32))
++		cs42526_apply_dt_field(cs42526, CS42526_FUNC_MODE,
++				       CS42526_FUNC_MODE_ADC_SP_SELX_MASK,
++				       CS42526_FUNC_MODE_ADC_SP_SELX_SHIFT,
++				       val32);
++
++	if (!device_property_read_u32(dev, "sai-sp-master", &val32))
++		cs42526_apply_dt_field(cs42526, CS42526_MISC_CTL,
++				       CS42526_MISC_CTL_SAI_SP_MS_MASK,
++				       CS42526_MISC_CTL_SAI_SP_MS_SHIFT,
++				       val32);
++
++	if (!device_property_read_u32(dev, "init-only", &val32))
++		cs42526->init_only = val32;
++
++	i2c_set_clientdata(i2c_client, cs42526);
++
++	return devm_snd_soc_register_component(dev, &soc_component_dev_cs42526,
++					       cs42526_dai,
++					       ARRAY_SIZE(cs42526_dai));
++}
++
++static const struct of_device_id cs42526_of_match[] = {
++	{ .compatible = "cirrus,cs42526", },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cs42526_of_match);
++
++static const struct i2c_device_id cs42526_id[] = {
++	{ "cs42526" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, cs42526_id);
++
++static struct i2c_driver cs42526_i2c_driver = {
++	.driver = {
++		.name = "cs42526",
++		.of_match_table = cs42526_of_match,
++	},
++	.id_table = cs42526_id,
++	.probe = cs42526_i2c_probe,
++};
++
++module_i2c_driver(cs42526_i2c_driver);
++
++MODULE_DESCRIPTION("Cirrus Logic CS42526 Codec driver");
++MODULE_LICENSE("GPL");
+--- a/sound/soc/codecs/cs42526.h
++++ b/sound/soc/codecs/cs42526.h
+@@ -0,0 +1,57 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * cs42526.h -- CS42526 ALSA SoC audio driver
++ *
++ * Copyright 2018 Amazon
++ *
++ * Ported to the ASoC component API from Amazon's GPL kernel release for
++ * the Echo Link (MT8167, Linux 4.4).
++ */
++
++#ifndef __CS42526_H__
++#define __CS42526_H__
++
++#define CS42526_MAP				0x0
++
++#define CS42526_CHIP_ID				0x1
++#define CS42526_CHIP_ID_VAL			0xF0
++#define CS42526_CHIP_ID_MASK			0xF0
++#define CS42526_REV_ID_MASK			0x0F
++
++#define CS42526_PWRCTL				0x2
++
++#define CS42526_FUNC_MODE			0x3
++#define CS42526_FUNC_MODE_ADC_SP_SELX_MASK	0x3
++#define CS42526_FUNC_MODE_ADC_SP_SELX_SHIFT	0x2
++
++#define CS42526_IF_FORMAT			0x4
++
++#define CS42526_MISC_CTL			0x5
++#define CS42526_MISC_CTL_SAI_SP_MS_MASK		0x1
++#define CS42526_MISC_CTL_SAI_SP_MS_SHIFT	0x0
++
++#define CS42526_CLK_CTL				0x6
++#define CS42526_VTR_CTL				0xD
++
++#define CS42526_VOLUME_CTRL_A1			0xF
++#define CS42526_VOLUME_CTRL_B1			0x10
++#define CS42526_VOLUME_CTRL_A2			0x11
++#define CS42526_VOLUME_CTRL_B2			0x12
++#define CS42526_VOLUME_CTRL_A3			0x13
++#define CS42526_VOLUME_CTRL_B3			0x14
++
++#define CS42526_ADC_LEFT_CH_GAIN		0x1C
++#define CS42526_ADC_RIGHT_CH_GAIN		0x1D
++#define CS42526_ADC_GAIN_MASK			0x3F
++
++#define CS42526_MUTEC_CTR			0x28
++#define CS42526_RXP_GPO_1			0x2F
++#define CS42526_RXP_GPO_NUM			7
++#define CS42526_RXP_GPO_MOD_CTL_MASK		0xC0
++#define CS42526_RXP_GPO_MOD_CTL_SHIFT		6
++
++#define CS42526_MAX_REGISTER			0x2F
++
++#define CS42526_ADC_PORT_SEL_MASK		0x0C
++
++#endif
+--- a/sound/soc/codecs/cs8422.c
++++ b/sound/soc/codecs/cs8422.c
+@@ -0,0 +1,601 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * cs8422.c -- CS8422 driver
++ *
++ * Copyright 2019 Amazon.
++ *
++ * Ported to the ASoC component API (Linux 6.18) from Amazon's GPL kernel
++ * release for the Echo Link (MT8167, Linux 4.4). Control names, DAI and
++ * DAPM names, the "pcm" sysfs attribute, the device-tree binding and the
++ * register programming are kept as in the vendor driver, since userspace
++ * relies on them.
++ */
++
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/slab.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++#include <sound/core.h>
++#include <sound/pcm.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/soc-dapm.h>
++
++#include "cs8422.h"
++
++/*
++ * Initial steps in src probe
++ */
++static const struct reg_default init_list[] = {
++	{ CS8422_CLK_CTL, 0x30 },
++	{ CS8422_RECV_INPUT_CTL, 0x84 },
++	{ CS8422_SAI_CLK_CTL, 0x48 },
++	{ CS8422_SRC_OUT_SP_CLK_CTL, 0x4a },
++	{ CS8422_RVD_MASTER_CLK_CTL, 0x40 },
++	{ CS8422_DATA_ROUTING_CTL, 0x2 },
++	{ CS8422_SAI_DATA_FORMAT, 0x8 },
++	{ CS8422_SAO_DATA_FORMAT1, 0x4 },
++	{ CS8422_SAO_DATA_FORMAT2, 0x4 }
++};
++
++/*
++ * Power-on default values for the registers
++ *
++ * This array contains the power-on default values of the registers, with the
++ * exception of the "CHIPID" register (01h).  The lower bits of that
++ * register contain the hardware revision, so it is treated as volatile.
++ */
++static const struct reg_default cs8422_reg_defaults[] = {
++	{ CS8422_CLK_CTL, 0x80 },
++	{ CS8422_RECV_INPUT_CTL, 0x10 },
++	{ CS8422_SAI_CLK_CTL, 0x40 },
++	{ CS8422_SRC_OUT_SP_CLK_CTL, 0x40 },
++	{ CS8422_RVD_MASTER_CLK_CTL, 0x8 },
++	{ CS8422_DATA_ROUTING_CTL, 0x10 },
++	{ CS8422_SAI_DATA_FORMAT, 0x0 },
++	{ CS8422_SAO_DATA_FORMAT1, 0x0 },
++	{ CS8422_SAO_DATA_FORMAT2, 0x0 },
++};
++
++/* Delay before the first PCM-status scan, and between scans */
++#define CS8422_SCAN_FIRST_DELAY		(3 * HZ)
++#define CS8422_SCAN_PERIOD		(HZ >> 1)
++
++struct cs8422_private {
++	struct regmap *regmap;
++	struct regulator *audio_regulator; /* NULL if not available */
++	unsigned int mclk; /* Input frequency of the MCLK pin */
++	unsigned int fmt; /* Last format requested through set_fmt */
++	/*
++	 * Routing between i2s and Rx inputs
++	 */
++	unsigned int i2s_rx_sel;
++	/*
++	 * Routing among Rx#
++	 */
++	unsigned int rxn_sel;
++
++	/*
++	 * Allow the access to pcm status from format reg
++	 */
++	unsigned int access_pcm_status;
++	struct mutex pcm_mutex;
++	/*
++	 * If input linear PCM: 0 - no, 1 - yes
++	 */
++	unsigned int pcm_status;
++	struct delayed_work scan_work;
++	bool scan_running;
++};
++
++static const struct snd_soc_dapm_widget cs8422_dapm_widgets[] = {
++	SND_SOC_DAPM_INPUT("IN"),
++};
++
++/* the receiver's input (RX0, RX1 or the I2S input) feeds the serial output to the SoC */
++static const struct snd_soc_dapm_route cs8422_dapm_routes[] = {
++	{ "Capture", NULL, "IN" },
++};
++
++#define CS8422_RATES SNDRV_PCM_RATE_48000
++
++#define CS8422_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
++			SNDRV_PCM_FMTBIT_S24_LE | \
++			SNDRV_PCM_FMTBIT_S32_LE)
++
++static bool cs8422_reg_is_readable(struct device *dev, unsigned int reg)
++{
++	return reg <= CS8422_MAX_REGISTER;
++}
++
++static bool cs8422_reg_is_volatile(struct device *dev, unsigned int reg)
++{
++	/* Unreadable registers are considered volatile */
++	if (reg > CS8422_MAX_REGISTER)
++		return true;
++
++	return reg == CS8422_CHIP_ID || reg == CS8422_FMT_DETECT_STATUS;
++}
++
++static int cs8422_set_dai_sysclk(struct snd_soc_dai *codec_dai,
++				 int clk_id, unsigned int freq, int dir)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++
++	dev_dbg(component->dev, "%s: freq=%u\n", __func__, freq);
++
++	cs8422->mclk = freq;
++	return 0;
++}
++
++static int cs8422_set_dai_fmt(struct snd_soc_dai *codec_dai,
++			      unsigned int format)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++
++	/*
++	 * As in the vendor driver, the serial port formats and clock
++	 * provider/consumer roles are fixed by the init table; just record
++	 * what the machine driver asked for.
++	 */
++	cs8422->fmt = format;
++
++	dev_dbg(component->dev, "%s: fmt 0x%x, codec is clock %s\n", __func__,
++		format,
++		(format & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) ==
++			SND_SOC_DAIFMT_CBC_CFC ? "consumer" : "provider/mixed");
++	return 0;
++}
++
++static int cs8422_hw_params(struct snd_pcm_substream *substream,
++			    struct snd_pcm_hw_params *params,
++			    struct snd_soc_dai *codec_dai)
++{
++	dev_dbg(codec_dai->dev, "%s stream_ch %u width %d dir %d\n",
++		__func__, params_channels(params), params_width(params),
++		substream->stream);
++
++	return 0;
++}
++
++static const char * const i2s_rxn_input_control[] = {
++	"I2S Input", "Rxn Input"
++};
++static const struct soc_enum cs8422_i2s_rxn_enum =
++	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(i2s_rxn_input_control),
++		i2s_rxn_input_control);
++
++static int i2s_rx_sel_put(struct snd_kcontrol *kcontrol,
++			  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++	unsigned int sel = ucontrol->value.enumerated.item[0];
++	bool changed;
++
++	dev_dbg(component->dev, "%s i2s rxn sel=%u previous_value=%u\n",
++		__func__, sel, cs8422->i2s_rx_sel);
++
++	if (sel >= ARRAY_SIZE(i2s_rxn_input_control)) {
++		dev_err(component->dev,
++			"%s: i2s rxn input sel invalid. Value =%u\n",
++			__func__, sel);
++		return -EINVAL;
++	}
++
++	if (sel == 0)
++		snd_soc_component_update_bits(component,
++					      CS8422_DATA_ROUTING_CTL,
++					      CS8422_SRCD_MASK,
++					      CS8422_SRCD_I2S_INPUT);
++	else
++		snd_soc_component_update_bits(component,
++					      CS8422_DATA_ROUTING_CTL,
++					      CS8422_SRCD_MASK,
++					      CS8422_SRCD_RXN_INPUT);
++
++	changed = cs8422->i2s_rx_sel != sel;
++	cs8422->i2s_rx_sel = sel;
++
++	return changed;
++}
++
++static int i2s_rx_sel_get(struct snd_kcontrol *kcontrol,
++			  struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.enumerated.item[0] = cs8422->i2s_rx_sel;
++
++	return 0;
++}
++
++static const char * const rxn_control[] = {
++	"RX0", "RX1"
++};
++static const struct soc_enum cs8422_rxn_enum =
++	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(rxn_control),
++		rxn_control);
++
++static int rxn_input_sel_put(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++	unsigned int sel = ucontrol->value.enumerated.item[0];
++	bool changed;
++
++	dev_dbg(component->dev, "%s Rxn input sel=%u previous_value=%u\n",
++		__func__, sel, cs8422->rxn_sel);
++
++	if (sel >= ARRAY_SIZE(rxn_control)) {
++		dev_err(component->dev,
++			"%s: Rxn input sel invalid. Value =%u\n",
++			__func__, sel);
++		return -EINVAL;
++	}
++
++	if (sel == 0)
++		snd_soc_component_update_bits(component, CS8422_RECV_INPUT_CTL,
++			CS8422_RCI_RX_MODE_MASK | CS8422_RCI_RX_SEL_MASK
++				| CS8422_RCI_INPUT_TYPE_MASK,
++			CS8422_RCI_RX_MODE_SINGLE_END | CS8422_RCI_RX_SEL_RX0
++				| CS8422_RCI_INPUT_MODE2);
++	else
++		snd_soc_component_update_bits(component, CS8422_RECV_INPUT_CTL,
++			CS8422_RCI_RX_MODE_MASK | CS8422_RCI_RX_SEL_MASK
++				| CS8422_RCI_INPUT_TYPE_MASK,
++			CS8422_RCI_RX_MODE_SINGLE_END | CS8422_RCI_RX_SEL_RX1
++				| CS8422_RCI_INPUT_MODE1);
++
++	changed = cs8422->rxn_sel != sel;
++	cs8422->rxn_sel = sel;
++
++	return changed;
++}
++
++static int rxn_input_sel_get(struct snd_kcontrol *kcontrol,
++			     struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *component =
++		snd_soc_kcontrol_component(kcontrol);
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++
++	ucontrol->value.enumerated.item[0] = cs8422->rxn_sel;
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops cs8422_dai_ops = {
++	.hw_params = cs8422_hw_params,
++	.set_sysclk = cs8422_set_dai_sysclk,
++	.set_fmt = cs8422_set_dai_fmt,
++};
++
++static const struct snd_kcontrol_new cs8422_snd_controls[] = {
++	SOC_ENUM_EXT("CS8422 I2S Rxn Input Sel",
++		cs8422_i2s_rxn_enum,
++		i2s_rx_sel_get, i2s_rx_sel_put),
++	SOC_ENUM_EXT("CS8422 Rxn Input Sel",
++		cs8422_rxn_enum,
++		rxn_input_sel_get, rxn_input_sel_put),
++	SOC_SINGLE("CS8422 SDOUT1 Mute",
++		CS8422_DATA_ROUTING_CTL, CS8422_SDOUT1_MUTE_SHIFT, 1, 0),
++	SOC_SINGLE("CS8422 SDOUT2 Mute",
++		CS8422_DATA_ROUTING_CTL, CS8422_SDOUT2_MUTE_SHIFT, 1, 0),
++};
++
++/*
++ * The vendor driver declared this stream as the DAI's *playback* stream (named
++ * "Capture"); its 4.4 machine driver put the DAI on a DPCM front-end capture
++ * link, where ASoC does not check codec stream capabilities.  Here it is the
++ * capture stream it is, so it can sit on the I2S back end's capture link.
++ */
++static struct snd_soc_dai_driver cs8422_dai[] = {
++	{
++		.name = "cs8422-dai",
++		.capture = {
++			.stream_name = "Capture",
++			.channels_min = 1,
++			.channels_max = 2,
++			.rates = CS8422_RATES,
++			.formats = CS8422_FORMATS,
++		},
++		.ops = &cs8422_dai_ops,
++	},
++};
++
++/*
++ * /sys/bus/i2c/devices/<bus>-0010/pcm: "1" if the S/PDIF receiver detects
++ * linear PCM input, else "0" (no trailing newline, as in the vendor driver).
++ */
++static ssize_t pcm_show(struct device *dev,
++			struct device_attribute *attr, char *buf)
++{
++	struct cs8422_private *cs8422 = dev_get_drvdata(dev);
++	unsigned int pcm;
++
++	mutex_lock(&cs8422->pcm_mutex);
++	pcm = cs8422->pcm_status;
++	mutex_unlock(&cs8422->pcm_mutex);
++
++	return sysfs_emit(buf, "%u", pcm);
++}
++
++static DEVICE_ATTR_RO(pcm);
++
++static void cs8422_scan_func(struct work_struct *work)
++{
++	struct cs8422_private *cs8422 =
++		container_of(to_delayed_work(work), struct cs8422_private,
++			     scan_work);
++	unsigned int val;
++	int ret;
++
++	ret = regmap_read(cs8422->regmap, CS8422_FMT_DETECT_STATUS, &val);
++	if (!ret) {
++		val = (val & CS8422_PCM_STATUS_MASK) ? 1 : 0;
++
++		mutex_lock(&cs8422->pcm_mutex);
++		cs8422->pcm_status = val;
++		mutex_unlock(&cs8422->pcm_mutex);
++	}
++
++	/* schedule another scan in half second */
++	schedule_delayed_work(&cs8422->scan_work, CS8422_SCAN_PERIOD);
++}
++
++static int cs8422_probe(struct snd_soc_component *component)
++{
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++	int ret;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(init_list); i++) {
++		ret = snd_soc_component_write(component, init_list[i].reg,
++					      init_list[i].def);
++		if (ret < 0) {
++			dev_err(component->dev,
++				"i2c write failed reg: 0x%x val: 0x%x\n",
++				init_list[i].reg, init_list[i].def);
++			return ret;
++		}
++	}
++
++	/* 0: I2S input 1: Rx input */
++	cs8422->i2s_rx_sel = 1;
++	/* 0: Rx0 input 1: Rx1 input */
++	cs8422->rxn_sel = 0;
++
++	if (cs8422->access_pcm_status) {
++		ret = device_create_file(component->dev, &dev_attr_pcm);
++		if (ret) {
++			dev_err(component->dev,
++				"CS8422 sysfs_create_file failed\n");
++			return ret;
++		}
++
++		schedule_delayed_work(&cs8422->scan_work,
++				      CS8422_SCAN_FIRST_DELAY);
++		cs8422->scan_running = true;
++	}
++
++	return 0;
++}
++
++static void cs8422_remove(struct snd_soc_component *component)
++{
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++
++	if (cs8422->access_pcm_status) {
++		cancel_delayed_work_sync(&cs8422->scan_work);
++		cs8422->scan_running = false;
++		device_remove_file(component->dev, &dev_attr_pcm);
++	}
++}
++
++static int cs8422_suspend(struct snd_soc_component *component)
++{
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++	int ret;
++
++	/* Don't poll the chip over I2C while its supply is off */
++	if (cs8422->scan_running)
++		cancel_delayed_work_sync(&cs8422->scan_work);
++
++	if (cs8422->audio_regulator) {
++		ret = regulator_disable(cs8422->audio_regulator);
++		if (ret) {
++			dev_err(component->dev,
++				"%s failed to disable audio regulator(%d)\n",
++				__func__, ret);
++			return ret;
++		}
++	}
++	return 0;
++}
++
++static int cs8422_resume(struct snd_soc_component *component)
++{
++	struct cs8422_private *cs8422 = snd_soc_component_get_drvdata(component);
++	int ret;
++
++	if (cs8422->audio_regulator) {
++		ret = regulator_enable(cs8422->audio_regulator);
++		if (ret) {
++			dev_err(component->dev,
++				"%s failed to enable audio regulator(%d)\n",
++				__func__, ret);
++			return ret;
++		}
++	}
++
++	if (cs8422->scan_running)
++		schedule_delayed_work(&cs8422->scan_work, CS8422_SCAN_PERIOD);
++
++	return 0;
++}
++
++static const struct snd_soc_component_driver soc_component_dev_cs8422 = {
++	.probe			= cs8422_probe,
++	.remove			= cs8422_remove,
++	.suspend		= cs8422_suspend,
++	.resume			= cs8422_resume,
++	.controls		= cs8422_snd_controls,
++	.num_controls		= ARRAY_SIZE(cs8422_snd_controls),
++	.dapm_widgets		= cs8422_dapm_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(cs8422_dapm_widgets),
++	.dapm_routes		= cs8422_dapm_routes,
++	.num_dapm_routes	= ARRAY_SIZE(cs8422_dapm_routes),
++	.idle_bias_on		= 1,
++	.use_pmdown_time	= 1,
++	.endianness		= 1,
++};
++
++static const struct regmap_config cs8422_regmap = {
++	.reg_bits = 8,
++	.val_bits = 8,
++	.max_register = CS8422_MAX_REGISTER,
++	.reg_defaults = cs8422_reg_defaults,
++	.num_reg_defaults = ARRAY_SIZE(cs8422_reg_defaults),
++	.cache_type = REGCACHE_MAPLE,
++
++	.readable_reg = cs8422_reg_is_readable,
++	.volatile_reg = cs8422_reg_is_volatile,
++};
++
++static void cs8422_regulator_disable(void *data)
++{
++	regulator_disable(data);
++}
++
++static int cs8422_i2c_probe(struct i2c_client *i2c_client)
++{
++	struct device *dev = &i2c_client->dev;
++	struct cs8422_private *cs8422;
++	struct gpio_desc *reset_gpio;
++	unsigned int devid, reg;
++	u32 val32;
++	int ret;
++
++	cs8422 = devm_kzalloc(dev, sizeof(*cs8422), GFP_KERNEL);
++	if (!cs8422)
++		return -ENOMEM;
++
++	ret = devm_mutex_init(dev, &cs8422->pcm_mutex);
++	if (ret)
++		return ret;
++	INIT_DELAYED_WORK(&cs8422->scan_work, cs8422_scan_func);
++
++	/* DT: audio-regulator-supply. Optional, as in the vendor driver. */
++	cs8422->audio_regulator = devm_regulator_get(dev, "audio-regulator");
++	if (IS_ERR(cs8422->audio_regulator)) {
++		ret = PTR_ERR(cs8422->audio_regulator);
++		if (ret == -EPROBE_DEFER)
++			return ret;
++		dev_warn(dev, "failed to get audio regulator (%d)\n", ret);
++		cs8422->audio_regulator = NULL;
++	} else {
++		ret = regulator_enable(cs8422->audio_regulator);
++		if (ret) {
++			dev_err(dev, "failed to regulator_enable(%d)\n", ret);
++			return ret;
++		}
++		ret = devm_add_action_or_reset(dev, cs8422_regulator_disable,
++					       cs8422->audio_regulator);
++		if (ret)
++			return ret;
++	}
++
++	/*
++	 * Bring the SRC out of reset. DT: reset-gpio (or reset-gpios).
++	 * Like the vendor driver, drive physical levels regardless of the
++	 * DT polarity flag: start high, pulse low for 50 ms (reset), then
++	 * high (running).
++	 */
++	reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(reset_gpio),
++				     "Failed to request /RST\n");
++	if (reset_gpio) {
++		gpiod_set_consumer_name(reset_gpio, "CS8422 /RST");
++		ret = gpiod_direction_output_raw(reset_gpio, 1);
++		if (ret)
++			return dev_err_probe(dev, ret, "Failed to drive /RST\n");
++		gpiod_set_raw_value_cansleep(reset_gpio, 0);
++		msleep(50);
++		gpiod_set_raw_value_cansleep(reset_gpio, 1);
++		msleep(50);
++	}
++
++	if (!device_property_read_u32(dev, "access-pcm-status", &val32))
++		cs8422->access_pcm_status = val32;
++
++	cs8422->regmap = devm_regmap_init_i2c(i2c_client, &cs8422_regmap);
++	if (IS_ERR(cs8422->regmap))
++		return dev_err_probe(dev, PTR_ERR(cs8422->regmap),
++				     "regmap_init() failed\n");
++
++	/* Verify that we have a cs8422 */
++	ret = regmap_read(cs8422->regmap, CS8422_CHIP_ID, &reg);
++	if (ret < 0) {
++		dev_err(dev, "failed to read i2c at addr %X\n",
++			i2c_client->addr);
++		return ret;
++	}
++	devid = reg & CS8422_CHIP_ID_MASK;
++	if (devid != CS8422_CHIP_ID_VAL) {
++		dev_err(dev, "CS8422 Device ID (%X). Expected %X\n",
++			devid, CS8422_CHIP_ID_VAL);
++		return -ENODEV;
++	}
++	dev_info(dev, "CS8422 Version %x\n", reg & CS8422_REV_ID_MASK);
++
++	i2c_set_clientdata(i2c_client, cs8422);
++
++	return devm_snd_soc_register_component(dev, &soc_component_dev_cs8422,
++					       cs8422_dai,
++					       ARRAY_SIZE(cs8422_dai));
++}
++
++static const struct of_device_id cs8422_of_match[] = {
++	{ .compatible = "cirrus,cs8422", },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cs8422_of_match);
++
++static const struct i2c_device_id cs8422_id[] = {
++	{ "cs8422" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, cs8422_id);
++
++static struct i2c_driver cs8422_i2c_driver = {
++	.driver = {
++		.name = "cs8422",
++		.of_match_table = cs8422_of_match,
++	},
++	.id_table = cs8422_id,
++	.probe = cs8422_i2c_probe,
++};
++
++module_i2c_driver(cs8422_i2c_driver);
++
++MODULE_DESCRIPTION("Cirrus Logic CS8422 SRC driver");
++MODULE_LICENSE("GPL");
+--- a/sound/soc/codecs/cs8422.h
++++ b/sound/soc/codecs/cs8422.h
+@@ -0,0 +1,58 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * cs8422.h -- CS8422 ALSA SoC audio driver
++ *
++ * Copyright 2019 Amazon
++ *
++ * Ported to the ASoC component API from Amazon's GPL kernel release for
++ * the Echo Link (MT8167, Linux 4.4).
++ */
++
++#ifndef __CS8422_H__
++#define __CS8422_H__
++
++#define CS8422_CHIP_ID				0x1
++#define CS8422_CHIP_ID_VAL			(0x2 << 3)
++#define CS8422_CHIP_ID_MASK			0xF8
++#define CS8422_REV_ID_MASK			0x07
++
++#define CS8422_CLK_CTL				0x2
++
++#define CS8422_RECV_INPUT_CTL			0x3
++
++#define CS8422_RCI_RX_MODE_MASK			(0x1 << 7)
++#define CS8422_RCI_RX_MODE_SINGLE_END		(0x1 << 7)
++
++#define CS8422_RCI_RX_SEL_MASK			(0x3 << 5)
++#define CS8422_RCI_RX_SEL_RX0			0
++#define CS8422_RCI_RX_SEL_RX1			(0x1 << 5)
++
++#define CS8422_RCI_INPUT_TYPE_MASK		(0x1 << 2)
++#define CS8422_RCI_INPUT_MODE1			0
++#define CS8422_RCI_INPUT_MODE2			(0x1 << 2)
++
++#define CS8422_SAI_CLK_CTL			0x7
++
++#define CS8422_SRC_OUT_SP_CLK_CTL		0x8
++
++#define CS8422_RVD_MASTER_CLK_CTL		0x9
++
++#define CS8422_DATA_ROUTING_CTL			0xA
++#define CS8422_SRCD_MASK			0x2
++#define CS8422_SRCD_I2S_INPUT			0
++#define CS8422_SRCD_RXN_INPUT			0x2
++#define CS8422_SDOUT1_MUTE_SHIFT		3
++#define CS8422_SDOUT2_MUTE_SHIFT		2
++
++#define CS8422_SAI_DATA_FORMAT			0xB
++
++#define CS8422_SAO_DATA_FORMAT1			0xC
++
++#define CS8422_SAO_DATA_FORMAT2			0xD
++
++#define CS8422_FMT_DETECT_STATUS		0x12
++#define CS8422_PCM_STATUS_MASK			(0x1 << 7)
++
++#define CS8422_MAX_REGISTER			0x2A
++
++#endif
+--- a/sound/soc/codecs/cs8406.c
++++ b/sound/soc/codecs/cs8406.c
+@@ -0,0 +1,212 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * cs8406.c -- Cirrus Logic CS8406 S/PDIF transmitter
++ *
++ * Copyright 2018 Amazon.  From Amazon's GPL release for the Echo Link
++ * (kernel/mediatek/mt8167/4.4/sound/soc/codecs/cs8406.c), ported to the
++ * component API: the transmitter takes the SoC's TDM output (I2S) and sends it
++ * on the optical and coaxial outputs, unattenuated.  Register programming
++ * unchanged: CLK_CTL 0x40 and the serial input format 0x05 at component probe.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <sound/pcm.h>
++#include <sound/soc.h>
++
++#include "cs8406.h"
++
++struct cs8406_private {
++	struct regmap *regmap;
++	struct regulator *audio_regulator;	/* NULL if not available */
++};
++
++static const struct reg_default cs8406_init_list[] = {
++	{ CS8406_CLK_CTL, 0x40 },
++	{ CS8406_SAI_DATA_FMT, 0x05 },
++};
++
++static const struct reg_default cs8406_reg_defaults[] = {
++	{ CS8406_CLK_CTL, 0x00 },
++	{ CS8406_SAI_DATA_FMT, 0x00 },
++};
++
++static const struct snd_soc_dapm_widget cs8406_dapm_widgets[] = {
++	SND_SOC_DAPM_OUTPUT("SPDIF OUT"),
++};
++
++static const struct snd_soc_dapm_route cs8406_dapm_routes[] = {
++	{ "SPDIF OUT", NULL, "Playback" },
++};
++
++static const struct snd_kcontrol_new cs8406_snd_controls[] = {
++	SOC_SINGLE("CS8406 Mute Switch", CS8406_MUTE_AES, 4, 1, 0),
++};
++
++#define CS8406_RATES	(SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000)
++#define CS8406_FORMATS	(SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE | \
++			 SNDRV_PCM_FMTBIT_S32_LE)
++
++static bool cs8406_volatile_reg(struct device *dev, unsigned int reg)
++{
++	return reg == CS8406_CHIP_ID;
++}
++
++/* The clock and format roles come from the init table, as in the vendor driver. */
++static int cs8406_set_dai_sysclk(struct snd_soc_dai *dai, int clk_id,
++				 unsigned int freq, int dir)
++{
++	return 0;
++}
++
++static int cs8406_set_dai_fmt(struct snd_soc_dai *dai, unsigned int fmt)
++{
++	return 0;
++}
++
++static const struct snd_soc_dai_ops cs8406_dai_ops = {
++	.set_sysclk	= cs8406_set_dai_sysclk,
++	.set_fmt	= cs8406_set_dai_fmt,
++};
++
++static struct snd_soc_dai_driver cs8406_dai = {
++	.name = "cs8406-dai",
++	.playback = {
++		.stream_name = "Playback",
++		.channels_min = 1,
++		.channels_max = 8,	/* takes the first pair of the TDM output */
++		.rates = CS8406_RATES,
++		.formats = CS8406_FORMATS,
++	},
++	.ops = &cs8406_dai_ops,
++};
++
++static int cs8406_component_probe(struct snd_soc_component *component)
++{
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(cs8406_init_list); i++) {
++		ret = snd_soc_component_write(component, cs8406_init_list[i].reg,
++					      cs8406_init_list[i].def);
++		if (ret < 0)
++			return dev_err_probe(component->dev, ret,
++					     "write reg 0x%x failed\n",
++					     cs8406_init_list[i].reg);
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_component_driver soc_component_cs8406 = {
++	.probe			= cs8406_component_probe,
++	.controls		= cs8406_snd_controls,
++	.num_controls		= ARRAY_SIZE(cs8406_snd_controls),
++	.dapm_widgets		= cs8406_dapm_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(cs8406_dapm_widgets),
++	.dapm_routes		= cs8406_dapm_routes,
++	.num_dapm_routes	= ARRAY_SIZE(cs8406_dapm_routes),
++	.idle_bias_on		= 1,
++	.endianness		= 1,
++};
++
++static const struct regmap_config cs8406_regmap = {
++	.reg_bits		= 8,
++	.val_bits		= 8,
++	.max_register		= CS8406_MAX_REGISTER,
++	.reg_defaults		= cs8406_reg_defaults,
++	.num_reg_defaults	= ARRAY_SIZE(cs8406_reg_defaults),
++	.cache_type		= REGCACHE_MAPLE,
++	.volatile_reg		= cs8406_volatile_reg,
++};
++
++static void cs8406_regulator_disable(void *data)
++{
++	regulator_disable(data);
++}
++
++static int cs8406_i2c_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct cs8406_private *cs8406;
++	struct gpio_desc *reset;
++	unsigned int reg;
++	int ret;
++
++	cs8406 = devm_kzalloc(dev, sizeof(*cs8406), GFP_KERNEL);
++	if (!cs8406)
++		return -ENOMEM;
++
++	cs8406->audio_regulator = devm_regulator_get_optional(dev, "audio-regulator");
++	if (IS_ERR(cs8406->audio_regulator)) {
++		if (PTR_ERR(cs8406->audio_regulator) == -EPROBE_DEFER)
++			return -EPROBE_DEFER;
++		dev_warn(dev, "no audio regulator\n");
++		cs8406->audio_regulator = NULL;
++	} else {
++		ret = regulator_enable(cs8406->audio_regulator);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to enable the audio regulator\n");
++		ret = devm_add_action_or_reset(dev, cs8406_regulator_disable,
++					       cs8406->audio_regulator);
++		if (ret)
++			return ret;
++	}
++
++	/* Out of reset as the vendor driver does it: physical levels, high, low 50 ms, high */
++	reset = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(reset))
++		return dev_err_probe(dev, PTR_ERR(reset), "failed to get the reset GPIO\n");
++	if (reset) {
++		gpiod_direction_output_raw(reset, 1);
++		gpiod_set_raw_value_cansleep(reset, 0);
++		msleep(50);
++		gpiod_set_raw_value_cansleep(reset, 1);
++		msleep(50);
++	}
++
++	cs8406->regmap = devm_regmap_init_i2c(client, &cs8406_regmap);
++	if (IS_ERR(cs8406->regmap))
++		return dev_err_probe(dev, PTR_ERR(cs8406->regmap), "regmap init failed\n");
++
++	ret = regmap_read(cs8406->regmap, CS8406_CHIP_ID, &reg);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to read the chip ID\n");
++	if ((reg & CS8406_CHIP_ID_MASK) != CS8406_CHIP_ID_VAL)
++		return dev_err_probe(dev, -ENODEV, "chip ID 0x%x, expected 0x%x\n",
++				     reg & CS8406_CHIP_ID_MASK, CS8406_CHIP_ID_VAL);
++	dev_info(dev, "CS8406 Version %x\n", reg & CS8406_REV_ID_MASK);
++
++	i2c_set_clientdata(client, cs8406);
++
++	return devm_snd_soc_register_component(dev, &soc_component_cs8406,
++					       &cs8406_dai, 1);
++}
++
++static const struct of_device_id cs8406_of_match[] = {
++	{ .compatible = "cirrus,cs8406" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cs8406_of_match);
++
++static const struct i2c_device_id cs8406_id[] = {
++	{ "cs8406" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, cs8406_id);
++
++static struct i2c_driver cs8406_i2c_driver = {
++	.driver = {
++		.name = "cs8406",
++		.of_match_table = cs8406_of_match,
++	},
++	.id_table = cs8406_id,
++	.probe = cs8406_i2c_probe,
++};
++module_i2c_driver(cs8406_i2c_driver);
++
++MODULE_DESCRIPTION("Cirrus Logic CS8406 S/PDIF transmitter");
++MODULE_LICENSE("GPL");
+--- a/sound/soc/codecs/cs8406.h
++++ b/sound/soc/codecs/cs8406.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * cs8406.h -- Cirrus Logic CS8406 S/PDIF transmitter
++ *
++ * Copyright 2018 Amazon.  From Amazon's GPL release for the Echo Link.
++ */
++#ifndef __CS8406_H__
++#define __CS8406_H__
++
++#define CS8406_MUTE_AES			0x01	/* Control 1: MUTEAES bit 4 */
++#define CS8406_CLK_CTL			0x04
++#define CS8406_SAI_DATA_FMT		0x05
++#define CS8406_CHIP_ID			0x7F
++#define CS8406_CHIP_ID_VAL		(0xE << 4)
++#define CS8406_CHIP_ID_MASK		0xF0
++#define CS8406_REV_ID_MASK		0x0F
++#define CS8406_MAX_REGISTER		0x7F
++
++#endif

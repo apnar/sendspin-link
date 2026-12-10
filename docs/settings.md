@@ -22,7 +22,7 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 - **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
   volume, the selected input and its signal level, whether the input is streaming, headphones, the connection (on
   Wi-Fi: network, WPA2 or WPA3, signal), sync delay, uptime, the kernel.
-- **System** (mainline kernel; read-only, nothing to set): the CPU speed now with its range and governor, the CPU
+- **System** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
   supply voltage (the RT5738) with the range it may use, the SoC temperature with the point where the CPUs slow down
   (85 °C) and where the kernel switches the Link off (115 °C), whether thermal throttling is active and the speed
   it allows, and the load average. Read from sysfs only when the page asks (every 2 s).
@@ -45,9 +45,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
 - **Password**: optional, see *Security*.
-- **Maintenance**: the daemon's log, restart the daemon, reboot the Link. On the mainline kernel a reboot restarts
-  straight back into sendspin-link through kexec (about 10 s); on Amazon's kernel the page warns that, without a
-  permanent unlock, it comes back as stock Fire OS.
+- **Maintenance**: the daemon's log, restart the daemon, reboot the Link (it restarts straight back into
+  sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again).
 
 Everything except the name and line-in on/off applies at once, without interrupting playback.
 
@@ -103,7 +102,7 @@ CONNECTION=auto               # auto (default): Ethernet while its cable has lin
 WIFI_SSID=6d792d6e6574        # the Wi-Fi network's name, hex (any bytes, nothing to quote)
 WIFI_PSK=<64 hex digits>      # WPA2's key derived from the passphrase; empty: an open network
 WIFI_PASS=<hex>               # the passphrase, hex (WPA3/SAE needs it); without it WPA2 only
-WIFI_COUNTRY=US               # regulatory country (ISO 3166): channels and power allowed (mainline kernel)
+WIFI_COUNTRY=US               # regulatory country (ISO 3166): channels and power allowed
 ```
 
 ## Wi-Fi
@@ -121,8 +120,7 @@ system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([li
   network did not let the Link join, or it was not found. Nothing switches over.
 - **WPA2-Personal, WPA3-Personal (SAE) and open networks.** With a passphrase the network is offered both ways and
   wpa_supplicant takes the strongest the access point allows: WPA3 on a WPA3 or WPA2/WPA3 transition network, with
-  management frame protection. WPA3 needs a Wi-Fi driver with SAE: the mainline kernel's build of MediaTek's driver
-  has it; Amazon's own module on the stock kernel offers WPA2 only (transition networks then join over WPA2).
+  management frame protection (the kernel's MediaTek driver has SAE, [kernel.md](kernel.md#wi-fi)).
 - **What is stored:** WPA2's derived key (PBKDF2-HMAC-SHA1 of passphrase and network name, as `wpa_passphrase` makes
   it) and, because SAE cannot work from that key, the passphrase itself (hex, `WIFI_PASS`), both only in
   `network.conf` on userdata (mode 0600). A 64-digit hex key instead of a passphrase gives WPA2 only. Leave the field
@@ -130,7 +128,7 @@ system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([li
   password is entered again.
 - Like every network change, a new Wi-Fi setting is tried for 90 s and goes back unless confirmed from the address
   it ends up on.
-- **Wi-Fi country**: two letters (ISO 3166), default US. The mainline kernel's driver scans no channel until it is
+- **Wi-Fi country**: two letters (ISO 3166), default US. The Wi-Fi driver scans no channel until it is
   set (it hears the regulatory domain only when it changes after the driver loads), so link-net sets it after
   loading the driver, and again when it changes.
 - The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal (the page also WPA2 or
@@ -154,7 +152,7 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
   minimal `/etc/localtime` (TZif with the rule in its footer, which musl reads) and keeps a copy on userdata for the
   next boot, so `date`, the logs and the page show local time.
 - The page's *Time* card shows the Link's time and which source set it.
-- The Link has no usable RTC (Amazon's kernel registers none): at boot the clock starts where the bootloader left it
+- The Link has no usable RTC (the kernel registers none): at boot the clock starts where the bootloader left it
   until Home Assistant or `ntpd` corrects it.
 
 ## Security

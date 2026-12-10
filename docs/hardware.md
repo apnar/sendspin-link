@@ -1,21 +1,23 @@
 # Echo Link hardware, as found
 
-Everything here was found on a running Echo Link (2018, codename `sapphire`) and in its firmware: Fire OS
-`NS6564` (Android 7.1.2, build `0010705249156`, August 2024). Other firmware builds may differ in details.
-Nothing in this document needed Amazon's framework to be running.
+Found on a running Echo Link (2018, codename `sapphire`), first under its firmware (Fire OS `NS6564`, Android
+7.1.2, August 2024), its audio HAL and Amazon's GPL kernel source, then confirmed under the mainline kernel
+([kernel.md](kernel.md)). The interfaces below are the mainline kernel's.
 
 ## SoC and boards
 
 | Part | What | Where it shows |
 |---|---|---|
-| MediaTek MT8167 (hw code `0x8167`; mtkclient's "MT8167/MT8516/MT8362") | 4× Cortex-A35, 512 MB RAM | Amazon's kernel runs it 64-bit; userspace (Fire OS and ours) is 32-bit armv7 |
+| MediaTek MT8167 (hw code `0x8167`; mtkclient's "MT8167/MT8516/MT8362") | 4× Cortex-A35 (598 MHz–1.3 GHz), 512 MB RAM | the kernel runs 64-bit, the userspace 32-bit armv7 |
 | Cirrus Logic **CS42526** | codec: 6 DAC channels (3 stereo pairs, AOUT1..3) and a stereo ADC | I²C `2-004c` |
 | Cirrus Logic **CS8422** | S/PDIF receiver with an asynchronous sample-rate converter, and the input selector | I²C `2-0010` |
 | Cirrus Logic **CS8406** | S/PDIF transmitter (optical and coax out) | I²C `2-0011` |
 | Awinic **AW9120** | LED driver: the action button's RGB and the ten white LEDs around the knob | I²C `2-002d` |
-| Richtek RT5738 | a regulator | I²C `1-0057` |
-| `star-eth` | Ethernet, built into the kernel | `eth0` |
-| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO, `037a:7668`) | Wi-Fi on Amazon's out-of-tree driver ([linux.md](linux.md#wi-fi)); Bluetooth not used |
+| Richtek RT5738 | the CPU supply (vproc) | I²C `1-0057` |
+| `star-eth` (KSZ8081 PHY, RMII) | Ethernet | `eth0` |
+| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO on MSDC2, `037a:7608` Wi-Fi, `037a:7668` Bluetooth) | Wi-Fi on MediaTek's driver ([linux.md](linux.md#wi-fi)); Bluetooth not used |
+
+There is no MediaTek PMIC: Fire OS leaves the PMIC wrapper disabled too.
 
 ## eMMC partitions (GPT on `mmcblk0`, A/B)
 
@@ -34,66 +36,46 @@ The preloader is on `mmcblk0boot0`. System-as-root: `system_<slot>` is mounted a
 
 ## Audio
 
-### PCM devices (card 0, `mt-snd-card`)
+### The sound card (`echo-link`)
 
-| Device | Name | Use |
+| PCM | Name | Use |
 |---|---|---|
-| 0 | `HMDI_PLayback` | **the output**: a 6-channel TDM link into the CS42526's three DAC pairs. Amazon's HAL plays the "speaker" here (S24_LE, 48 kHz, 6 ch, 32 ms buffer). It runs at 44.1, 48 and 96 kHz (and should at 88.2), S16/S24/S32, up to 8 channels |
-| 1 | `TDM_Capture` | silent |
-| 2 | `MultiMedia1_Capture` | **the line-in**: whatever the CS8422 selects, converted to 48 kHz by its SRC. A line-level source on the RCA input measured about −19 dBFS RMS |
-| 3 | `AWB_Record` | |
-| 4, 5 | BT CVSD | Bluetooth voice |
-| 6 | `DL1_Playback` | not used by the HAL for the speaker |
-| 7 | `DL1_AWB_Record` | |
-| 8 | `MultiMedia2_PLayback` | |
-| 9 | `VOIP_Call_BT_Capture` | |
+| 0 | `Playback` | **the output**: the HDMI memory interface into the TDM output, two channels on each of three data lines (below); 32–48 kHz, S16/S24/S32, up to 8 channels |
+| 1 | `Line In Capture` | **the line-in**: whatever the CS8422 selects, converted to 48 kHz by its SRC; a line-level source on the RCA input measures about −19 dBFS RMS |
 
-### Routing (what Amazon's HAL leaves set)
+| TDM data line | Channels | Feeds |
+|---|---|---|
+| DO1 | 1–2 | CS42526 AOUT1: the RCA outputs |
+| DO2 | 3–4 | CS42526 AOUT2: the headphones, and the CS8406: optical and coax out |
+| DO3 | 5–6 | CS42526 AOUT3 (no jack found) |
 
-The HAL sets these the first time it plays and leaves them; only `Playback State` follows playback (and it is
-read-only from userspace). sendspin-link sets them once at start (`link_hw.cpp` `route_init`):
-
-```
-CS42526 RXP GPO Mode Ctrl 1, 2   GPO Drive High
-O03 I05, O04 I06 Switch          On
-O09 I03, O10 I04 Switch          On      (the capture interconnect)
-DAIBT Mux                        MRG
-I2S O03_O04 Switch               On
-INT ADDA O03_O04 Switch          On
-MRG BT O02 Switch                On
-CS42526 ADC Gain                 23 (of 0..30)
-```
+The TDM clocks run all the time: the CS42526's ADC (the RCA line input) needs them, playing or not.
 
 ### Volume
 
 `CS42526 Volume Control AOUT1..3`: 0..255, 255 = 0 dB, 0.5 dB a step: attenuation in the codec, the samples
-untouched. Amazon's HAL uses 249 (−3 dB) as its top level and mutes AOUT2.
+untouched. Amazon's HAL uses 249 (−3 dB) as its top level; sendspin-link takes it as 100 % and maps volume 0..100
+to `249 − round(−2 · 40·log10(v/100))` (50 % = −12 dB, 10 % = −40 dB), 0 = 0.
 
-- The RCA line outputs play, with the volume (verified). Which of AOUT1 and AOUT3 feeds them is not pinned down:
-  sendspin-link writes the stream to all three pairs and sets AOUT1 and AOUT3 alike.
-- AOUT2 is the headphone pair: muted until the headphone detect (`Accdet_Driver/accdet_plugged`) reports a plug,
-  as the HAL does (verified to play, with the volume).
-- The S/PDIF outputs (CS8406) carry the stream unattenuated. Not verified yet.
-
-sendspin-link maps volume 0..100 to `249 − round(−2 · 40·log10(v/100))` (50 % = −12 dB, 10 % = −40 dB), 0 = 0.
+- The RCA outputs (AOUT1) follow the volume, or a fixed line level ([settings.md](settings.md)).
+- The headphones (AOUT2) follow the volume while the headphone switch reports a plug, and are muted otherwise.
+- The S/PDIF outputs (CS8406) carry the stream unattenuated.
 
 ### Inputs
 
-From `AudioALSAStreamManager::applyAudioInputSettings` in Amazon's `audio.primary.mt8167.so`:
+From Amazon's audio HAL (`applyAudioInputSettings`):
 
-| Input | `CS8422 I2S Rxn Input Sel` | `CS8422 Rxn Input Sel` | `CS8422 SDOUT1 Mute` (HAL) |
-|---|---|---|---|
-| RCA (the CS42526's ADC) | `I2S Input` | – | Off |
-| Optical | `Rxn Input` | `RX0` | On |
-| Coax | `Rxn Input` | `RX1` | On |
+| Input | `CS8422 I2S Rxn Input Sel` | `CS8422 Rxn Input Sel` |
+|---|---|---|
+| RCA (the CS42526's ADC) | `I2S Input` | – |
+| Optical | `Rxn Input` | `RX0` |
+| Coax | `Rxn Input` | `RX1` |
 
-The HAL mutes SDOUT1 (the SRC's output) for the digital inputs and records them at their own rate from SDOUT2, with
-compressed-stream detection (`libaudiospdif`). sendspin-link keeps SDOUT1 on and records every input through the
-SRC at 48 kHz on PCM 2. The digital inputs have not been tried with a source yet.
+Every input goes through the CS8422's SRC (`CS8422 SDOUT1 Mute` off) at 48 kHz. Verified by loopback: a tone sent
+out over optical or coax comes back at the level sent.
 
-Plug detection: `/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged` and
-`.../Coaxial_Input_Driver/coaxial_input_plugged` (0/1), plus input devices `OPTICAL_INPUT`, `COAXIAL_INPUT` and
-uevents on `/devices/virtual/switch/{optical,coaxial}_input`. The RCA input has no detection.
+Plug detection: input devices `optical-input` and `coaxial-input` (switch `SW_LINEIN_INSERT`, GPIO 15 and 17, high
+when plugged). The RCA input has no detection.
 
 ### Latency
 
@@ -104,26 +86,22 @@ estimated: 0.3 ms for the DAC (a delta-sigma DAC's digital filter), 1.445 ms for
 ## LEDs
 
 `/sys/class/leds/aw9120_led/echoux` takes `solid` followed by up to 13 bytes in hex (`solid ff00ff…`; fewer bytes
-mean the rest are off; `solid 0` is all off; `pulsing` pulses everything):
+mean the rest are off; `solid 0` is all off; `pulsing` is the boot pulse; `off` resets the chip):
 
-- bytes 0..2: the action button's colours. The driver's help says "LED0 B, LED1 R, LED2 G", but its own example
-  (`solid ffff00…` = "yellow") contradicts it; teal (bytes 0 and 2) shows as intended.
-- bytes 3..12: the ten white volume LEDs. Their driver numbers 0..9 sit at **5, 3, 2, 1, 11, 10, 9, 8, 7, 4
-  o'clock** (none at 6 and 12): number 9 is out of sequence.
+- bytes 0..2: the action button's blue, red and green (the bootloader's colour calibration is applied);
+- bytes 3..12: the ten white volume LEDs. Their numbers 0..9 sit at **5, 3, 2, 1, 11, 10, 9, 8, 7, 4 o'clock**
+  (none at 6 and 12): number 9 is out of sequence.
 
-The white LEDs are scaled by **`/sys/class/leds/aw9120_led/brightness`, which is 0 at boot** until Amazon's LED HAL
-sets it (`libled_hal.so`, `PksLedDevice::setBrightness`; its ledcontroller leaves 100). The button's colours are not
-scaled by it.
+`/sys/class/leds/aw9120_led/brightness` (0..255) scales the white LEDs; the button's colours are not scaled.
 
 ## Controls
 
 | Input device | What | Events |
 |---|---|---|
-| `volumectrl@0` | the volume knob: smooth, no detents | `EV_REL REL_X` −1/+1 per step; **+1 is counter-clockwise** |
-| `gpio-keys` | the action button | `KEY_HELP` |
-| `ACCDET` | headphone detect | (sysfs `accdet_plugged`) |
-| `OPTICAL_INPUT`, `COAXIAL_INPUT` | digital input detect | (sysfs, above) |
-| `hwmdata` | a sensor (`REL_Y`, `REL_Z`) | unused |
+| `volumectrl@0` | the volume knob (a rotary encoder, GPIO 50/51): smooth, no detents | `EV_REL REL_X` −1/+1 per step; **+1 is counter-clockwise** |
+| `gpio-keys` | the action button (GPIO 42) | `KEY_PLAYPAUSE` |
+| `headphone-jack` | headphone detect (GPIO 14, low when plugged) | `EV_SW SW_HEADPHONE_INSERT` |
+| `optical-input`, `coaxial-input` | digital input detect | `EV_SW SW_LINEIN_INSERT` |
 
 ## The action button at power-up
 
@@ -131,13 +109,7 @@ scaled by it.
 - Held ~5 s: the button turns blue; ~10 s: green, and the knob LEDs light: lk's late key check sends it to fastboot.
 - The Link is powered over its internal micro-USB too: to reset it, pull both that and the barrel power.
 
-## Kernel (Amazon's 4.4.22, `#1 SMP PREEMPT Sat Aug 24 2024`)
+## Kernel
 
-- No devtmpfs (`mdev -s` or hand-made nodes), no SysV IPC, no kexec, no `/dev/mem`.
-- Loads out-of-tree modules; checks only the version string (`4.4.22+ SMP preempt mod_unload aarch64`), no symbol
-  CRCs. `struct module` is 0x300 bytes, `init` at 0x158, `exit` at 0x2d8.
-- The hardware watchdog (`/dev/watchdog`, TOPRGU) runs with a 30 s timeout and **must be kicked from userspace**
-  (Android's `watchdogd` does it every 20 s).
-- SELinux is built in; with no policy loaded (Linux) it allows everything.
-- The 0x10209xxx block (BROM download flag at 0x10209050) is secure-world only: it reads 0 and ignores writes from
-  the kernel.
+See [kernel.md](kernel.md). Under Fire OS the Link runs Amazon's 4.4.22; the 0x10209xxx block (the boot ROM's
+download flag at 0x10209050) is secure-world only under either kernel.

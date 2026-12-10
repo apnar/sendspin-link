@@ -1,0 +1,130 @@
+#!/bin/busybox sh
+# Echo Link, mainline kernel, stage 1: the initramfs.  Brings up what a blind first boot needs to be seen, then hands
+# over to the same Alpine root the Amazon-kernel boot uses (/data/sendspin-linux/root).
+#   - the USB gadget (CDC ACM + ECM, built into the kernel) on the micro-USB to the tether host: a root shell on
+#     ttyGS0 and 192.168.7.2/24 on usb0 (SSH there too once the Alpine root's dropbear runs)
+#   - eth0 with the Link's own MAC (lk passes it as star_eth.default_eth_mac= for Amazon's driver)
+#   - its log into swdl + 24 MiB (1 MiB), for a BROM read when nothing else answers
+# Holding /data/sendspin-linux/mainline-stay (or "link.stay" on the command line) keeps it here, with the shells.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mkdir -p /proc /sys /dev /run /data /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=0755 run /run
+LOG=/run/init.log
+log() { echo "link-init: $*" > /dev/kmsg; echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $LOG; }
+log "start, $(uname -r)"
+
+# the debug shell on the USB serial, again whenever it ends (the host may not have the port open yet)
+( while :; do
+      [ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -l </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+      sleep 2
+  done ) &
+SHELLS=$!
+
+# the USB network
+for i in $(seq 50); do [ -e /sys/class/net/usb0 ] && break; sleep 0.2; done
+if [ -e /sys/class/net/usb0 ]; then
+    ip addr add 192.168.7.2/24 dev usb0 && ip link set usb0 up && log "usb0 192.168.7.2"
+else
+    log "no usb0"
+fi
+
+# Ethernet with the Link's MAC
+mac=$(sed -n 's/.*star_eth\.default_eth_mac=\([0-9A-Fa-f]\{12\}\).*/\1/p' /proc/cmdline)
+for i in $(seq 50); do [ -e /sys/class/net/eth0 ] && break; sleep 0.2; done
+if [ -e /sys/class/net/eth0 ]; then
+    [ -n "$mac" ] && ip link set eth0 address "$(echo "$mac" | sed 's/../&:/g; s/:$//')"
+    ip link set eth0 up && log "eth0 up ($(cat /sys/class/net/eth0/address))"
+else
+    log "no eth0"
+fi
+
+# the eMMC partitions, by name
+part() { for p in /sys/class/block/mmcblk0p*; do grep -q "^PARTNAME=$1\$" "$p/uevent" 2>/dev/null && { echo "/dev/${p##*/}"; return; }; done; }
+for i in $(seq 100); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
+UD=$(part userdata); SWDL=$(part swdl)
+log "userdata ${UD:-missing}, swdl ${SWDL:-missing}"
+
+save_log() {
+    [ -n "$SWDL" ] || return
+    { echo MAINLINELOG; cat $LOG; echo "== cmdline"; cat /proc/cmdline; echo "== ip"; ip addr; echo "== dmesg"; dmesg; echo MAINLINEEND; } > /run/save.txt 2>&1
+    # zero-padded to the full 1 MiB so an older, longer log leaves nothing behind; synced (a power cut follows)
+    { head -c 1048576 /run/save.txt; head -c 1048576 /dev/zero; } | head -c 1048576 |
+        dd of="$SWDL" bs=4096 seek=6144 conv=notrunc,fsync 2>/dev/null && log "log saved to swdl + 24 MiB"
+}
+# again later, with the network's outcome in it
+save_later() { ( sleep 15; save_log; sleep 45; save_log ) & }
+
+# userdata checked before it is mounted, as Android's own boot does: e2fsck -p repairs what is safe to repair and
+# does a full check when the file system asks for one (unclean, or its mount count reached); what -p cannot repair
+# gets -y.  The kernel pings the hardware watchdog until userspace takes it over, so a long check is fine.
+fsck_userdata() {
+    [ -x /sbin/e2fsck ] && [ -n "$UD" ] || return 0
+    t0=$(cut -d. -f1 /proc/uptime)
+    /sbin/e2fsck -p "$UD" > /run/fsck.log 2>&1; rc=$?
+    # the exit code is a bit mask: 4 = errors left uncorrected (whatever else is set with it)
+    if [ $((rc & 4)) -ne 0 ]; then
+        log "userdata: e2fsck -p left errors ($rc), running e2fsck -y (10 min at most)"
+        # nothing resets a hung check (the kernel feeds the watchdog until userspace takes it): bounded, then the
+        # mount is tried anyway
+        timeout 600 /sbin/e2fsck -y "$UD" >> /run/fsck.log 2>&1; rc=$?
+        [ $rc -eq 124 ] || [ $rc -ge 128 ] && log "userdata: e2fsck -y did not finish ($rc)"
+    fi
+    log "userdata: e2fsck exit $rc in $(( $(cut -d. -f1 /proc/uptime) - t0 )) s: $(tail -n 1 /run/fsck.log)"
+    # line by line into the kernel log (one write is one record, cut at about 1 kB), and into the saved log
+    while IFS= read -r l; do echo "e2fsck: $l" > /dev/kmsg; echo "e2fsck: $l" >> $LOG; done < /run/fsck.log
+}
+fsck_userdata
+
+if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
+    log "userdata not mounted: staying in the initramfs (DHCP on eth0)"
+    udhcpc -i eth0 -b -S 2>/dev/null &
+    save_log; save_later
+    exec sh -c 'while :; do sleep 3600; done'
+fi
+log "userdata mounted"
+
+LX=/data/sendspin-linux
+# the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
+# loads, is refreshed when it differs, so it always matches the kernel that booted
+# kexec (software reboots back into this image: link-kexec-load in the root) travels the same way
+for m in /lib/modules/*.ko /sbin/kexec; do
+    [ -f "$m" ] || continue
+    case "$m" in *.ko) d=$LX/mainline/wifi/${m##*/} ;; *) d=$LX/mainline/${m##*/} ;; esac
+    [ -f "$d" ] && [ "$(md5sum < "$m")" = "$(md5sum < "$d")" ] && continue
+    mkdir -p "${d%/*}" && cp "$m" "$d.new" && chmod 755 "$d.new" && mv "$d.new" "$d" && log "${m##*/} refreshed"
+done
+if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x $LX/root/bin/busybox ]; then
+    log "staying in the initramfs (link.stay, $LX/mainline-stay, or no root)"
+    # the network settings' static address if there is one (only the plain KEY=value lines), else DHCP
+    conf() { sed -n "s/^$1=//p" $LX/network.conf 2>/dev/null | tr -d '"'"'"; }
+    ADDRESS=$(conf ADDRESS); GATEWAY=$(conf GATEWAY)
+    if [ -n "$ADDRESS" ]; then
+        ip addr add "$ADDRESS" dev eth0 && { [ -z "$GATEWAY" ] || ip route add default via "$GATEWAY"; } && log "eth0 $ADDRESS"
+        arping -U -c 2 -I eth0 "${ADDRESS%/*}" >/dev/null 2>&1 &
+    else
+        udhcpc -i eth0 -b -S 2>/dev/null &
+    fi
+    # SSH as on the Alpine side: its dropbear in a chroot, keys only (the USB link also has the ttyGS0 shell)
+    R=$LX/root
+    if [ -x $R/usr/sbin/dropbear ]; then
+        mount --bind /dev $R/dev && mount --bind /dev/pts $R/dev/pts && mount -t proc proc $R/proc &&
+            chroot $R /usr/sbin/dropbear -R -s -p 22 && log "dropbear (keys only) from the Alpine root"
+    fi
+    save_log; save_later
+    exec sh -c 'while :; do sleep 3600; done'
+fi
+
+save_log
+mount --bind $LX/root /newroot && mount --move /data /newroot/data || {
+    log "preparing the root failed: staying"; exec sh -c 'while :; do sleep 3600; done'; }
+# switch_root empties the initramfs: what runs from it goes first.  usb0 keeps its address; the Alpine root's
+# dropbear answers there too
+kill $SHELLS 2>/dev/null; pkill -f '^sh -l$' 2>/dev/null
+umount /dev/pts /run 2>/dev/null
+log "switching to the Alpine root"
+exec switch_root /newroot /sbin/init

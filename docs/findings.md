@@ -27,62 +27,62 @@ A log of what was learned bringing the Echo Link up, including what did not work
   ~1 s hold boots SWDL. Useful: one patched preloader does both.
 - **lk's idle fastboot timeout** is about 10 minutes.
 
-## Booting the Fire OS mode
+## The Fire OS days (the first boots)
 
-- A static PID 1 built with **NDK r27c** aborts at once (bionic: "TLS segment underaligned"); r21e works.
-- Without **`/dev/console` and `/dev/null` in the ramdisk**, bionic's stdio setup crashes PID 1: kernel panic,
-  reboot.
-- **This user build ignores `androidboot.selinux=permissive`**: adbd's switch to the su domain was refused, so it
-  exited and the USB gadget never enumerated. A policy with every domain permissive (magiskpolicy) fixed it.
-- **Leaked descriptors**: stage0's open `swdl` (a block device) reached zygote through init; zygote aborted
-  ("Unsupported st_mode 24960") and restarted audioserver with it, over and over. Everything is `O_CLOEXEC` now.
-- **Ethernet**: Fire OS keeps it down (`device.ethernet.enabled`) and runs no DHCP on it without the framework.
-- **mDNS**: Android's policy routing has no route for multicast (`ip route get 224.0.0.251`: unreachable), so
-  every send failed silently, Android's mdnsd's included. `IP_MULTICAST_IF` fixes it (link-local multicast with an
-  outgoing interface needs no route).
+The first tethered boots ran Amazon's kernel, first with a rooted Fire OS, then with Alpine on it. What still matters:
+
 - **Music Assistant after a network drop**: with no goodbye and no playback, aiosendspin counts a dropped
   connection as a finished session and blocks redialling until the mDNS service is removed and added again, which a
-  steady device never does. The Linux build now withdraws and re-announces its service while disconnected
-  (`docs/daemon.md`, *Discovery*). Found 2026-12-10 by cutting the Link off from Music Assistant for 15 minutes.
-- **Recording**: the audio policy declares Line In as attached, but maps no recording source to it
-  (`getDeviceForInputSource() no default device`); Amazon reaches it through its Java framework.
-- **noise-c and FORTIFY**: bionic aborts `memchr` with a length longer than the object, even when the match comes
-  first.
-- **Amazon's `ledcontroller`**'s boot animation never ends without the framework; init parses
-  `/system/etc/init` only ~6 s into the boot, after `on init` has run, so a service started there never starts.
-
-## Audio
-
-- The HAL's input logic (`applyAudioInputSettings`, `muteSRC`) and output path (PCM 0, 6-channel TDM) were read from
-  `audio.primary.mt8167.so` with Ghidra, and the routing it leaves behind diffed from the mixer state before and
-  after its first playback.
-- PCM 0 runs at 44.1, 48 and 96 kHz: both clock families work, so the output follows the stream's rate.
-- TECHO5 found on the Dot 3 that a playback ring of 36 KB or less lands in the audio block's SRAM and ALSA's clearing
-  of it crashes the kernel. sendspin-link's ring is 42 KB at 44.1 kHz and 46 KB at 48 kHz (6 channels × 4 bytes ×
-  4 periods of 10 ms); keep it above that if the period or channel count changes.
+  steady device never does. The daemon withdraws and re-announces its service while disconnected
+  (`docs/daemon.md`, *Discovery*). Found by cutting the Link off from Music Assistant for 15 minutes.
+- **The hardware's behaviour** (the TDM output's data lines, the input selector, the knob, the LED driver's sysfs)
+  was read from Amazon's audio HAL (`audio.primary.mt8167.so`, with Ghidra) and the mixer state it leaves, then
+  from Amazon's GPL kernel source, before the mainline drivers were written.
 - **Latency**: 1.745 ms round trip beyond the drivers' figures, line out to line in, consistent to a sample.
+
+## The mainline kernel
+
+Details in [kernel.md](kernel.md). What cost time:
+
+- **kexec does not stop DMA.** A line-in capture running into a kexec jump wrote into the new kernel's memory
+  (a hang, then the watchdog). The AFE now stops its DMA at probe and at shutdown, and the player is stopped first.
+- **The AFE's sine generators survive kexec.** One left on from a test made later loopback tests look clean.
+- **Loopback tests need a loop.** Captures that looked "garbled" were a radio on the line input.
+- **The S/PDIF transmitter sits on the TDM output's second data line**, not the first: a stereo stream on two
+  channels reaches the RCA outputs only.
+- **The SDIO host never probed**: `clk-mt8167` registered no reset controller for the reset its node asks for.
+- **The Wi-Fi firmware scans no channel** until the driver hears a regulatory change after it is ready.
+- **The Wi-Fi driver's MAC** is a placeholder every unit shares unless `wifi.cfg` overrides it.
+- **WPA3** needed two vendor-driver fixes: `NL80211_WPA_VERSION_3` unknown, and the association request's RSN
+  element rebuilt with different bytes from wpa_supplicant's (hostapd compares them).
+- **Fire OS's device tree names GPIO24 as the Wi-Fi chip's power pin**; it is the CS8406's reset. The power pin is
+  GPIO35.
+- **No MediaTek PMIC** on the Link: headphone detection is a GPIO, the CPU supply an RT5738 on I2C.
+- **A test join must not take an address** the Ethernet side holds (a router may reserve one address for both MACs):
+  a second `.x` on Wi-Fi and a second default route took the Link off the network once.
 
 ## Linux
 
-- The **watchdog** must be kicked from userspace; nothing in Amazon's kernel does it.
-- **No SysV IPC**, **no devtmpfs**, **no kexec**, **no `/dev/mem`**.
-- Out-of-tree **modules** load with the right version string; Amazon's modules have no `__versions`.
-- The **LED brightness** (the AW9120's global scaling of the white LEDs) is 0 at boot until Amazon's LED HAL sets
-  it: set it, or the ring stays dark.
-- **Wi-Fi** works on Amazon's own MT7668 driver and firmware, copied from the system partition, with Alpine's
-  unpatched wpa_supplicant 2.12 (WPA2, 2.4 and 5 GHz). The signal in `/proc/net/wireless` is an unsigned byte.
+- The **watchdog** is armed by the bootloader; the kernel feeds it until `/dev/watchdog` is opened.
+- **No SysV IPC** in the kernel: `syslogd -O` instead of its ring buffer.
+- The **LED brightness** (the AW9120's global scaling of the white LEDs) must be set, or the ring stays dark.
 - A router may hand the Wi-Fi MAC the same reserved address as the Ethernet MAC: never bring both up with an address.
   The Link uses one interface at a time, and announces a moved static address with a gratuitous ARP.
 - A shell lock (`flock` on a descriptor) is held by every daemon started while it is held, unless the descriptor is
   closed for it (`9>&-`): link-net's first version deadlocked on its own ntpd.
+- busybox `flock` has no `-w`: `timeout 60 flock 9` bounds the wait (the lock belongs to the descriptor and stays
+  after the `flock` process ends).
+- userdata had never been checked (Fire OS never had to): the first e2fsck forced a full check after 29 mounts and
+  fixed inode-bitmap padding.
 
-## Warm resets
+## Reboots
 
-Not solved. The boot ROM's download flag (0x10209050) is in a secure-world-only block (reads 0, ignores writes from
-the kernel); whether the flag the patched preloader sets survives a watchdog reset, and whether this boot ROM
-honours it, could not be seen from the normal world. See boot-chain.md, "Warm resets".
+A hardware reset after a tethered boot comes back as stock Fire OS: the boot ROM's download flag (0x10209050) is in
+a secure-world-only block and could not be made to survive. Software reboots avoid it with kexec
+([boot-chain.md](boot-chain.md#reboots)).
 
 ## Tools used
 
 Ghidra 12.2 (headless, with small scripts to decompile the functions that reference given strings or names),
-capstone and keystone, the Android NDK, zig, Alpine's static apk, python-zeroconf (to check the mDNS responder).
+capstone and keystone, zig, an aarch64 GCC, Alpine's static apk, python-zeroconf (to check the mDNS responder),
+aioesphomeapi (the ESPHome API test), numpy (loopback analysis).

@@ -21,7 +21,7 @@ calls are hooked), it patches lk in DRAM:
   0x41e10048  bootmode 6's mode   -> movs r3,#0x61         (... and 6 meant lk's "Wifi SWDL" boot)
 
 SWDL boots the image in the swdl partition (32 MiB, empty on a stock Link) with its ramdisk and without
-skip_initramfs or dm-verity on the command line: that is where boot/stage0's image goes.  Held ~10 s at power-up,
+skip_initramfs or dm-verity on the command line: that is where the kernel's boot image goes (kernel/).  Held ~10 s at power-up,
 the action button still sends lk to fastboot (its late key check), unlocked.  Nothing here writes to flash.
 
 --usbdl also patches the preloader's own hand-off functions to leave BROM download mode armed (0x10209050) for

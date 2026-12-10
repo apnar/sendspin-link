@@ -234,7 +234,7 @@ void MdnsResponder::run() {
                         m.imr_ifindex = static_cast<int>(ifindex);
                         setsockopt(fd_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m);   // on that interface
                         // and send there by interface: for 224.0.0.x with an outgoing interface the kernel takes no
-                        // route (Android's policy routing has none for multicast: "Network is unreachable", 2026-12-09)
+                        // route (with policy routing there may be none for multicast: "Network is unreachable")
                         ip_mreqn mi{};
                         mi.imr_address.s_addr = a;
                         mi.imr_ifindex = static_cast<int>(ifindex);

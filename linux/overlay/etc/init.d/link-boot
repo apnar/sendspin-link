@@ -1,23 +1,23 @@
 #!/bin/sh
-# sendspin-link Linux on the Echo Link: everything Android's init and daemons did that this device needs.
-# stage0 (the tethered image's /init) mounted userdata at /data, put this rootfs (/data/sendspin-linux/root) at /,
-# and left the boot animation running (a child named link-leds).  The kernel is Amazon's own 4.4.22.
+# sendspin-link Linux on the Echo Link: the boot after the initramfs.  The initramfs (the boot image's /init)
+# checked and mounted userdata at /data and put this rootfs (/data/sendspin-linux/root) at /.  The kernel is the
+# mainline one (kernel/).
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 L=/run/link-boot.log
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-mount -t tmpfs -o mode=0755,size=1m dev /dev     # no devtmpfs in this kernel: mdev makes the nodes from sysfs
+# the kernel makes the device nodes (devtmpfs); mdev only where a kernel has none
+mount -t devtmpfs devtmpfs /dev 2>/dev/null ||
+    { mount -t tmpfs -o mode=0755,size=1m dev /dev; mdev -s; echo /sbin/mdev > /proc/sys/kernel/hotplug; }
 mkdir -p /dev/pts /dev/shm
 mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=0755 run /run
 mount -t tmpfs tmpfs /tmp
-mdev -s
-echo /sbin/mdev > /proc/sys/kernel/hotplug
 exec > $L 2>&1
 echo "link-boot $(cat /proc/uptime)"
 
-# The hardware watchdog, armed by the bootloader: Android's watchdogd kicked /dev/watchdog every 20 s against a
-# 30 s timeout (/proc/wdk: "enabled timeout 1 30"); first, before anything that could take long
+# The hardware watchdog, armed by the bootloader (the kernel feeds it until /dev/watchdog is opened): from here
+# busybox's watchdog, 10 s kicks against a 30 s timeout; first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
 # The timezone Home Assistant last gave (the daemon keeps it there): local time in logs from the start
@@ -27,16 +27,15 @@ watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 # page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up
 link-net watch >> /run/link-net.log 2>&1 &
-syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (no SysV shm in this kernel: -C fails)
+syslogd -O /run/messages -s 256 -b 1 && klogd   # to /run (the kernel has no SysV shm: -C fails)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 
-# Healthy: an address (Ethernet's or Wi-Fi's) and the daemon up after 30 s -> stage0's failed-boot count back to 0 (three failed Linux
-# boots in a row and stage0 boots the rooted Fire OS instead, with adb); the boot's log into swdl + 28 MiB, where a
-# BROM session reads it (tools/brom-swdl-log.py) whatever became of the network
+# After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's log into
+# swdl + 28 MiB (the initramfs keeps its own at + 24 MiB), where a BROM session can read it whatever became of the
+# network
 (
     sleep 30
     if ip -4 addr show scope global | grep -q "inet " && pidof sendspin-link > /dev/null; then
-        echo 0 > /data/sendspin-linux/boots && sync
         echo "healthy $(cat /proc/uptime)"
     else
         echo "NOT healthy $(cat /proc/uptime)"

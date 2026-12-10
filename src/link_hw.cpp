@@ -17,15 +17,6 @@ namespace {
 
 constexpr long AOUT_CAL = 249;  // Amazon's HAL: -3 dB of the DAC's full scale, our 100 %
 
-bool read_flag(const char* path) {
-    FILE* f = std::fopen(path, "r");
-    if (!f) return false;
-    int v = 0;
-    bool ok = std::fscanf(f, "%d", &v) == 1;
-    std::fclose(f);
-    return ok && v != 0;
-}
-
 int open_input(const char* want) {
     DIR* d = opendir("/dev/input");
     if (!d) return -1;
@@ -45,10 +36,9 @@ int open_input(const char* want) {
     return found;
 }
 
-// A switch input device's state (the mainline kernel: gpio-keys "optical-input" / "coaxial-input" with
-// SW_LINEIN_INSERT, "headphone-jack" with SW_HEADPHONE_INSERT).  Fire OS has sysfs files instead, read first.
-bool plugged(const char* sysfs, int fd, int code = SW_LINEIN_INSERT) {
-    if (access(sysfs, F_OK) == 0) return read_flag(sysfs);
+// A switch input device's state: gpio-keys "optical-input" / "coaxial-input" (SW_LINEIN_INSERT) and
+// "headphone-jack" (SW_HEADPHONE_INSERT) in the Link's device tree
+bool plugged(int fd, int code = SW_LINEIN_INSERT) {
     if (fd < 0) return false;
     unsigned long sw[(SW_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {};
     if (ioctl(fd, EVIOCGSW(sizeof sw), sw) < 0) return false;
@@ -75,10 +65,6 @@ void LinkHw::route_init() {
     ctl_.set_bool("O04 I06 Switch", true);
     ctl_.set_bool("O09 I03 Switch", true);
     ctl_.set_bool("O10 I04 Switch", true);
-    ctl_.set_enum("DAIBT Mux", "MRG");
-    ctl_.set_bool("I2S O03_O04 Switch", true);
-    ctl_.set_bool("INT ADDA O03_O04 Switch", true);
-    ctl_.set_bool("MRG BT O02 Switch", true);
     ctl_.set_int("CS42526 ADC Gain", {23});
     apply_volume();
 }
@@ -142,10 +128,9 @@ bool LinkHw::poll_input() {
     if (now < next_poll_) return false;
     next_poll_ = now + std::chrono::seconds(1);
 
-    // the headphone jack's switch: Fire OS's accdet sysfs file, or the mainline kernel's "headphone-jack" switch
-    // (GPIO14); with neither (an older mainline build) the headphone pair follows the volume like the line outputs
-    static const char* accdet = "/sys/bus/platform/drivers/Accdet_Driver/accdet_plugged";
-    bool hp = access(accdet, F_OK) == 0 || hp_fd_ >= 0 ? plugged(accdet, hp_fd_, SW_HEADPHONE_INSERT) : true;
+    // the headphone jack's switch (GPIO14); without it (a device tree without the switch) the headphone pair
+    // follows the volume like the line outputs
+    bool hp = hp_fd_ >= 0 ? plugged(hp_fd_, SW_HEADPHONE_INSERT) : true;
     if (hp != headphones_) {
         headphones_ = hp;
         std::fprintf(stderr, "output: headphones %s\n", hp ? "plugged" : "unplugged");
@@ -160,8 +145,8 @@ bool LinkHw::poll_input() {
         case InputMode::AUTO: {
             // A plugged digital input before the RCA jacks (which have no plug detection); both plugged: the
             // priority setting's first
-            bool opt = plugged("/sys/bus/platform/drivers/Optical_Input_Driver/optical_input_plugged", opt_fd_);
-            bool coax = plugged("/sys/bus/platform/drivers/Coaxial_Input_Driver/coaxial_input_plugged", coax_fd_);
+            bool opt = plugged(opt_fd_);
+            bool coax = plugged(coax_fd_);
             if (opt && coax) want = coax_first_ ? Input::COAX : Input::OPTICAL;
             else if (opt) want = Input::OPTICAL;
             else if (coax) want = Input::COAX;
@@ -303,11 +288,9 @@ void LinkHw::leds_off() {
 bool LinkHw::start_controls() {
     knob_fd_ = open_input("volumectrl@0");
     keys_fd_ = open_input("gpio-keys");
-    if (access("/sys/bus/platform/drivers/Optical_Input_Driver", F_OK) != 0) {   // mainline: plug switches
-        opt_fd_ = open_input("optical-input");
-        hp_fd_ = open_input("headphone-jack");
-        coax_fd_ = open_input("coaxial-input");
-    }
+    opt_fd_ = open_input("optical-input");
+    coax_fd_ = open_input("coaxial-input");
+    hp_fd_ = open_input("headphone-jack");
     if (knob_fd_ < 0 && keys_fd_ < 0) return false;
     run_.store(true);
     controls_ = std::thread([this] { controls_run(); });

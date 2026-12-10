@@ -1,0 +1,641 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Amazon Echo Link ("sapphire"), MediaTek MT8167, on a mainline kernel.
+ *
+ * Stage 1: boot to a shell over Ethernet, with the eMMC, the USB gadget on the micro-USB (a debug console and
+ * network to the host the tether runs on), the watchdog and UART0.  Audio, the knob, the LEDs and Wi-Fi come later.
+ *
+ * Hardware facts from the DTB a retail Link boots with (the one in its stock kernel that carries amzn,sapphire-pvt:
+ * "Amazon Sapphire EVT", from sapphire-evt.dts -> sapphire-hvt.dtsi in Amazon's GPL source; sapphire.dtsi alone
+ * describes the proto board) and from the running device: the Ethernet PHY is a Micrel KSZ8081RNA that answers only
+ * at MDIO address 0, on RMII with its reference clock on RXC, out of reset by GPIO43 and on a fixed supply; eMMC
+ * power is fixed (3.3 V core, 1.8 V I/O); the arch timer runs at 13 MHz.
+ *
+ * lk picks the appended DTB by compatible (it wants amzn,sapphire-pvt on a retail unit), fills /memory, /chosen
+ * (bootargs, initrd) and adds an idme node.  The PMIC (MT6392) has no mainline driver: the bootloader's settings
+ * stay, and the PMIC wrapper is left alone.
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/thermal/thermal.h>
+#include "mt8167.dtsi"
+
+/ {
+	model = "Amazon Echo Link";
+	compatible = "amzn,sapphire-pvt", "amzn,sapphire-dvt", "amzn,sapphire-evt", "amzn,sapphire",
+		     "mediatek,mt8167";
+
+	aliases {
+		serial0 = &uart0;
+		ethernet0 = &ethernet;
+		mmc0 = &mmc0;
+		mmc1 = &mmc2;
+		/* the bus numbers of the hardware (and Fire OS): CPU supply on i2c-1, codecs and LEDs on i2c-2 */
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+	};
+
+	/* lk overwrites this with what the preloader found (0x40000000, 0x1f9c0000 on the Link: 506 MiB) */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x1f9c0000>;
+	};
+
+	mmc_fixed_3v3: regulator-mmc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	mmc_fixed_1v8_io: regulator-mmc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* Amazon's DT gives the frequency; CNTFRQ_EL0 should hold it too, but a zero there would leave no clock */
+	timer {
+		clock-frequency = <13000000>;
+	};
+
+	/* VA_EN: the analog supply of the codecs (Fire OS's audio-regulator) */
+	/*
+	 * The MT7668's power: GPIO35, 500 ms to come up (Fire OS's sdio_fixed_3v3).  Fire OS's SDIO node also
+	 * names GPIO24 as mt76x8_pmu_en_gpio, but its pin state drives GPIO35, and GPIO24 is the CS8406's reset.
+	 */
+	wifi_3v3: regulator-wifi-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "wifi_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 35 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <500000>;
+		off-on-delay-us = <5000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_pwr_pins>;
+	};
+
+	va_en: regulator-va-en {
+		compatible = "regulator-fixed";
+		regulator-name = "VA_EN";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 106 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+
+	sound {
+		compatible = "amazon,sapphire-sound";
+		mediatek,platform = <&afe>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&audio_pins>;
+		audio-supply = <&va_en>;
+
+		/* the TDM output: the CS42526's DACs and the CS8406 (optical and coax out) */
+		hdmio-dai-link {
+			codec {
+				sound-dai = <&cs42526>, <&cs8406>;
+			};
+		};
+
+		i2s-dai-link {
+			codec {
+				sound-dai = <&cs8422>;
+			};
+		};
+	};
+
+	/*
+	 * Plug detection of the digital inputs (Fire OS's optical_input and
+	 * coaxial_input drivers: plugged = the pin high): switches, read with
+	 * EVIOCGSW by input device name
+	 */
+	optical-input {
+		compatible = "gpio-keys";
+
+		switch-optical {
+			label = "optical input";
+			gpios = <&pio 15 GPIO_ACTIVE_HIGH>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LINEIN_INSERT>;
+			debounce-interval = <100>;
+		};
+	};
+
+	coaxial-input {
+		compatible = "gpio-keys";
+
+		switch-coaxial {
+			label = "coaxial input";
+			gpios = <&pio 17 GPIO_ACTIVE_HIGH>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LINEIN_INSERT>;
+			debounce-interval = <100>;
+		};
+	};
+
+	/* the volume knob: a smooth quadrature encoder, REL_X +1 per step counter-clockwise (as on Fire OS; the
+	 * player looks for this input device name) */
+	volumectrl@0 {
+		compatible = "rotary-encoder";
+		gpios = <&pio 50 GPIO_ACTIVE_HIGH>, <&pio 51 GPIO_ACTIVE_HIGH>;
+		linux,axis = <REL_X>;
+		rotary-encoder,relative-axis;
+	};
+
+	/*
+	 * The headphone jack's switch (Fire OS's accdet driver on this board: GPIO14, inverted, so plugged = low;
+	 * no MediaTek PMIC on the Link, the wrapper is disabled in its device tree too)
+	 */
+	headphone-jack {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&hp_jack_pins>;
+
+		switch-headphone {
+			label = "headphones";
+			gpios = <&pio 14 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_HEADPHONE_INSERT>;
+			debounce-interval = <100>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		button-action {
+			label = "action";
+			gpios = <&pio 42 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PLAYPAUSE>;
+			debounce-interval = <50>;
+		};
+	};
+
+	soc {
+		/* the SoC's thermal controller (Fire OS: mediatek,mt8167-thermal), three sensors on AUXADC channel 11 */
+		thermal: thermal@1100d000 {
+			compatible = "mediatek,mt8516-thermal";
+			reg = <0 0x1100d000 0 0x1000>;
+			interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&topckgen CLK_TOP_THEM>, <&topckgen CLK_TOP_AUX_ADC>;
+			clock-names = "therm", "auxadc";
+			mediatek,auxadc = <&auxadc>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			nvmem-cells = <&thermal_calibration>;
+			nvmem-cell-names = "calibration-data";
+			#thermal-sensor-cells = <0>;
+		};
+	};
+
+	/*
+	 * The CPUs slow down from 85 °C (Fire OS ran the same 598 MHz-1.3 GHz table under its own thermal
+	 * management), the kernel powers off at 115 °C
+	 */
+	thermal-zones {
+		cpu-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <2000>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				cpu_passive: cpu-passive {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_crit: cpu-crit {
+					temperature = <115000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
+
+&mmc0 {
+	/* mtk-sd will not probe without a state_uhs, and selects it whenever the I/O runs at 1.8 V: always, here */
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
+	bus-width = <8>;
+	/* stage 1: plain high speed (52 MHz), no HS200 until the tuning states are ported */
+	max-frequency = <52000000>;
+	cap-mmc-highspeed;
+	cap-mmc-hw-reset;
+	vmmc-supply = <&mmc_fixed_3v3>;
+	vqmmc-supply = <&mmc_fixed_1v8_io>;
+	non-removable;
+	no-sd;
+	no-sdio;
+	status = "okay";
+};
+
+&ethernet {
+	pinctrl-names = "default";
+	pinctrl-0 = <&ethernet_pins_default>;
+	phy-handle = <&eth_phy>;
+	phy-mode = "rmii";
+	/* the PHY's 50 MHz reference clock comes in on RXC (only EXT_RXC is muxed; Amazon's driver never selects TXC) */
+	mediatek,rmii-rxc;
+	status = "okay";
+
+	/* the PHY's nRST (the retail DTB's pins_phynrstb, GPIO43): the MDIO bus pulses it before scanning, with time to
+	 * settle (the KSZ8081 wants 100 us), so the ID read cannot race the release */
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reset-gpios = <&pio 43 GPIO_ACTIVE_LOW>;
+		reset-delay-us = <1000>;
+		reset-post-delay-us = <1000>;
+
+		eth_phy: ethernet-phy@0 {
+			reg = <0>;
+		};
+	};
+};
+
+/* I2C2: the codecs CS42526 @4c, CS8422 @10 and CS8406 @11, the LED driver AW9120 @2d.  I2C0 carries nothing (a scan
+ * only times out); I2C1 stays off: the CPU's RT5738 buck sits there, set up by the bootloader */
+/*
+ * The CPU's supply: a Richtek RT5738 (Fire OS: richtek,rt5738_l).  Its VSEL pin is GPIO3, which Fire OS drove high
+ * to scale on VSEL1; here it is driven low (it was an input reading low: VSEL0 in use), so the driver works on VSEL0
+ * (no richtek,vsel-active-high).  The range keeps the core from moving the voltage at registration.
+ */
+/* frequency scaling (mediatek-cpufreq, the dtsi's OPP table = Fire OS's: 598 MHz-1.3 GHz, 1.15-1.3 V) on vproc */
+&cpu0 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu1 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu2 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu3 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+/* the thermal sensors' calibration (Fire OS: devinfo 60..62 = eFuse 0x10009180..88) */
+&efuse {
+	thermal_calibration: calib@180 {
+		reg = <0x180 0xc>;
+	};
+};
+
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	vproc: regulator@57 {
+		compatible = "richtek,rt5738";
+		reg = <0x57>;
+		/* VSEL held low: the driver programs VSEL0, so the pin must never select VSEL1 (review M7) */
+		pinctrl-names = "default";
+		pinctrl-0 = <&vproc_vsel_pins>;
+		regulator-name = "vproc";
+		regulator-min-microvolt = <1000000>;
+		regulator-max-microvolt = <1300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	/* the CS8422's receiver is the input selector; its SRC output feeds the I2S input */
+	cs8422: audio-codec@10 {
+		compatible = "cirrus,cs8422";
+		reg = <0x10>;
+		#sound-dai-cells = <0>;
+		reset-gpio = <&pio 11 0>;
+		access-pcm-status = <1>;
+		audio-regulator-supply = <&va_en>;
+	};
+
+	/* the S/PDIF transmitter for the optical and coaxial outputs: on the TDM output's second data line (DO2,
+	 * TDM channels 3-4, shared with the headphone DAC pair AOUT2) */
+	cs8406: audio-codec@11 {
+		compatible = "cirrus,cs8406";
+		reg = <0x11>;
+		#sound-dai-cells = <0>;
+		reset-gpio = <&pio 24 0>;
+		audio-regulator-supply = <&va_en>;
+	};
+
+	/* the action button's RGB LED (LED0 blue, LED1 red, LED2 green) and the ten white LEDs around the knob */
+	led-controller@2d {
+		compatible = "awinic,aw9120";
+		reg = <0x2d>;
+		reset-gpios = <&pio 4 GPIO_ACTIVE_LOW>;
+	};
+
+	cs42526: audio-codec@4c {
+		compatible = "cirrus,cs42526";
+		reg = <0x4c>;
+		#sound-dai-cells = <0>;
+		reset-gpio = <&pio 10 0>;
+		init-only = <1>;
+		adc-sp-selx = <0>;
+		sai-sp-master = <1>;
+		audio-regulator-supply = <&va_en>;
+	};
+};
+
+/* the audio front end: I2S input on its own clocks (the I2S2 pads), the I2S_8CH pads carry the TDM output */
+&afe {
+	mediatek,i2s-separate-clock;
+	/* the CS42526 (and the line-in through it) needs MCLK, bit and frame clock at all times */
+	mediatek,tdm-out-clk-always-on;
+	status = "okay";
+};
+
+/* the micro-USB that the tether host is plugged into: a gadget (ACM console + ECM network) */
+/* the MT7668 on MSDC2: SDIO function 1 is the Wi-Fi (037a:7608), function 2 Bluetooth */
+&mmc2 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc2_pins>;
+	pinctrl-1 = <&mmc2_pins>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	no-sd;
+	no-mmc;
+	vmmc-supply = <&wifi_3v3>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	wifi@1 {
+		reg = <1>;
+	};
+};
+
+&usb0 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_phy {
+	status = "okay";
+};
+
+/* the PMIC wrapper: the preloader set it up; with no MT6392 driver there is nothing to gain from touching it */
+&pwrap {
+	status = "disabled";
+};
+
+/* SCPSYS would power every domain on at probe (CONN, MFG, ...); stage 1 uses none: leave them as the bootloader set */
+&spm {
+	status = "disabled";
+};
+
+/* their clock gates sit in those domains: not touched while the domains are left alone */
+&mmsys {
+	status = "disabled";
+};
+
+&imgsys {
+	status = "disabled";
+};
+
+&vdecsys {
+	status = "disabled";
+};
+
+&pio {
+	uart0_pins: uart0-pins {
+		pins {
+			pinmux = <MT8167_PIN_62_URXD0__FUNC_URXD0>,
+				 <MT8167_PIN_63_UTXD0__FUNC_UTXD0>;
+		};
+	};
+
+	/*
+	 * Fire OS's audiodefault: the TDM output (DO1..DO3, LRCK, BCK, MCK on
+	 * the I2S_8CH pads), the I2S2 input (BCK, LRCK, DI: the CS8422), the
+	 * I2S0 input and the I2S3 output (Bluetooth's PCM), drive 4 mA; GPIO105
+	 * held low (aud_pins_extamp_default).
+	 */
+	audio_pins: audio-pins {
+		pins-audio {
+			pinmux = <MT8167_PIN_55_I2S_DATA_IN__FUNC_I2S_8CH_DO1>,
+				 <MT8167_PIN_22_EINT22__FUNC_I2S_8CH_DO2>,
+				 <MT8167_PIN_23_EINT23__FUNC_I2S_8CH_DO3>,
+				 <MT8167_PIN_56_I2S_LRCK__FUNC_I2S_8CH_LRCK>,
+				 <MT8167_PIN_57_I2S_BCK__FUNC_I2S_8CH_BCK>,
+				 <MT8167_PIN_25_EINT25__FUNC_I2S_8CH_MCK>,
+				 <MT8167_PIN_2_EINT2__FUNC_I2S2_LRCK>,
+				 <MT8167_PIN_18_EINT18__FUNC_I2S2_BCK>,
+				 <MT8167_PIN_49_SPI_CK__FUNC_I2S2_DI>,
+				 <MT8167_PIN_36_MRG_CLK__FUNC_I2S0_BCK>,
+				 <MT8167_PIN_37_MRG_SYNC__FUNC_I2S0_LRCK>,
+				 <MT8167_PIN_48_SPI_CS__FUNC_I2S0_DI>,
+				 <MT8167_PIN_20_EINT20__FUNC_I2S3_DO>;
+			drive-strength = <4>;
+		};
+
+		pins-extamp {
+			pinmux = <MT8167_PIN_105_MSDC1_CLK__FUNC_GPIO105>;
+			output-low;
+		};
+	};
+
+	/* Fire OS's mmc2default (pins 68..73: CMD, CLK, DAT0..3) */
+	mmc2_pins: mmc2-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8167_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8167_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8167_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8167_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <8>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <8>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	wifi_pwr_pins: wifi-pwr-pins {
+		pins {
+			pinmux = <MT8167_PIN_35_UTXD2__FUNC_GPIO35>;
+			bias-disable;
+		};
+	};
+
+	i2c1_pins: i2c1-pins {
+		pins {
+			pinmux = <MT8167_PIN_52_SDA1__FUNC_SDA1_0>,
+				 <MT8167_PIN_53_SCL1__FUNC_SCL1_0>;
+			bias-disable;
+		};
+	};
+
+	/* the pin as a GPIO, its pull left as the bootloader set it (Fire OS's accdet pin states set none) */
+	hp_jack_pins: hp-jack-pins {
+		pins {
+			pinmux = <MT8167_PIN_14_EINT14__FUNC_GPIO14>;
+		};
+	};
+
+	vproc_vsel_pins: vproc-vsel-pins {
+		pins {
+			pinmux = <MT8167_PIN_3_EINT3__FUNC_GPIO3>;
+			output-low;
+		};
+	};
+
+	i2c2_pins: i2c2-pins {
+		pins {
+			pinmux = <MT8167_PIN_60_SDA2__FUNC_SDA2_0>,
+				 <MT8167_PIN_61_SCL2__FUNC_SCL2_0>;
+			bias-disable;
+		};
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pins {
+			pinmux = <MT8167_PIN_42_KPCOL0__FUNC_GPIO42>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+	};
+
+	mmc0_pins_default: mmc0-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8167_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8167_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8167_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8167_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8167_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8167_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8167_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8167_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-rst {
+			pinmux = <MT8167_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	/* the retail DTB's state_uhs: the same pins, stronger drive */
+	mmc0_pins_uhs: mmc0-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8167_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8167_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8167_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8167_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8167_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8167_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8167_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8167_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			drive-strength = <8>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-rst {
+			pinmux = <MT8167_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	ethernet_pins_default: ethernet-default-pins {
+		pins-ethernet {
+			pinmux = <MT8167_PIN_0_EINT0__FUNC_EXT_TXD0>,
+				 <MT8167_PIN_1_EINT1__FUNC_EXT_TXD1>,
+				 <MT8167_PIN_5_EINT5__FUNC_EXT_RXER>,
+				 <MT8167_PIN_6_EINT6__FUNC_EXT_RXC>,
+				 <MT8167_PIN_7_EINT7__FUNC_EXT_RXDV>,
+				 <MT8167_PIN_8_EINT8__FUNC_EXT_RXD0>,
+				 <MT8167_PIN_9_EINT9__FUNC_EXT_RXD1>,
+				 <MT8167_PIN_12_EINT12__FUNC_EXT_TXEN>,
+				 <MT8167_PIN_38_MRG_DI__FUNC_EXT_MDIO>,
+				 <MT8167_PIN_39_MRG_DO__FUNC_EXT_MDC>;
+		};
+
+		pins-phy-int {
+			pinmux = <MT8167_PIN_13_EINT13__FUNC_GPIO13>;
+			input-enable;
+		};
+
+		/* GPIO43, the PHY's nRST (driven by the mdio node's reset-gpios) */
+		pins-phy-reset {
+			pinmux = <MT8167_PIN_43_KPCOL1__FUNC_GPIO43>;
+		};
+	};
+};

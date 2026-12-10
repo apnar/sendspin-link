@@ -1,0 +1,5 @@
+# kernel source, downloads and build output (./fetch.sh, ./build.sh, ./mkfull.sh)
+/linux-*/
+/dl/
+/out/
+/logs/

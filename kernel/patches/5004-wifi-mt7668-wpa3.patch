@@ -1,0 +1,329 @@
+Subject: wifi: mt7668: WPA3-Personal (SAE) on 6.x
+
+The driver has MediaTek's WPA3 path (cfg80211 auth/assoc with wpa_supplicant's SME, SAE) behind
+CONFIG_MTK_WPA3_SUPPORT, which Amazon never set for the Echos; it predated 4.17. Switched on and brought to 6.18:
+
+- cfg80211_rx_assoc_resp() takes cfg80211_rx_assoc_resp_data, abandon/timeout are cfg80211_assoc_failure(),
+  cfg80211_tx_mlme_mgmt() has reconnect; the per-wdev mutex is the wiphy lock (taken in the driver's work item);
+  wdev->current_bss is per link; auth_data replaces sae_data.
+- NL80211_WPA_VERSION_3 (wpa_supplicant's mark for SAE) is RSN: the driver knew versions 1 and 2 only and sent
+  an association request without an AKM.
+- The station sends wpa_supplicant's RSN element as it is: hostapd compares it byte for byte with the one in
+  EAPOL-Key 2/4, and the rebuilt one lost the capability replay counter bits (deauthentication, reason 2).
+
+Review follow-ups: the association request reserves a whole RSN element for the verbatim copy (it was
+sized for the rebuilt one, 40 bytes); the copy is used only for the association that captured it (a flag cleared
+by connect and disconnect); queued cfg80211 calls are dropped with their BSS reference when the adapter is not
+ready instead of left queued.
+
+Tested on an Echo Link against UniFi access points in WPA2/WPA3 transition mode: SAE group 19, PMF, CCMP;
+WPA2-PSK through the same path still joins.
+---
+--- a/drivers/net/wireless/mediatek/mt7668/config/lidar.config
++++ b/drivers/net/wireless/mediatek/mt7668/config/lidar.config
+@@ -83,4 +83,6 @@
+ 
+ # Disable DFS for MX and IN
+ CFG_SUPPORT_DISABLE_MXIN_DFS=n
+-CFG_KEEP_SAA_STATUS_CODE=y
+\ No newline at end of file
++CFG_KEEP_SAA_STATUS_CODE=y
++# WPA3-Personal (SAE): cfg80211 auth/assoc and SAE, which Amazon never switched on for the Echos
++CONFIG_MTK_WPA3_SUPPORT=y
+--- a/drivers/net/wireless/mediatek/mt7668/os/linux/gl_cfg80211.c
++++ b/drivers/net/wireless/mediatek/mt7668/os/linux/gl_cfg80211.c
+@@ -1035,8 +1035,13 @@
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
+ 
++#if KERNEL_VERSION(4, 10, 0) > CFG80211_VERSION_CODE
+ 	if (req->sae_data_len != 0)
+ 		DBGLOG(REQ, INFO, "[wlan] mtk_cfg80211_auth %p %zu\n", req->sae_data, req->sae_data_len);
++#else
++	if (req->auth_data_len != 0)
++		DBGLOG(REQ, INFO, "[wlan] mtk_cfg80211_auth %p %zu\n", req->auth_data, req->auth_data_len);
++#endif
+ 	DBGLOG(REQ, STATE, "auth to  BSS [" MACSTR "]\n", MAC2STR((PUINT_8)req->bss->bssid));
+ 	DBGLOG(REQ, STATE, "auth_type:%d\n", req->auth_type);
+ 
+@@ -1263,6 +1268,7 @@
+ 		DBGLOG(REQ, WARN, "BSSID[" MACSTR "] \n", MAC2STR(sme->bssid));
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
++	prGlueInfo->rWpaInfo.fgRsneFromSme = FALSE;	/* only an assoc with its own element sends one */
+ 
+ 	/* printk("[wlan]mtk_cfg80211_connect\n"); */
+ 	if (prGlueInfo->prAdapter->rWifiVar.rConnSettings.eOPMode > NET_TYPE_AUTO_SWITCH)
+@@ -1321,7 +1327,12 @@
+ 
+ 	if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_1)
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_WPA;
++#if KERNEL_VERSION(5, 2, 0) <= CFG80211_VERSION_CODE
++	/* WPA3 (SAE): RSN as WPA2 (wpa_supplicant marks SAE connections with version 3, which the vendor driver predates) */
++	else if (sme->crypto.wpa_versions & (NL80211_WPA_VERSION_2 | NL80211_WPA_VERSION_3))
++#else
+ 	else if (sme->crypto.wpa_versions & NL80211_WPA_VERSION_2)
++#endif
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_WPA2;
+ 	else
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_DISABLED;
+@@ -1761,6 +1772,7 @@
+ 	DBGLOG(REQ, WARN, "reason code[%d]\n", reason_code);
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
++	prGlueInfo->rWpaInfo.fgRsneFromSme = FALSE;	/* only an assoc with its own element sends one */
+ 
+ 	rStatus = kalIoctl(prGlueInfo, wlanoidSetDisassociate, NULL, 0, FALSE, FALSE, TRUE, &u4BufLen);
+ 
+@@ -1793,6 +1805,7 @@
+ 
+ 	prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 	ASSERT(prGlueInfo);
++	prGlueInfo->rWpaInfo.fgRsneFromSme = FALSE;	/* wpa_supplicant's SME ends an association here */
+ 
+ 	DBGLOG(REQ, STATE, "mtk_cfg80211_deauth\n");
+ 
+@@ -3296,11 +3309,18 @@
+ 	prGlueInfo->rWpaInfo.ucRSNMfpCap = RSN_AUTH_MFP_DISABLED;
+ #endif
+ 	prGlueInfo->rWpaInfo.ucRSNMfpCap = RSN_AUTH_MFP_DISABLED;
++	prGlueInfo->rWpaInfo.ucRsneLen = 0;	/* wpa_supplicant's element of this association, if it gives one */
++	prGlueInfo->rWpaInfo.fgRsneFromSme = FALSE;
+ 
+ 	/* 2.Fill WPA version */
+ 	if (req->crypto.wpa_versions & NL80211_WPA_VERSION_1)
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_WPA;
++#if KERNEL_VERSION(5, 2, 0) <= CFG80211_VERSION_CODE
++	/* WPA3 (SAE): RSN as WPA2 (wpa_supplicant marks SAE connections with version 3, which the vendor driver predates) */
++	else if (req->crypto.wpa_versions & (NL80211_WPA_VERSION_2 | NL80211_WPA_VERSION_3))
++#else
+ 	else if (req->crypto.wpa_versions & NL80211_WPA_VERSION_2)
++#endif
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_WPA2;
+ 	else
+ 		prGlueInfo->rWpaInfo.u4WpaVersion = IW_AUTH_WPA_VERSION_DISABLED;
+@@ -3561,6 +3581,8 @@
+ 					prGlueInfo->rWpaInfo.ucRSNMfpCap = RSN_AUTH_MFP_DISABLED;
+ #endif
+ 				prGlueInfo->rWpaInfo.ucRsneLen = rRsnInfo.ucRsneLen;
++				kalMemCopy(prGlueInfo->rWpaInfo.aucRsne, prDesiredIE, 2 + prDesiredIE[1]);
++				prGlueInfo->rWpaInfo.fgRsneFromSme = TRUE;
+ 
+ 				/* Fill RSNE PMKID Count and List */
+ 				prConnSettings->rRsnInfo.u2PmkidCnt = rRsnInfo.u2PmkidCnt;
+--- a/drivers/net/wireless/mediatek/mt7668/os/linux/gl_init.c
++++ b/drivers/net/wireless/mediatek/mt7668/os/linux/gl_init.c
+@@ -1051,7 +1051,27 @@
+ 	}
+ 
+ 	if (prGlueInfo->u4ReadyFlag == 0) {
+-		DBGLOG(REQ, ERROR, "Adapter is not ready\n");
++		/* dropped, not left queued: each entry holds a BSS reference and maybe a frame */
++		if (!prGlueInfo->prAdapter)
++			return;
++		DBGLOG(REQ, ERROR, "Adapter is not ready: dropping the queued cfg80211 calls\n");
++		GLUE_ACQUIRE_SPIN_LOCK(prGlueInfo, SPIN_LOCK_WDEV_LOCK);
++		QUEUE_MOVE_ALL(prTempQue, &prGlueInfo->prAdapter->rWDevLockQueue);
++		GLUE_RELEASE_SPIN_LOCK(prGlueInfo, SPIN_LOCK_WDEV_LOCK);
++		while (QUEUE_IS_NOT_EMPTY(prTempQue)) {
++			QUEUE_REMOVE_HEAD(prTempQue, prParamWDevLock, P_PARAM_WDEV_LOCK_THREAD_T);
++			if (prParamWDevLock == NULL)
++				break;
++			if (prParamWDevLock->pFrameBuf)
++				kalMemFree(prParamWDevLock->pFrameBuf,
++					   prParamWDevLock->fgIsInterruptContext ? PHY_MEM_TYPE : VIR_MEM_TYPE,
++					   prParamWDevLock->u4InfoBufLen);
++			if (prParamWDevLock->pBss)
++				cfg80211_put_bss(priv_to_wiphy(prGlueInfo), prParamWDevLock->pBss);
++			kalMemFree(prParamWDevLock,
++				   prParamWDevLock->fgIsInterruptContext ? PHY_MEM_TYPE : VIR_MEM_TYPE,
++				   sizeof(PARAM_WDEV_LOCK_THREAD));
++		}
+ 		return;
+ 	}
+ 
+@@ -1071,7 +1091,19 @@
+ 			kalAcquireWDevMutex(prParamWDevLock->pDev);
+ 			switch(prParamWDevLock->fn) {
+ 				case CFG80211_RX_ASSOC_RESP:
+-#if (KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE)
++#if (KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE)
++				{
++					/* one link, no MLD: the status comes from the frame (links[0].status stays 0) */
++					struct cfg80211_rx_assoc_resp_data resp = {
++						.buf = prParamWDevLock->pFrameBuf,
++						.len = prParamWDevLock->frameLen,
++						.uapsd_queues = prParamWDevLock->uapsd_queues,
++					};
++
++					resp.links[0].bss = prParamWDevLock->pBss;
++					cfg80211_rx_assoc_resp(prParamWDevLock->pDev, &resp);
++				}
++#elif (KERNEL_VERSION(3, 18, 0) <= CFG80211_VERSION_CODE)
+ 					cfg80211_rx_assoc_resp(prParamWDevLock->pDev,
+ 								prParamWDevLock->pBss,
+ 								prParamWDevLock->pFrameBuf,
+@@ -1097,10 +1129,30 @@
+ 					break;
+ 
+ 				case CFG80211_TX_MLME_MGMT:
++#if (KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE)
++					cfg80211_tx_mlme_mgmt(prParamWDevLock->pDev,
++								prParamWDevLock->pFrameBuf,
++								prParamWDevLock->frameLen, false);
++#else
+ 					cfg80211_tx_mlme_mgmt(prParamWDevLock->pDev,
+ 								prParamWDevLock->pFrameBuf,
+ 								prParamWDevLock->frameLen);
++#endif
++					break;
++#if (KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE)
++				/* both are cfg80211_assoc_failure() now, which drops the BSS as they did */
++				case CFG80211_ABANDON_ASSOC:
++				case CFG80211_ASSOC_TIMEOUT:
++				{
++					struct cfg80211_assoc_failure fail = {
++						.timeout = prParamWDevLock->fn == CFG80211_ASSOC_TIMEOUT,
++					};
++
++					fail.bss[0] = prParamWDevLock->pBss;
++					cfg80211_assoc_failure(prParamWDevLock->pDev, &fail);
+ 					break;
++				}
++#else
+ 				case CFG80211_ABANDON_ASSOC:
+ #if (KERNEL_VERSION(4, 4, 41) <= CFG80211_VERSION_CODE)
+ 					cfg80211_abandon_assoc(prParamWDevLock->pDev,
+@@ -1120,6 +1172,7 @@
+ #endif
+ 
+ 					break;
++#endif
+ 			}
+ 			kalReleaseWDevMutex(prParamWDevLock->pDev);
+ 
+--- a/drivers/net/wireless/mediatek/mt7668/os/linux/gl_kal.c
++++ b/drivers/net/wireless/mediatek/mt7668/os/linux/gl_kal.c
+@@ -611,7 +611,12 @@
+ 		return;
+ 
+ 	DBGLOG(INIT, TEMP, "WDEV_LOCK Try to acquire\n");
++#if KERNEL_VERSION(6, 7, 0) <= CFG80211_VERSION_CODE
++	/* the per-wdev mutex is gone: cfg80211's MLME calls want the wiphy lock (from a work item here) */
++	wiphy_lock(pDev->ieee80211_ptr->wiphy);
++#else
+ 	mutex_lock(&(pDev->ieee80211_ptr)->mtx);
++#endif
+ 	DBGLOG(INIT, TEMP, "WDEV_LOCK Acquired\n");
+ }				/* end of kalAcquireWDevMutex() */
+ 
+@@ -633,7 +638,11 @@
+ 	if(pDev == NULL)
+ 		return;
+ 
++#if KERNEL_VERSION(6, 7, 0) <= CFG80211_VERSION_CODE
++	wiphy_unlock(pDev->ieee80211_ptr->wiphy);
++#else
+ 	mutex_unlock(&(pDev->ieee80211_ptr)->mtx);
++#endif
+ 	DBGLOG(INIT, TEMP, "WDEV_UNLOCK\n");
+ }				/* end of kalReleaseWDevMutex() */
+ #endif
+--- a/drivers/net/wireless/mediatek/mt7668/os/linux/include/gl_os.h
++++ b/drivers/net/wireless/mediatek/mt7668/os/linux/include/gl_os.h
+@@ -181,6 +181,13 @@
+ #define CFG80211_VERSION_CODE LINUX_VERSION_CODE
+ #endif
+ 
++/* the BSS a station interface is connected to: per link since 6.0 (multi-link operation) */
++#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
++#define MTK_WDEV_CURRENT_BSS(wdev)	((wdev)->links[0].client.current_bss)
++#else
++#define MTK_WDEV_CURRENT_BSS(wdev)	((wdev)->current_bss)
++#endif
++
+ #include "version.h"
+ #include "config.h"
+ 
+@@ -343,6 +350,10 @@
+ 	UINT_8 ucRSNMfpCap;
+ #endif
+ 	UINT_8 ucRsneLen;
++	/* the RSN element wpa_supplicant gave with NL80211_CMD_ASSOCIATE (its whole element, ID and length included):
++	 * sent as it is, since the AP compares it byte for byte with the one in EAPOL-Key message 2/4 */
++	UINT_8 aucRsne[2 + 255];
++	BOOLEAN fgRsneFromSme;	/* aucRsne is this association's: set by assoc, cleared by connect, disconnect, deauth */
+ 	UINT_8 aucKek[NL80211_KEK_LEN];
+ 	UINT_8 aucKck[NL80211_KCK_LEN];
+ 	UINT_8 aucReplayCtr[NL80211_REPLAY_CTR_LEN];
+--- a/drivers/net/wireless/mediatek/mt7668/mgmt/saa_fsm.c
++++ b/drivers/net/wireless/mediatek/mt7668/mgmt/saa_fsm.c
+@@ -1833,7 +1833,7 @@
+ #endif
+ #if CFG_SUPPORT_CFG80211_AUTH
+ 					DBGLOG(SAA, INFO, "notification of RX disassociation %d\n", prSwRfb->u2PacketLen);
+-					if (wdev->current_bss) {
++					if (MTK_WDEV_CURRENT_BSS(wdev)) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 						if (in_interrupt()) {
+@@ -1883,7 +1883,7 @@
+ 			prBssInfo = GET_BSS_INFO_BY_INDEX(prAdapter, prStaRec->ucBssIndex);
+ 			ucRoleIdx = (UINT_8)prBssInfo->u4PrivateData;
+ 			wdev = prAdapter->prGlueInfo->prP2PInfo[ucRoleIdx]->prDevHandler->ieee80211_ptr;
+-			if (wdev->current_bss) {
++			if (MTK_WDEV_CURRENT_BSS(wdev)) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 				pFrameBuf = kalMemAlloc(prSwRfb->u2PacketLen,
+@@ -1927,7 +1927,7 @@
+ 			/* TODO(Kevin) */
+ #if CFG_SUPPORT_CFG80211_AUTH
+ 			DBGLOG(SAA, INFO, "notification of RX disassociation %d\n", prSwRfb->u2PacketLen);
+-			if (wdev->current_bss) {
++			if (MTK_WDEV_CURRENT_BSS(wdev)) {
+ #if (KERNEL_VERSION(3, 11, 0) <= CFG80211_VERSION_CODE)
+ #if CFG_WDEV_LOCK_THREAD_SUPPORT
+ 				if (in_interrupt()) {
+--- a/drivers/net/wireless/mediatek/mt7668/mgmt/rsn.c
++++ b/drivers/net/wireless/mediatek/mt7668/mgmt/rsn.c
+@@ -1396,6 +1396,24 @@
+ #endif
+ 		   ))) {
+ 
++#if CFG_SUPPORT_CFG80211_AUTH
++		/*
++		 * The station with wpa_supplicant's SME: its RSN element as it is.  The AP compares the element of the
++		 * association request byte for byte with the one wpa_supplicant puts in EAPOL-Key message 2/4, and the
++		 * fields rebuilt below differ (the capabilities lose the replay counter bits), so hostapd ends the
++		 * handshake with a deauthentication (reason 2).
++		 */
++		if (prBssInfo->eNetworkType == NETWORK_TYPE_AIS &&
++		    prAdapter->prGlueInfo->rWpaInfo.fgRsneFromSme &&
++		    prAdapter->prGlueInfo->rWpaInfo.ucRsneLen >= 2 &&
++		    prAdapter->prGlueInfo->rWpaInfo.aucRsne[0] == ELEM_ID_RSN &&
++		    prAdapter->prGlueInfo->rWpaInfo.aucRsne[1] == prAdapter->prGlueInfo->rWpaInfo.ucRsneLen) {
++			kalMemCopy(pucBuffer, prAdapter->prGlueInfo->rWpaInfo.aucRsne,
++				   2 + prAdapter->prGlueInfo->rWpaInfo.ucRsneLen);
++			prMsduInfo->u2FrameLength += IE_SIZE(pucBuffer);
++			return;
++		}
++#endif
+ 		/* Construct a RSN IE for association request frame. */
+ 		RSN_IE(pucBuffer)->ucElemId = ELEM_ID_RSN;
+ #if CFG_SUPPORT_CFG80211_AUTH
+--- a/drivers/net/wireless/mediatek/mt7668/mgmt/assoc.c
++++ b/drivers/net/wireless/mediatek/mt7668/mgmt/assoc.c
+@@ -91,7 +91,12 @@
+ 	{(ELEM_HDR_LEN + ELEM_MAX_LEN_SUPPORTED_CHANNELS), NULL, rlmReqGenerateSupportedChIE}
+ 	,			/* Assoc IE Order: 7, Element ID: 36 */
+ #endif
++#if CFG_SUPPORT_CFG80211_AUTH
++	/* the station sends wpa_supplicant's RSN element as it is (rsnGenerateRSNIE): up to a whole element */
++	{(ELEM_HDR_LEN + 255), NULL, rsnGenerateRSNIE}
++#else
+ 	{(ELEM_HDR_LEN + ELEM_MAX_LEN_RSN), NULL, rsnGenerateRSNIE}
++#endif
+ 	,			/* Assoc IE Order: 8, Element ID: 48 */
+ #if CFG_SUPPORT_802_11K
+ 	{(ELEM_HDR_LEN + 5), NULL, rlmReqGenerateRRMEnabledCapIE}

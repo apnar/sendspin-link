@@ -1,5 +1,5 @@
-// sendspin-link: host (PC) stand-ins for the Android audio classes, for protocol tests against a real server
-// from a Linux box.  Same interface as opensl_output.h / alsa_capture.h.  The output plays nothing: a thread
+// sendspin-link: host (PC) stand-ins for the Link's audio classes, for protocol tests against a real server
+// from a Linux box.  Same interface as alsa_output.h / alsa_capture.h.  The output plays nothing: a thread
 // takes 10 ms of audio every 10 ms of steady clock and reports it played, so the library's sync runs as on a
 // device.  The capture is a 440 Hz tone at -20 dBFS (the signal reads present), or silence with
 // SENDSPIN_LINK_SILENT=1.
@@ -21,11 +21,11 @@
 #include <thread>
 #include <vector>
 
-class OpenSLOutput {
+class HostOutput {
 public:
     using PlayedFn = std::function<void(uint32_t frames, int64_t finish_us)>;
-    OpenSLOutput(int64_t latency_us, PlayedFn played) : latency_us_(latency_us), played_(std::move(played)) {}
-    ~OpenSLOutput() { close(); }
+    HostOutput(int64_t latency_us, PlayedFn played) : latency_us_(latency_us), played_(std::move(played)) {}
+    ~HostOutput() { close(); }
 
     bool configure(uint32_t rate, uint8_t channels, uint8_t bits) {
         if (running_ && rate == rate_ && channels == channels_ && bits == bits_) return true;

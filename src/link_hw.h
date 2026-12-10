@@ -1,22 +1,20 @@
-// sendspin-link: the Echo Link's own hardware, found on a running Link (2026-12-09) and in Amazon's audio HAL
-// (audio.primary.mt8167.so: applyAudioInputSettings, muteSRC), with nothing of Amazon's framework running.
+// sendspin-link: the Echo Link's own hardware under the mainline kernel (the "echo-link" sound card, the AW9120
+// LED driver and the input devices of the Link's device tree).
 //
-//   Routing: the mixer settings Amazon's HAL leaves behind once it has played (they stay after it stops, only
-//            "Playback State" follows playback): TDM to the CS42526's DACs, the CS42526's GPOs driven high, the
-//            capture interconnects (I03/I04 -> O09/O10), the ADC's gain.
+//   Routing: the AFE's capture interconnects (I03/I04 -> O09/O10, set by the card itself too) and the CS42526's
+//            ADC gain; playback needs none (the HDMI memory interface feeds the TDM output directly).
 //   Volume:  the CS42526's own attenuators, 0.5 dB a step (AOUT1..3, 255 = 0 dB): hardware, nothing lost in the
-//            samples.  Amazon's HAL sets 249 (-3 dB) and mutes AOUT2; 249 is our 100 %.  AOUT2 is taken to be the
-//            headphone pair (unverified) and follows the volume only while ACCDET reports a plug.  The S/PDIF
-//            outputs carry the stream as it is.
+//            samples.  249 (-3 dB, Amazon's own setting) is our 100 %.  AOUT1 = the RCA outputs, AOUT2 = the
+//            headphones (silent while nothing is plugged in), AOUT3 = no jack found.  The S/PDIF outputs (the
+//            CS8406, on the TDM output's second data line with AOUT2) carry the stream as it is.
 //   Inputs:  CS8422: its SRC takes the CS42526's ADC (the RCA jacks; "I2S Input") or its S/PDIF receiver
-//            ("Rxn Input": RX0 optical, RX1 coax, as the HAL's applyAudioInputSettings picks them), converted to
-//            48 kHz on SDOUT1 = card 0 PCM 2.  (The HAL itself takes the digital inputs from SDOUT2 at their own
-//            rate; through the SRC they come at 48 kHz like the RCA input.  Not yet tried with a digital source.)
-//            Plug detection: optical_input_plugged / coaxial_input_plugged; the RCA input has none.
+//            ("Rxn Input": RX0 optical, RX1 coax), converted to 48 kHz on SDOUT1 = the card's "Line In Capture".
+//            Plug detection: the "optical-input" / "coaxial-input" switches (SW_LINEIN_INSERT); the RCA input
+//            has none.  Headphones: the "headphone-jack" switch (SW_HEADPHONE_INSERT, GPIO14).
 //   LEDs:    AW9120, /sys/class/leds/aw9120_led/echoux: "solid" + up to 13 bytes in hex (the action button's
-//            three colours, then the ten white volume LEDs around the knob).
-//   Controls: input devices "volumectrl@0" (the knob: smooth, no detents, REL_X -1/+1 per step, +1 counter-
-//            clockwise; clockwise is up here) and "gpio-keys" (the action button, KEY_HELP).
+//            three colours, then the ten white volume LEDs around the knob); brightness scales the white ones.
+//   Controls: input devices "volumectrl@0" (the knob, a rotary encoder: smooth, no detents, REL_X -1/+1 per step,
+//            +1 counter-clockwise; clockwise is up here) and "gpio-keys" (the action button, KEY_PLAYPAUSE).
 //   Ring:    the driver's white LEDs 0..9 sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4 o'clock (none at 6 and 12): drawn in
 //            the ring's own order, clockwise from 7 (link_hw.cpp RING).
 #pragma once
@@ -54,7 +52,7 @@ public:
 
     // Main loop, never blocking (leds_tick draws the frame due, every call): the volume on the white LEDs for 2 s;
     // "ready" at start (the ring fills, flashes, fades, then the volume); "connected" (two quick pulses) when a
-    // server's clock is first synced.  The boot animation before these is the image's (tether stage0 "leds").
+    // server's clock is first synced.  Before these, the LED driver pulses the button blue while the kernel starts.
     void leds_volume(uint8_t volume, bool now = true);   // now false: not over a running flourish
     void leds_ready(uint8_t volume);
     void leds_connected();

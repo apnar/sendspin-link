@@ -9,7 +9,7 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 
 - a **Sendspin player**: Music Assistant streams to it in sync with your other speakers; it plays **at the
   stream's own sample rate, straight to the DAC, bit for bit** (a CD-quality library arrives as 44.1 kHz/24-bit
-  FLAC and plays at 44.1 kHz; hi-res up to 96 kHz), with the **codec's own hardware volume**;
+  FLAC and plays at 44.1 kHz; 48 kHz streams at 48 kHz), with the **codec's own hardware volume**;
 - a **Sendspin source**: whatever is plugged into its inputs (a turntable, a radio, a TV) becomes a **Live Input**
   in Music Assistant that you can play on any speaker or group in the house;
 - a proper device again: the **knob** sets the volume (shown on its ring of LEDs), the **action button** plays and
@@ -17,15 +17,16 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 - part of **Home Assistant**: it shows up as an ESPHome device, its settings and status are entities, and Music
   Assistant **pairs with it by itself**, nothing to copy;
 - configurable from a **settings page** in the browser: inputs and their priority, RCA outputs fixed or
-  volume-controlled, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi).
+  volume-controlled, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or WPA3).
 
-It runs a small **Alpine Linux** on **Amazon's own kernel**: 19 MB of RAM in use, up in about a second, no Android
-left. Everything about the hardware was found on a running Link and in its firmware, and is written down in
+It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
+knob and Wi-Fi: about 20 MB of RAM in use, up in a few seconds, nothing of Android or Fire OS left. Everything about
+the hardware was found on a running Link, in its firmware and in Amazon's GPL source, and is written down in
 [`docs/`](docs/).
 
 > [!WARNING]
 > This is a development project, brought up on one Echo Link. It needs the Link's case open, a computer attached
-> to it on **every boot**, and a **BROM exploit that this project does not provide** (see
+> to it on **every cold boot**, and a **BROM exploit that this project does not provide** (see
 > [The catch](#the-catch-a-tethered-boot)). It is not affiliated with Amazon, MediaTek or the Sendspin and Music
 > Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
@@ -34,18 +35,21 @@ left. Everything about the hardware was found on a running Link and in its firmw
 | | |
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
-| Linux (Alpine 3.25 on Amazon's 4.4.22 kernel) | **works**: watchdog, Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging; the clock and timezone from Home Assistant, NTP otherwise |
-| Playback from Music Assistant | **works**: FLAC 44.1/48 kHz (88.2/96 kHz advertised), 16/24-bit, sync-timed by the driver |
-| Analog outputs (RCA, headphones) | **work**, with the hardware volume; headphones unmuted by their plug detect |
-| Optical/coax outputs | should carry the stream unattenuated; **not tested yet** |
+| Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
+| Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
+| Reboots | **work**: a software reboot restarts through kexec, back in Linux in about 15 s; only a power cut needs the tethered boot again |
+| Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
+| Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
+| Optical/coax outputs | **work** (verified by loopback), unattenuated |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
-| Optical/coax inputs | selected per Amazon's own code; **not tested yet** |
+| Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
 | Volume knob, action button, LED ring | **work** |
+| Headphone detection | built (the headphone output is muted while unplugged); **not yet checked with a plug** |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
-| Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, optional password |
+| Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi country, optional password; CPU, temperature and throttling readings |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
-| Warm reboot back into our image | **no**: a reboot or crash comes back as stock Fire OS (see [boot-chain.md](docs/boot-chain.md#warm-resets)) |
-| Wi-Fi | **works**: Amazon's MT7668 driver, Alpine's wpa_supplicant (WPA2 or open, 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
+| Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
+| Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
 | Bluetooth | not done |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
@@ -63,10 +67,11 @@ the bootloaders on flash alone and **boots around them, from RAM, on every power
    he asks that his tools be run by hand as described there;
 3. the patched preloader verifies and starts Amazon's signed lk as always, but **patches it in RAM** first:
    "unlocked", and boot the image in the (otherwise unused) **`swdl`** partition;
-4. that image, Amazon's own kernel with our ramdisk (**stage0**), starts **Linux** from the userdata partition, or a
-   rooted Fire OS as a rescue if Linux is missing or keeps failing.
+4. that image, our **mainline kernel** with its initramfs, checks and mounts the userdata partition and starts
+   **Linux** from it.
 
-A power-up without step 2 boots stock Fire OS (Alexa) as if nothing happened. If an old signed preloader for the
+A power-up without step 2 boots stock Fire OS (Alexa) as if nothing happened. Once running, the Link reboots by
+itself through kexec, without the bootloader. If an old signed preloader for the
 Link ever turns up, the same image could be booted persistently, as TECHO5 does on the Dot 3. Details:
 [docs/boot-chain.md](docs/boot-chain.md).
 
@@ -74,11 +79,12 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 
 ```
  Music Assistant ──Sendspin (WebSocket, Noise-encrypted)──▶ sendspin-link ──ALSA PCM0──▶ CS42526 DACs ──▶ RCA out
-        ▲                                                      │    ▲                                  headphones
-        │                                                      │    └──ALSA PCM2◀── CS8422 (SRC, input select)
+        ▲                                                      │    ▲               └─▶ CS8406 ──▶  headphones
+        │                                                      │    │                   optical/coax out
+        │                                                      │    └──ALSA PCM1◀── CS8422 (SRC, input select)
         └──────── Live Input (source@v1, FLAC 48 kHz) ◀────────┘                       ▲     ▲      ▲
                                                                                     RCA in  optical coax
- knob, button ──evdev──▶ sendspin-link ──▶ volume, play/pause      LED ring ◀── sysfs (AW9120)
+ knob, button, plugs ──evdev──▶ sendspin-link ──▶ volume, play/pause    LED ring ◀── sysfs (AW9120)
 
  Home Assistant ──ESPHome native API (Noise)──▶ sendspin-link ◀──HTTP── browser (settings page)
         └── hands the Sendspin pairing token to Music Assistant, which pairs by itself
@@ -86,28 +92,31 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 
 - **sendspin-link** ([docs/daemon.md](docs/daemon.md)): one C++ daemon on the official
   [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) library (player, source and controller roles), talking
-  only to the kernel: raw ALSA ioctls for output, capture and the mixer, sysfs for the LEDs and plug detects, evdev
-  for the knob and button, its own small mDNS responder (`_sendspin._tcp` and `_esphomelib._tcp`). It also serves
+  only to the kernel: raw ALSA ioctls for output, capture and the mixer, sysfs for the LEDs, evdev for the knob,
+  the button and the plug switches, its own small mDNS responder (`_sendspin._tcp` and `_esphomelib._tcp`). It also serves
   the settings page and the ESPHome API itself. One static binary.
 - **Settings** ([docs/settings.md](docs/settings.md)): the page, its files on userdata, the network's
   try-then-confirm changes, the password, the JSON API.
 - **Home Assistant** ([docs/home-assistant.md](docs/home-assistant.md)): the ESPHome device, its entities, the
   encryption key Home Assistant sets, Music Assistant's pairing through it.
-- **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script that does what
-  Android's init used to (the watchdog, device nodes, the network), Dropbear for SSH.
-- **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): the preloader patcher, the entry trampoline, stage0 and
-  the image builder, all working from your own Link's dumps; nothing of Amazon's is in this repository.
-- **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, PCM devices, mixer controls, input
-  selection, LED layout, the knob, kernel quirks.
+- **The kernel** ([docs/kernel.md](docs/kernel.md)): Linux 6.18 LTS with patches for the Link (device tree, audio
+  front end and codecs, LEDs, Wi-Fi, thermal), its initramfs and the boot image builder.
+- **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script (the watchdog, the
+  network), the kexec reboot, Dropbear for SSH.
+- **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): the preloader patcher and the entry trampoline, working
+  from your own Link's dumps; nothing of Amazon's is in this repository.
+- **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, the sound card's wiring, input
+  selection, LED layout, the knob.
 - **Findings** ([docs/findings.md](docs/findings.md)): what was learned, including the dead ends.
 
 ## Using it
 
 Day to day, once installed:
 
-- **Every boot**: both cables out, hold the action button, power up, release after about a second, run your BROM
-  step. The knob ring shows a comet while Linux starts, then "ready" (the ring fills, flashes and fades), then two
-  pulses when Music Assistant connects.
+- **After a power cut**: both cables out, hold the action button, power up, release after about a second, run your
+  BROM step. The action button pulses blue while the kernel starts, then the knob ring shows "ready" (it fills,
+  flashes and fades), then two pulses when Music Assistant connects. Reboots (from SSH or the settings page) need
+  none of this.
 - **In Home Assistant** add the discovered "Echo Link" (Settings, Devices & services). Music Assistant then pairs
   with the player by itself, and the Link's settings and status are entities. See
   [docs/home-assistant.md](docs/home-assistant.md).
@@ -121,13 +130,13 @@ Day to day, once installed:
   confirmed), a password.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
-- **SSH**: `ssh root@echo-link.local` with the key you built in. Restart the daemon with `killall sendspin-link`
-  rather than rebooting (a reboot comes back as Fire OS).
+- **SSH**: `ssh root@echo-link.local` with the key you built in. `killall sendspin-link` restarts the daemon,
+  `reboot` the Link.
 
 Installing from scratch: [docs/install.md](docs/install.md). In short: back up the eMMC; build the patched
-preloader, the trampoline, stage0 and the `swdl` image from your own dumps; build the daemon and the Alpine root;
-write `swdl` from the unlocked fastboot; put the root on userdata; boot; add it in Home Assistant (Music Assistant
-pairs through it), or pair by hand with `tools/ma-pair.py`.
+preloader and the trampoline from your own dumps; build the kernel image, the daemon and the Alpine root; write the
+image to `swdl` from the unlocked fastboot; boot it and put the root on userdata; add the Link in Home Assistant
+(Music Assistant pairs through it), or pair by hand with `tools/ma-pair.py`.
 
 ## Building
 
@@ -143,15 +152,16 @@ ZIG=/path/to/zig cmake --build build-link
 # the Alpine root (downloads Alpine's minirootfs and packages, checks their hashes and signatures)
 sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 
+# the kernel and its boot image (aarch64-linux-gnu-gcc; downloads and checks Linux, busybox, e2fsprogs, kexec-tools)
+cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./mkfull.sh && cd ..
+                                                    # -> kernel/out/boot-mainline-full.img
+
 # the boot pieces, from your Link's backup
 python3 boot/patch_preloader.py boot0.bin lk_b.bin preloader-patched.bin      # needs keystone-engine
 python3 boot/build_tramp.py tramp.bin
-$NDK_R21E/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang -static -Os -o init boot/stage0/init.c
-python3 boot/stage0/build_bootimg.py --stock boot_b.bin --init init --out swdl.img
 ```
 
-There are also an Android build of the daemon (the Fire OS rescue mode, NDK r27c) and a PC build with stand-ins
-for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.md#building). The PC build also runs
+There is also a PC build of the daemon with stand-ins for protocol tests against a real Music Assistant: [docs/daemon.md](docs/daemon.md#building). The PC build also runs
 the settings page (port 8080) and the ESPHome API test:
 
 ```sh
@@ -163,18 +173,18 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 
 ```
 src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
-                        volume, inputs, LEDs, knob/button), settings (the settings files), web_ui + web_page.h
-                        (the settings page), esphome_api (Home Assistant), mdns_responder (Linux), mdns_android
-                        + opensl_output (Fire OS), latency_probe (-L), host_audio.h (PC stand-ins)
+                        volume, inputs, LEDs, knob/button/plugs), settings (the settings files), web_ui +
+                        web_page.h (the settings page), esphome_api (Home Assistant), mdns_responder,
+                        latency_probe (-L), host_audio.h (PC stand-ins)
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
+kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
+                        mkboot.py (the swdl image), kexec-into.sh (test a kernel without rebooting), tools/
 linux/build-rootfs.sh   builds the Alpine root
-linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), the daemon's run script
-linux/regpeek/          a diagnostic kernel module (GPL-2.0): read/write one physical register
+linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-kexec-load, the
+                        reboot wrapper, the daemon's run script
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
-boot/stage0/            the ramdisk's /init and the swdl image builder
-boot/sepolicy-dev.rules the Fire OS rescue mode's SELinux rules (magiskpolicy)
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tests/                  esphome_api_test.py: the ESPHome API against aioesphomeapi
 docs/                   everything found
@@ -183,8 +193,9 @@ docs/                   everything found
 ## Not affiliated, no warranty
 
 Amazon, Echo, Echo Link, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates; this project is
-not endorsed by or affiliated with Amazon. It contains no Amazon software: the kernel and bootloaders come from
-your own device's backup and are only modified in memory. Use at your own risk.
+not endorsed by or affiliated with Amazon. It contains no Amazon software: the bootloaders come from your own
+device's backup and are only modified in memory, the Wi-Fi firmware is copied on the device from its own system
+partition, and the drivers ported from Amazon's GPL kernel source are GPL-2.0. Use at your own risk.
 
 ## Credits
 
@@ -192,14 +203,16 @@ your own device's backup and are only modified in memory. Use at your own risk.
   [Music Assistant](https://github.com/music-assistant), for the protocol, the library and the server.
 - R0rt1z2, for the MediaTek BROM work and the Echo unlocks this builds on (kamakiri, amonet, kaeru).
 - [TECHO5](https://github.com/HuskerMinion/techo5) and [techo5-dot](https://github.com/HuskerMinion/techo5-dot),
-  whose Alpine-on-stock-kernel design for the Echo Dot 3 confirmed the approach and saved several dead ends.
-- [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist), for the Echo reverse-engineering groundwork and
-  the Fire OS root-boot conventions; its hassmic's ESPHome API code, which `src/esphome_api.cpp` ports.
+  whose Alpine-on-Echo design for the Echo Dot 3 confirmed the approach and saved several dead ends.
+- [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) and [pinna](https://github.com/elsbrock/pinna),
+  for the MT8516 audio front end, clock and Wi-Fi ports to mainline that the kernel builds on.
+- [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist), for the Echo reverse-engineering groundwork;
+  its hassmic's ESPHome API code, which `src/esphome_api.cpp` ports.
 - [Alpine Linux](https://alpinelinux.org/), [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html),
   [zig](https://ziglang.org/), [Ghidra](https://ghidra-sre.org/), [Capstone](https://www.capstone-engine.org/) and
   [Keystone](https://www.keystone-engine.org/).
 
 ## License
 
-MIT for this project's own code ([LICENSE](LICENSE)); `linux/regpeek` is GPL-2.0 (a Linux kernel module).
+MIT for this project's own code ([LICENSE](LICENSE)); `kernel/` (patches, device tree, configuration) is GPL-2.0.
 Third-party components keep their licenses: [THIRD-PARTY.md](THIRD-PARTY.md).

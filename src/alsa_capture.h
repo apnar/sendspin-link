@@ -1,10 +1,8 @@
 // sendspin-link: line-in capture for the source role, straight from ALSA.
 //
-// Not through Android's AudioRecord: on the Echo Link the audio policy maps no recording source to its Line In
-// (attached, but "getDeviceForInputSource() no default device" for every source AudioRecord can name, 2026-12-09);
-// stock Fire OS reaches it through Amazon's own routing in the Java framework.  The kernel side is plain: the
-// selected input (CS8422: the CS42526's ADC = the RCA jacks, or S/PDIF RX0/RX1) arrives on card 0's PCM device 2
-// (MultiMedia1_Capture), 48 kHz stereo; a radio on the RCA input measured -19 dBFS RMS there with tinycap.
+// The selected input (CS8422: the CS42526's ADC = the RCA jacks, or S/PDIF RX0/RX1, through its sample rate
+// converter) arrives on the "echo-link" card's "Line In Capture" PCM (sendspin-link-run finds its device number),
+// 48 kHz stereo; a radio on the RCA input measures about -19 dBFS RMS there.
 //
 // Raw ioctls on /dev/snd/pcmC<card>D<device>c (the kernel's own interface: no tinyalsa needed), a reader thread,
 // 20 ms periods.  It runs whenever capture is enabled, not only while the server streams: its RMS level drives

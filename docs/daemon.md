@@ -8,8 +8,8 @@ submodule), with three of its roles:
   Source* plugin turns it into a **Live Input** that plays on any player or group;
 - **controller**: the action button plays and pauses.
 
-Three builds (`SL_TARGET`): `link` (Linux on the Link: one static armv7 musl binary), `android` (the Fire OS rescue
-mode), `host` (a PC, with stand-ins for the hardware, for protocol tests against a real server).
+Two builds (`SL_TARGET`): `link` (Linux on the Link: one static armv7 musl binary) and `host` (a PC, with stand-ins
+for the hardware, for protocol tests against a real server).
 
 ## Options
 
@@ -19,10 +19,10 @@ sendspin-link [options]
   -d DIR        state folder: identity, pairing, volume (default /data/local/sendspin-link)
   -s URL        also dial this server (ws://host:port/sendspin)
   -p PORT       our WebSocket port (default 8928)
-  -o OUTPUT     alsa (default: straight to the DACs, the stream's own rate) or opensl (Android's AudioFlinger)
-  -l MS         output latency below the output, ms (default 0.3 for alsa: the DAC's share of the measured round
-                trip; 80 for opensl)
-  -c DEVICE     line-in capture: ALSA PCM device on card 0 (default 2); -1 = no source role
+  -o OUTPUT     alsa (the only one: straight to the DACs, the stream's own rate)
+  -l MS         output latency below the output, ms (default 0.3: the DAC's share of the measured round trip)
+  -c DEVICE     line-in capture: ALSA PCM device on card 0 (the run script passes the "Line In Capture"
+                device's number); -1 = no source role
   -i INPUT      auto (default: optical or coax while plugged, else RCA), rca, optical or coax
   -t DBFS       signal-present threshold (default -50)
   -k STEP       volume points per knob step (default 2)
@@ -40,13 +40,13 @@ wins over them. The settings, the page and its API: [settings.md](settings.md).
 
 ## Output (`alsa_output.cpp`)
 
-Straight to card 0 PCM 0, the TDM link into the CS42526's DACs, where Amazon's HAL plays too:
+Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs and the CS8406:
 
-- **at the stream's own rate**: the player advertises FLAC at 48, 44.1, 96 and 88.2 kHz, 24 and 16 bit (and PCM
-  48 kHz/16). Music Assistant sends the source's own format when it can (a CD-quality library arrives as 44.1 kHz,
-  and plays at 44.1 kHz): nothing is resampled;
-- 16, 24 (packed) or 32-bit in, S24_LE out, the stereo pair on all three DAC pairs;
-- 10 ms periods, 40 ms in the DMA buffer (the HAL's own buffer was 32 ms); silence between streams keeps the clock
+- **at the stream's own rate**: the player advertises FLAC at 48 and 44.1 kHz, 24 and 16 bit (and PCM 48 kHz/16):
+  the card runs the codecs in single-speed mode (32–48 kHz). Music Assistant sends the source's own format when it
+  can (a CD-quality library arrives as 44.1 kHz, and plays at 44.1 kHz) and resamples hi-res sources to 48 kHz;
+- 16, 24 (packed) or 32-bit in, S24_LE out, the stereo pair on all three data lines (RCA, headphones and S/PDIF);
+- 10 ms periods, 40 ms in the DMA buffer; silence between streams keeps the clock
   running; a format change plays out what was taken, then reopens;
 - **timed by the driver**: after each period, what ALSA still holds ahead of its last real frame
   (`SNDRV_PCM_IOCTL_DELAY`) is when that frame leaves, plus `-l` for the DAC itself. Frames dropped at a stream
@@ -57,29 +57,32 @@ starts every run at 0 and reports that to the server, which would otherwise take
 
 ## Line input (`alsa_capture.cpp`)
 
-Card 0 PCM 2 (the CS8422's SRC output, 48 kHz stereo), read with raw ALSA ioctls in 20 ms periods. Android's
-audio policy maps no recording source to the Link's line input (stock Fire OS reaches it through Amazon's own
-routing in Java), so capture never went through Android, even in the Fire OS mode. Each period is stamped with
+The card's "Line In Capture" PCM (the CS8422's SRC output, 48 kHz stereo), read with raw ALSA ioctls in 20 ms
+periods. Each period is stamped with
 its capture time from the driver's delay, less 1.445 ms for the ADC and the SRC. The RMS level drives the
 signal-present report (100 ms above the threshold = present; below it for the silence setting, 3 s by default =
 absent), which Music Assistant's plugin can use to
 start the Live Input on its own.
 
-The input is chosen by the CS8422 (`-i`; `auto` follows the plug detects every second).
+The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every second).
 
 ## Discovery
 
-- Linux: a small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`) and
+- A small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`) and
   the host's A record, announced at start and when the address changes, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
-- **After a lost connection** the Linux build withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
+- **After a lost connection** the daemon withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
   and announces it again: 5 s after the drop, then 1, 2 and 5 minutes apart, and every 5 minutes until a server is
   back. Music Assistant (aiosendspin) treats a connection that dropped with no goodbye and no playback as a finished
   session: it does not redial, and ignores mDNS updates for the same service until the service is removed and added
   again. Cut off from Music Assistant for 15 minutes, the Link was never dialled again; with the cycle, Music
   Assistant was back 46 s after the network was. An unpair in Music Assistant still holds (that block outlives a
   removal).
-- Fire OS: Android's `mdnsd` through `libmdnssd.so` (`mdns_android.cpp`).
+- **The same after a restart**: a start with no server after 20 s runs the same cycle. Music Assistant blocks the
+  Link after a reboot, a crash or a power cut too: it sees the old connection end with code 1006 (sendspin-cpp's stop
+  closes its server's sockets without a WebSocket close frame) and ignores the new announcement. After a kexec reboot
+  Music Assistant is back about 35 s after the Link (20 s, then the 15 s withdrawal); after a plain daemon restart it
+  dials within seconds.
 - `-s` dials a known server as well. sendspin-cpp also dials back the last server it played for.
 
 ## Pairing with Music Assistant
@@ -108,7 +111,7 @@ Notes on Music Assistant 2.10's Sendspin Source plugin, as seen:
 
 ## LEDs and controls (`link_hw.cpp`)
 
-- The boot animation (a comet round the ring, the button breathing teal) is stage0's; the daemon ends it.
+- While the kernel starts, the LED driver pulses the action button blue (it does so at probe).
 - "ready" at start: the ring fills clockwise, flashes, fades, then shows the volume.
 - "connected": two pulses once a server session is up and its clock synced (after "ready" if it comes during it).
 - The volume: a bar filling clockwise from 7 o'clock to 5 o'clock, the last LED dimmed by the remainder, for 2 s
@@ -135,14 +138,7 @@ ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain
 ZIG=/path/to/zig cmake --build build-link
 $ZIG objcopy --strip-all build-link/sendspin-link build-link/sendspin-link.stripped
 
-# Fire OS (rescue mode): Android NDK r27c (C++20), armv7, API 24
-cmake -S . -B build-android -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
-    -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-android
-
 # A PC (stand-ins: a simulated output clock, a 440 Hz tone as the line in)
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host
 ```
 
-On Android, noise-c is built without `_FORTIFY_SOURCE`: its `noise_pattern_expand()` passes `memchr` a length
-longer than the pattern table (it stops at the end token first), and bionic's FORTIFY aborts on the length alone.

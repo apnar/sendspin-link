@@ -1,12 +1,12 @@
-// sendspin-link: a Sendspin player and line-in source for the Amazon Echo Link (Android 7.1 / MT8516), on
-// sendspin-cpp, with nothing of Amazon's framework running.
+// sendspin-link: a Sendspin player and line-in source for the Amazon Echo Link (MT8516), on sendspin-cpp, under
+// Linux (the mainline kernel, an Alpine userspace).
 //
 // Player role: decoded audio straight to ALSA at the stream's own rate (alsa_output), the CS42526's hardware
-// volume (link_hw); -o opensl plays through AudioFlinger instead.  Source role: the selected input (RCA, optical,
+// volume (link_hw).  Source role: the selected input (RCA, optical,
 // coax: link_hw) captured straight from ALSA (alsa_capture) and streamed to the server, Music Assistant's Sendspin
 // Source plugin turning it into a Live Input; the input's level drives the signal-present report.  Controller
 // role: the action button plays and pauses; the knob sets this player's volume, shown on the white LEDs.
-// Discovery: _sendspin._tcp through Android's mdnsd (mdns_android), so the server dials our WebSocket; -s dials a
+// Discovery: _sendspin._tcp through our own mDNS responder (mdns_responder), so the server dials our WebSocket; -s dials a
 // known server as well.  Settings: settings.conf in the state folder and, on Linux, network.conf, both
 // changed through the settings page the daemon serves itself (web_ui; docs/settings.md).  Home Assistant: an ESPHome
 // device (esphome_api; docs/home-assistant.md), through which Music Assistant pairs by itself.
@@ -19,17 +19,14 @@
 #include "esphome_api.h"
 #include "settings.h"
 #include "web_ui.h"
-// Targets (CMake SL_TARGET): android (the tethered Fire OS boot: SL_LINK_HW + __ANDROID__), link (Linux on the Link:
-// SL_LINK_HW, a static musl build), host (a PC: stand-ins for protocol tests against a real server)
+// Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for
+// protocol tests against a real server)
 #ifdef SL_LINK_HW
 #include "alsa_capture.h"
 #include "alsa_output.h"
 #include "link_hw.h"
 #endif
-#ifdef __ANDROID__
-#include "mdns_android.h"
-#include "opensl_output.h"
-#elif defined(SL_LINK_HW)
+#ifdef SL_LINK_HW
 #include "mdns_responder.h"
 #else
 #include "host_audio.h"
@@ -70,8 +67,8 @@ using namespace sendspin;
 static std::atomic<bool> g_quit{false};
 static void on_signal(int) { g_quit.store(true); }
 
-// Linux on the Link (not the tethered Fire OS boot, not a PC): the network is ours to set, init respawns us
-#if defined(SL_LINK_HW) && !defined(__ANDROID__)
+// Linux on the Link (not a PC): the network is ours to set, init respawns us
+#ifdef SL_LINK_HW
 #define SL_LINUX 1
 #endif
 
@@ -280,7 +277,7 @@ static float soc_temp() {
     return ok ? static_cast<float>(mc) / 1000.0f : NAN;
 }
 // The CPU, its supply and the thermal limits (mainline kernel), for the settings page's System panel: read-only,
-// straight from sysfs when the page asks.  "" where there is no cpufreq (Amazon's kernel, the PC build).
+// straight from sysfs when the page asks.  "" where there is no cpufreq (the PC build).
 static long sysfs_long(const std::string& path) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) return -1;
@@ -560,9 +557,9 @@ static void usage(const char* p) {
             "  -d DIR        state folder: identity and pairing (default /data/local/sendspin-link)\n"
             "  -s URL        also dial this server (ws://host:port/sendspin)\n"
             "  -p PORT       our WebSocket port (default %u)\n"
-            "  -o OUTPUT     alsa (default: straight to the DACs, the stream's own rate) or opensl (AudioFlinger)\n"
+            "  -o OUTPUT     alsa (the only one: straight to the DACs, the stream's own rate)\n"
             "  -l MS         output latency below the output, ms (default 0.3 for alsa: the DAC's share of the measured\n"
-            "                round trip, -L; 80 for opensl)\n"
+            "                round trip, -L)\n"
             "  -c DEVICE     line-in capture: ALSA PCM device on card 0 (default 2, the Link's MultiMedia1_Capture);\n"
             "                -1 = no source role\n"
             "  -i INPUT      auto (default: optical or coax when plugged, else RCA), rca, optical or coax\n"
@@ -610,13 +607,13 @@ int main(int argc, char** argv) {
             default: usage(argv[0]); return c == 'h' ? 0 : 2;
         }
     }
-    if (output != "alsa" && output != "opensl") { usage(argv[0]); return 2; }
+    if (output != "alsa") { usage(argv[0]); return 2; }
     (void)mdns_host;     // the Linux build's
     // alsa: the DAC's own delay below the DMA.  Measured on the Link (sendspin-link -L, line out wired to line in,
     // 2026-12-09): 1.745 ms round trip beyond the driver's figures, the DAC, the ADC and the CS8422's SRC together;
     // 0.3 ms of it taken as the DAC's (a delta-sigma DAC's filter: tenths of a millisecond), the rest the capture's
     // (alsa_capture.h CAPTURE_LATENCY_US).  An estimate of the split, not a measurement of it
-    if (latency_ms < 0) latency_ms = output == "alsa" ? 0.3 : 80;
+    if (latency_ms < 0) latency_ms = 0.3;
 #ifdef SL_LINK_HW
     if (probe) return latency_probe(verbose);
 #else
@@ -663,13 +660,15 @@ int main(int argc, char** argv) {
 
     PlayerRoleConfig pc;
 #ifdef SL_LINK_HW
-    if (output == "alsa") {
-        // The DACs take the stream's own rate: no resampling of a CD's 44.1 kHz, hi-res up to 96 kHz, 24 bits
-        for (uint32_t rate : {48000u, 44100u, 96000u, 88200u})
+    {
+        // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  The sound card runs the
+        // codecs in single-speed mode (32-48 kHz: the CS8406's and CS8422's rates), so nothing above 48 kHz is
+        // offered; Music Assistant resamples hi-res sources
+        for (uint32_t rate : {48000u, 44100u})
             for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, rate, bits});
         pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
-    } else
-#endif
+    }
+#else
     {
         pc.audio_formats = {
             {SendspinCodecFormat::FLAC, 2, 48000, 16},
@@ -679,6 +678,7 @@ int main(int argc, char** argv) {
             {SendspinCodecFormat::PCM, 2, 48000, 16},
         };
     }
+#endif
     auto& player = client.add_player(std::move(pc));
     auto played = [&player](uint32_t frames, int64_t finish_us) { player.notify_audio_played(frames, finish_us); };
     Player player_listener;
@@ -696,30 +696,13 @@ int main(int argc, char** argv) {
     };
     apply_hw(cfg);
     hw.poll_input();
-    std::unique_ptr<AlsaOutput> alsa;
-#ifdef __ANDROID__
-    std::unique_ptr<OpenSLOutput> sl;
-#endif
-    if (output == "alsa") {
-        alsa = std::make_unique<AlsaOutput>(static_cast<int64_t>(latency_ms * 1000), played);
-        player_listener.out = {[&](uint32_t r, uint8_t c, uint8_t b) { return alsa->configure(r, c, b); },
-                               [&](const uint8_t* d, size_t n, uint32_t t) { return alsa->write(d, n, t); },
-                               [&] { alsa->clear(); }};
-        player_listener.volume = [&hw](uint8_t v, bool m) { hw.set_volume(v, m); };
-    } else {
-#ifdef __ANDROID__
-        sl = std::make_unique<OpenSLOutput>(static_cast<int64_t>(latency_ms * 1000), played);
-        player_listener.out = {[&](uint32_t r, uint8_t c, uint8_t b) { return sl->configure(r, c, b); },
-                               [&](const uint8_t* d, size_t n, uint32_t t) { return sl->write(d, n, t); },
-                               [&] { sl->clear(); }};
-        player_listener.volume = [&](uint8_t v, bool m) { sl->set_volume(v); sl->set_muted(m); hw.set_volume(100, false); };
+    auto alsa = std::make_unique<AlsaOutput>(static_cast<int64_t>(latency_ms * 1000), played);
+    player_listener.out = {[&](uint32_t r, uint8_t c, uint8_t b) { return alsa->configure(r, c, b); },
+                           [&](const uint8_t* d, size_t n, uint32_t t) { return alsa->write(d, n, t); },
+                           [&] { alsa->clear(); }};
+    player_listener.volume = [&hw](uint8_t v, bool m) { hw.set_volume(v, m); };
 #else
-        fprintf(stderr, "output: opensl only on Android\n");
-        return 2;
-#endif
-    }
-#else
-    OpenSLOutput host_out(static_cast<int64_t>(latency_ms * 1000), played);
+    HostOutput host_out(static_cast<int64_t>(latency_ms * 1000), played);
     player_listener.out = {[&](uint32_t r, uint8_t c, uint8_t b) { return host_out.configure(r, c, b); },
                            [&](const uint8_t* d, size_t n, uint32_t t) { return host_out.write(d, n, t); },
                            [&] { host_out.clear(); }};
@@ -763,13 +746,7 @@ int main(int argc, char** argv) {
         if (fd >= 0) { (void)!::write(fd, tok->data(), tok->size()); (void)!::write(fd, "\n", 1); ::close(fd); }
         fprintf(stderr, "pairing token in %s\n", path.c_str());
     }
-#ifdef __ANDROID__
-    std::unique_ptr<MdnsAndroid> announce;
-    if (mdns) {
-        announce = std::make_unique<MdnsAndroid>(name, static_cast<uint16_t>(port), "/sendspin");
-        announce->start();
-    }
-#elif defined(SL_LINK_HW)
+#ifdef SL_LINK_HW
     std::unique_ptr<MdnsResponder> announce;
     if (mdns) {
         announce = std::make_unique<MdnsResponder>(name, mdns_host, static_cast<uint16_t>(port), "/sendspin");
@@ -940,7 +917,7 @@ int main(int argc, char** argv) {
         if (first || stepped)
             fprintf(stderr, "clock: from Home Assistant%s (it was %+.1f s off)%s\n", stepped ? ", set" : "", -diff,
                     first ? "; ntpd stopped" : "");
-        // (no hwclock: Amazon's kernel registers no RTC device; at boot the clock starts wherever lk left it)
+        // (no hwclock: the Link has no RTC device the kernel can use; at boot the clock starts wherever lk left it)
         if (tz_rule_ok(tz)) {
             std::lock_guard<std::mutex> l(time_mu);
             if (tz != tz_now) {
@@ -1409,17 +1386,18 @@ int main(int argc, char** argv) {
         // the Sendspin service is withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and
         // every 5 min after that.  An unpair in Music Assistant stays: its block outlives a removal.  (2026-12-10:
         // with the Link cut off from MA for 15 min, MA never came back until this)
+        // The same holds across a restart of the daemon or the Link (a crash, a power cut, a kexec reboot: MA saw the
+        // old connection drop with code 1006 and ignored the new announcement), so a start with no server after 20 s
+        // runs the same cycle.  On a normal start MA dials within seconds of the first announcement.
         if (announce) {
             auto now = std::chrono::steady_clock::now();
             if (client.is_connected()) {
                 ever_connected = true;
                 lost_since = {};
                 cycles = 0;
-            } else if (!ever_connected) {
-                // at start Music Assistant dials on the first announcement (or finds the Link on its own start)
             } else if (lost_since == std::chrono::steady_clock::time_point{}) {
                 lost_since = now;
-                next_cycle = now + std::chrono::seconds(5);
+                next_cycle = now + std::chrono::seconds(ever_connected ? 5 : 20);
             } else if (now >= next_cycle) {
                 static constexpr int GAP_S[] = {60, 120, 300};
                 announce->cycle(0);
@@ -1474,9 +1452,6 @@ int main(int argc, char** argv) {
     client.stop();
 #ifdef SL_LINK_HW
     if (alsa) alsa->close();
-#ifdef __ANDROID__
-    if (sl) sl->close();
-#endif
     hw.leds_off();
 #else
     host_out.close();

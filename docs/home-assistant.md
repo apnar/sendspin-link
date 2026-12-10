@@ -107,8 +107,6 @@ the keyed connection, and falls back to NTP when Home Assistant has been away fo
   happen until Music Assistant restarts. A new Link, or one Music Assistant never unpaired, pairs at once.
 - **Two Links.** The node names differ (the MAC), but both default to the host name `echo-link`; give each its own on
   the settings page so `<host>.local` stays unique.
-- **The Fire OS rescue mode** runs the API too, but does not announce it (its mDNS goes through Android's mdnsd);
-  Home Assistant reaches it only if added by address.
 - The daemon's `-e PORT` moves the API (default 6053), `-e 0` turns it off.
 
 ## Testing

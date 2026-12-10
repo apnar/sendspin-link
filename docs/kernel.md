@@ -1,0 +1,116 @@
+# The kernel
+
+The Link runs mainline Linux **6.18 (LTS)**, built from kernel.org's source with the patches in
+[`kernel/patches/`](../kernel/patches), the Link's device tree [`kernel/dts/mt8167-echo-link.dts`](../kernel/dts) and
+the configuration fragment [`kernel/config/link.config`](../kernel/config). The boot image it goes into, and how lk
+starts it, is in [boot-chain.md](boot-chain.md).
+
+## What works
+
+| Area | State |
+|---|---|
+| Boot (lk → 6.18 from the swdl partition), eMMC, Ethernet, USB gadget console, watchdog, 4 CPUs, 32-bit Alpine root | works |
+| Analog out: RCA (CS42526 AOUT1), headphones (AOUT2) | works, 44.1 and 48 kHz, 16/24 bit |
+| Analog line in (CS42526 ADC → CS8422 SDIN → sample rate converter → I2S input) | works, noise floor about −93 dBFS |
+| S/PDIF out (CS8406: optical and coax) | works |
+| S/PDIF in (CS8422 RX0 optical, RX1 coax) | works: a tone comes back at the level sent, THD+N −117 dB after the SRC |
+| Plug switches: optical and coax inputs, headphone jack | work (gpio-keys switches) |
+| LEDs (AW9120), knob (rotary encoder), action button | work |
+| CPU supply (RT5738), frequency scaling 598 MHz–1.3 GHz, thermal sensors and throttling | work |
+| Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF) | works |
+| Software reboot through kexec (back into this image, not the bootloader) | works, about 10–15 s |
+| userdata checked with e2fsck at every boot | works |
+
+## The patches
+
+| Patch | What |
+|---|---|
+| 0001 | `mtk_star_emac`: the Link's RMII TX timing |
+| 0002 | `clk-mt8167`: keep the PLLs lk left running |
+| 0003 | `u_serial`: a larger console buffer for the USB gadget console |
+| 1001, 1002 | from [pinna](https://github.com/elsbrock/pinna): every MT8516 clock reachable, the AFE node and infracfg resets in the dtsi |
+| 2001 | the codecs: CS42526 (DACs, ADC), CS8422 (S/PDIF receiver and sample rate converter), CS8406 (S/PDIF transmitter), from Amazon's GPL source for the Link |
+| 3001 | the MT8516 audio front end (lidar-mainline via pinna) with the Link's TDM output on the HDMI memory interface, and the Link's sound card |
+| 4001 | the AW9120 LED driver, with the sysfs interface of Amazon's (`echoux`, `brightness`) and the bootloader's colour calibration |
+| 5001, 5002 | MediaTek's gen4 MT7668 Wi-Fi driver as [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) ported it, built here (from pinna) |
+| 5003 | `clk-mt8167`: the infracfg reset controller (the SDIO host's probe waited for it forever) |
+| 5004 | the Wi-Fi driver's WPA3 (SAE) path, switched on and ported to 6.18 |
+| 6001 | the RT5738 CPU regulator as an RT5739 (from pinna) |
+| 6002 | thermal: MT8516/MT8167 data for `auxadc_thermal` |
+
+## Building
+
+```sh
+kernel/fetch.sh     # kernel source, Alpine's aarch64 busybox and e2fsck, kexec-tools: downloaded and checked
+kernel/build.sh     # Image.gz, the DTB and the Wi-Fi module (needs aarch64-linux-gnu-gcc)
+STOCK_BOOT=boot_b.img kernel/mkfull.sh    # the boot image: out/boot-mainline-full.img
+```
+
+`STOCK_BOOT` is your Link's own stock boot image (`boot_a` or `boot_b`, as dumped): its header is the template lk
+expects. Nothing of its kernel or ramdisk goes into the new image.
+
+The boot image carries, besides the kernel and its DTB, an initramfs ([`kernel/initramfs/init`](../kernel/initramfs/init))
+with busybox, e2fsck, kexec and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module
+and kexec to `/data/sendspin-linux/mainline/` when they differ (so they always match the kernel that booted), and
+switches to the Alpine root in `/data/sendspin-linux/root` ([linux.md](linux.md)).
+
+Development: `kernel/kexec-into.sh [--dtb]` starts a freshly built kernel on a running Link through kexec (no
+bootloader, no button; `LINK=root@<address>`, `SSH_KEY=...`). `kernel/watch-mainline.sh` on the tether host captures
+the USB gadget's console. `kernel/tools/` has small register and I2C tools used while porting.
+`kernel/mkpatch.sh` regenerates a patch from the tree (`BASE=` for files an earlier patch creates).
+
+## Hardware notes
+
+### Audio
+
+The AFE's HDMI memory interface feeds a TDM output in I2S mode, two channels on each of three data lines:
+
+| Line | TDM channels | Feeds |
+|---|---|---|
+| DO1 | 1–2 | CS42526 AOUT1: the RCA outputs |
+| DO2 | 3–4 | CS42526 AOUT2 (headphones) and the CS8406 (optical and coax outputs) |
+| DO3 | 5–6 | CS42526 AOUT3 (no jack found) |
+
+A stereo stream therefore goes out as six channels, the pair copied onto every line (sendspin-link does this).
+
+- The TDM clocks run all the time (`mediatek,tdm-out-clk-always-on`): the CS42526's converters, and with them the
+  line-in, need MCLK, bit and frame clock whether anything plays or not, as on Fire OS. They change only when a
+  stream comes at another rate or slot width; the card mutes the CS42526 around that change. The line-in's sample
+  rate converter re-locks then: a rate-family change costs the line-in about 60 ms (to 44.1 kHz) or 0.4 s (to
+  48 kHz).
+- The card runs the codecs in single-speed mode: 32–48 kHz.
+- The CS42526's serial audio interface must stay clock master for the ADC data to come out.
+- The AFE stops all its DMA at probe and at shutdown: kexec does not, and a capture running into the jump writes
+  into the new kernel's memory.
+
+### Power
+
+- The Link has no MediaTek PMIC: its device tree leaves the PMIC wrapper disabled. The CPU supply is a Richtek
+  RT5738 on I2C1 (0x57), the rest fixed rails. Its VSEL pin (GPIO3) is driven low; the driver works on VSEL0.
+- Headphone detection is a plain GPIO (14, low when plugged), not the PMIC's ACCDET.
+- Thermal: three sensors on AUXADC channel 11, calibrated from eFuse 0x180–0x188 with the conversion of Amazon's
+  driver. The CPUs slow down from 85 °C; the kernel switches the Link off at 115 °C.
+- I2C buses are numbered as the hardware: the CPU supply on i2c-1, the codecs and the LED driver on i2c-2.
+
+### Wi-Fi
+
+- The MT7668 sits on MSDC2, powered by GPIO35 (a fixed regulator, 500 ms start-up). Fire OS's device tree also
+  names GPIO24 as its power pin, but GPIO24 is the CS8406's reset.
+- The driver is a module (`wlan_mt76x8_sdio.ko`), loaded by link-net when Wi-Fi is wanted, never unloaded.
+- Its firmware is Amazon's (copied once from Fire OS's system partition, [linux.md](linux.md)).
+- The firmware scans no channel until the driver hears a regulatory change after it is ready (its notifier fires
+  once at load and is dropped then): link-net reloads `regulatory.db` and sets the configured country after loading.
+- The driver cannot change its MAC once up and otherwise uses a placeholder every unit shares: link-net hands it
+  the unit's own address (IDME `mac_addr`) through `wifi.cfg`.
+- WPA3: MediaTek's SAE path (cfg80211 auth/assoc with wpa_supplicant's SME) was in the driver but never enabled by
+  Amazon. Two vendor bugs were fixed on the way: `NL80211_WPA_VERSION_3` was unknown (an association request
+  without an AKM), and the station rebuilt the RSN element differently from wpa_supplicant's, which hostapd-based
+  access points reject after EAPOL-Key 2/4. The station now sends wpa_supplicant's element as it is.
+
+## Known limitations
+
+- No suspend support worth the name (the codecs lose their state); nothing on the Link suspends. `CONFIG_SUSPEND`
+  stays on because arm64 kexec needs CPU hotplug.
+- A software reboot reuses the running device tree until the next cold boot.
+- No real-time clock: the time comes from Home Assistant or NTP after boot.
+- A power cut needs the tethered boot again ([boot-chain.md](boot-chain.md)).

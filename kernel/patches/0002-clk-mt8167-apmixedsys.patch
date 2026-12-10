@@ -1,0 +1,16 @@
+--- a/drivers/clk/mediatek/clk-mt8167-apmixedsys.c
++++ b/drivers/clk/mediatek/clk-mt8167-apmixedsys.c
+@@ -58,10 +58,11 @@
+ static const struct mtk_pll_data plls[] = {
+ 	PLL(CLK_APMIXED_ARMPLL, "armpll", 0x0100, 0x0110, 0, 0,
+ 	    21, 0x0104, 24, 0, 0x0104, 0),
++	/* Echo Link: always on; the AHB/bus clocks hang off them and nothing else claims them in early bring-up */
+ 	PLL(CLK_APMIXED_MAINPLL, "mainpll", 0x0120, 0x0130, 0,
+-	    HAVE_RST_BAR, 21, 0x0124, 24, 0, 0x0124, 0),
++	    HAVE_RST_BAR | PLL_AO, 21, 0x0124, 24, 0, 0x0124, 0),
+ 	PLL(CLK_APMIXED_UNIVPLL, "univpll", 0x0140, 0x0150, 0x30000000,
+-	    HAVE_RST_BAR, 7, 0x0144, 24, 0, 0x0144, 0),
++	    HAVE_RST_BAR | PLL_AO, 7, 0x0144, 24, 0, 0x0144, 0),
+ 	PLL_B(CLK_APMIXED_MMPLL, "mmpll", 0x0160, 0x0170, 0, 0,
+ 	      21, 0x0164, 24, 0, 0x0164, 0, mmpll_div_table),
+ 	PLL(CLK_APMIXED_APLL1, "apll1", 0x0180, 0x0190, 0, 0,

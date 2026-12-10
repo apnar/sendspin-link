@@ -1,0 +1,12 @@
+--- a/drivers/net/ethernet/mediatek/mtk_star_emac.c
++++ b/drivers/net/ethernet/mediatek/mtk_star_emac.c
+@@ -1511,6 +1511,9 @@
+ 	case PHY_INTERFACE_MODE_RMII:
+ 		delay_val |= FIELD_PREP(MTK_STAR_BIT_INV_RX_CLK, priv->rx_inv);
+ 		delay_val |= FIELD_PREP(MTK_STAR_BIT_INV_TX_CLK, priv->tx_inv);
++		/* Echo Link: Amazon's driver sets TX skew 3 (TEST0 bits 13:8) "for 8081rna RMII timing issue" */
++		if (of_machine_is_compatible("amzn,sapphire"))
++			delay_val |= 3 << 8;
+ 		break;
+ 	default:
+ 		dev_err(dev, "This interface not supported\n");

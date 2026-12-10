@@ -1,24 +1,19 @@
 #!/bin/sh
-# sendspin-link under busybox init (respawned when it ends).  State: the same folder the tethered Fire OS boot uses
-# (identity, pairing, volume, log), so Music Assistant sees one player whichever system booted.
+# sendspin-link under busybox init (respawned when it ends).  State (identity, pairing, volume, log) in
+# /data/local/sendspin-link, where it has always been (the first Echo Link builds ran on Fire OS), so an update
+# keeps the player Music Assistant knows.
 S=/data/local/sendspin-link
 mkdir -p $S && chmod 700 $S
 # /run/sendspin-link.hold: paused (a measurement, maintenance): init's respawn waits here instead of starting it
 while [ -e /run/sendspin-link.hold ]; do sleep 1; done
-# No sound card (a kernel without the Link's audio drivers yet, such as the mainline port's first stages): idle
-# instead of a respawn loop
+# No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop
 [ -e /proc/asound/card0 ] || { sleep 60; exit 0; }
-# The boot animation (stage0's child) gets ~2 turns before the daemon takes the LEDs over with "ready": Linux is up
-# 1.3 s after the kernel, too soon to see it (2026-12-09).  Only at boot: a respawn is long past 3 s
-while [ "$(cut -d. -f1 /proc/uptime)" -lt 3 ]; do sleep 0.2; done
-pkill link-leds 2>/dev/null
 L=$S/log
 [ -f $L ] && [ $(stat -c %s $L) -gt 1048576 ] && mv $L $L.1
 echo "=== start (Linux) $(date)" >> $L
 # The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
 NAME="Echo Link" HOSTNAME=echo-link
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
-# The line-in's PCM device by name: Fire OS's card has it as device 2 (MultiMedia1_Capture), the mainline
-# kernel's as device 1 ("Line In Capture")
+# The line-in's PCM device, by its name on the "echo-link" card
 CAP=$(sed -n 's/^00-\([0-9]*\): Line In Capture.*/\1/p' /proc/asound/pcm | sed 's/^0*\([0-9]\)/\1/')
 exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S ${CAP:+-c $CAP} >> $L 2>&1

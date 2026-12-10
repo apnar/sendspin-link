@@ -24,16 +24,14 @@
 #   WIFI_PSK=<64 hex>                                         WPA2's key (PBKDF2 of the passphrase); empty: open
 #   WIFI_PASS=<hex>                                           the passphrase itself, hex: WPA3 (SAE) needs it; without
 #                                                             it only WPA2 is offered
-#   WIFI_COUNTRY=US                                           regulatory country (ISO 3166 alpha-2), mainline
-#                                                             kernel only; default US
+#   WIFI_COUNTRY=US                                           regulatory country (ISO 3166 alpha-2); default US
 #
-# Wi-Fi is the MT7668 on SDIO with Amazon's own out-of-tree driver (wlan_mt76x8_sdio, built for this kernel) and
-# firmware, from the system partition of the slot the Link booted.  Copied once to /data/sendspin-linux/wifi, so a
-# Fire OS update that rewrites the other slot cannot leave us with modules for another kernel build.  Loaded only
-# when Wi-Fi is wanted (or scanned for), never unloaded (Amazon's MT76x8 driver is not known to unload cleanly).
-# Stock Alpine wpa_supplicant 2.12 joins with it (WPA2-PSK, CCMP; 2026-12-09).  WPA3 (SAE, with PMF) works on the
-# mainline kernel's build of the driver (2026-12-10); with the passphrase known, a network is offered both ways and
-# wpa_supplicant takes the strongest the access point allows.
+# Wi-Fi is the MT7668 on SDIO with MediaTek's gen4 driver as lidar-mainline and pinna ported it (kernel/, built with
+# the kernel and carried in the boot image, whose initramfs copies it to /data/sendspin-linux/mainline/wifi).  Its
+# firmware is Amazon's (not ours to distribute): copied once from Fire OS's system partition, which the Link still
+# has, to /data/sendspin-linux/wifi/firmware.  Loaded only when Wi-Fi is wanted (or scanned for), never unloaded.
+# Alpine's wpa_supplicant joins with it: WPA2-PSK and WPA3 (SAE, with PMF); with the passphrase known a network is
+# offered both ways and wpa_supplicant takes the strongest the access point allows.
 # On the mainline kernel the driver is MediaTek's gen4 driver as lidar-mainline and pinna ported it, built with the
 # kernel (/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko), on the same firmware files.
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -62,25 +60,31 @@ wanted() {
     esac
 }
 
-# Amazon's driver and firmware, copied to userdata once
+# Amazon's firmware for the MT7668, copied to userdata once from Fire OS's system partition (the slot lk booted
+# Fire OS from last, else the other)
 wifi_files() {
-    if [ ! -s $W/wlan_mt76x8_sdio.ko ]; then
-        slot=$(sed -n 's/.*androidboot.slot_suffix=_\([ab]\).*/\1/p' /proc/cmdline)
-        [ "$slot" = a ] && dev=13 || dev=14
-        mkdir -p /run/android
-        mountpoint -q /run/android || mount -t ext4 -o ro,noatime /dev/mmcblk0p$dev /run/android ||
-            { echo "wifi: system_$slot not readable, no driver" >&2; return 1; }
+    [ -s $W/firmware/WIFI_RAM_CODE_MT7668.bin ] && return 0
+    slot=$(sed -n 's/.*androidboot.slot_suffix=_\([ab]\).*/\1/p' /proc/cmdline)
+    for s in ${slot:-b} $([ "$slot" = a ] && echo b || echo a); do
+        dev=$(grep -l "^PARTNAME=system_$s\$" /sys/class/block/*/uevent 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
+        [ -n "$dev" ] || continue
+        mkdir -p /run/fireos-system
+        mount -t ext4 -o ro,noatime /dev/$dev /run/fireos-system 2>/dev/null || continue
         rm -rf $W.tmp && mkdir -p $W.tmp/firmware
-        cp /run/android/system/lib/modules/wlan_mt76x8_sdio_prealloc.ko /run/android/system/lib/modules/wlan_mt76x8_sdio.ko $W.tmp/ &&
-            cp /run/android/system/vendor/firmware/*7668* /run/android/system/vendor/firmware/*76x8* \
-               /run/android/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
-        ok=$?
-        umount /run/android
-        [ $ok = 0 ] && [ -s $W.tmp/wlan_mt76x8_sdio.ko ] || { rm -rf $W.tmp; echo "wifi: driver files missing on system_$slot" >&2; return 1; }
-        echo "slot $slot" > $W.tmp/from
-        rm -rf $W && mv $W.tmp $W && sync
-        echo "wifi: driver and firmware copied from system_$slot"
-    fi
+        cp /run/fireos-system/system/vendor/firmware/*7668* /run/fireos-system/system/vendor/firmware/*76x8* \
+           /run/fireos-system/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
+        umount /run/fireos-system
+        if [ -s $W.tmp/firmware/WIFI_RAM_CODE_MT7668.bin ]; then
+            echo "system_$s" > $W.tmp/from
+            mkdir -p $W && rm -rf $W/firmware && mv $W.tmp/firmware $W/firmware && mv $W.tmp/from $W/from && rm -rf $W.tmp
+            sync
+            echo "wifi: firmware copied from Fire OS's system_$s"
+            return 0
+        fi
+        rm -rf $W.tmp
+    done
+    echo "wifi: no MT7668 firmware (Fire OS's system partition not readable, or without it)" >&2
+    return 1
 }
 
 # The Wi-Fi load failure mark: written whole (the watcher may read it at any moment), and its age in seconds
@@ -113,47 +117,30 @@ wifi_load() {
     wifi_files || return 1
     mkdir -p /lib/firmware
     for f in $W/firmware/*; do ln -sf "$f" /lib/firmware/; done
-    case "$(uname -r)" in
-    4.4.*)
-        # Amazon's own module; not in the first seconds after boot (techo5-dot waits until 15 s up on the same chip)
-        while [ "$(uptime_s)" -lt 15 ]; do sleep 1; done
-        insmod $W/wlan_mt76x8_sdio_prealloc.ko 2>/dev/null
-        insmod $W/wlan_mt76x8_sdio.ko || { echo "wifi: the driver would not load" >&2; return 1; }
-        ;;
-    *)
-        M=/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
-        [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
-        # this driver cannot change its address once up, and would use a placeholder shared by every unit: the
-        # unit's own (IDME mac_addr, as Fire OS uses) goes in through wifi.cfg
-        mac=$(idme mac_addr | tr A-F a-f | sed -n 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/p')
-        if [ -n "$mac" ]; then
-            { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > /run/wifi.cfg
-            ln -sf /run/wifi.cfg /lib/firmware/wifi.cfg
-        fi
-        insmod $M || { echo "wifi: the driver would not load" >&2; return 1; }
-        ;;
-    esac
+    M=/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
+    [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
+    # the driver cannot change its address once up, and would use a placeholder shared by every unit: the unit's
+    # own (IDME mac_addr, the one Fire OS uses) goes in through wifi.cfg
+    mac=$(idme mac_addr | tr A-F a-f | sed -n 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/p')
+    if [ -n "$mac" ]; then
+        { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > /run/wifi.cfg
+        ln -sf /run/wifi.cfg /lib/firmware/wifi.cfg
+    fi
+    insmod $M || { echo "wifi: the driver would not load" >&2; return 1; }
     i=0
     while [ $i -lt 30 ] && [ ! -e /sys/class/net/wlan0 ]; do sleep 1; i=$((i + 1)); done
     [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0" >&2; return 1; }
-    case "$(uname -r)" in 4.4.*) ;; *)
-        # the driver hears the regulatory domain only when it changes after its probe, and its firmware scans no
-        # channel until it has; cfg80211 could not read regulatory.db when it started (no root yet)
-        iw reg reload 2>/dev/null
-        iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
-        sleep 1 ;;
-    esac
+    # the driver hears the regulatory domain only when it changes after its probe, and its firmware scans no
+    # channel until it has; cfg80211 could not read regulatory.db when it started (no root yet)
+    iw reg reload 2>/dev/null
+    iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
+    sleep 1
     echo "wifi: wlan0 after ${i} s ($(cat /sys/class/net/wlan0/address))"
 }
 
-# wlan0's signal in dBm: /proc/net/wireless with Amazon's driver (unsigned there), iw on the mainline kernel (no
-# wireless extensions)
+# wlan0's signal in dBm (iw: the kernel has no wireless extensions, so no /proc/net/wireless)
 wifi_signal() {
-    if [ -r /proc/net/wireless ]; then
-        awk '/wlan0:/ { l = int($4); if (l > 0) l -= 256; print l }' /proc/net/wireless
-    else
-        iw dev wlan0 link 2>/dev/null | awk '/signal:/ { print int($2) }'
-    fi
+    iw dev wlan0 link 2>/dev/null | awk '/signal:/ { print int($2) }'
 }
 
 # Every wpa_supplicant (the connection's and a test's one a killed wifi-test left behind: it daemonises out of the
@@ -202,7 +189,7 @@ up() {
     hostname "$HOSTNAME"
     echo "$HOSTNAME" > /run/hostname
     ip link set lo up
-    ip link set eth0 up                       # star-eth, built into Amazon's kernel; up for its carrier too
+    ip link set eth0 up                       # also for its carrier (auto mode reads it)
     # a cable needs ~2-3 s to negotiate after the port comes up: in auto mode with Wi-Fi set, wait for its
     # carrier (up to 5 s) before choosing, or a boot with the cable in picks Wi-Fi
     if [ "$CONNECTION" = auto ] && [ -n "$WIFI_SSID" ]; then
@@ -215,12 +202,10 @@ up() {
     fi
     # the interface in use from here on (scan and wifi-test read it under the same lock; DHCP below can take long)
     echo $IF > $IFACE
-    # the regulatory country, when it changed while the driver was loaded (mainline kernel; at load wifi_load sets it)
+    # the regulatory country, when it changed while the driver was loaded (at load wifi_load sets it)
     if [ -e /sys/class/net/wlan0 ]; then
-        case "$(uname -r)" in 4.4.*) ;; *)
-            cur=$(iw reg get 2>/dev/null | sed -n 's/^country \([A-Z0-9][A-Z0-9]\):.*/\1/p' | head -1)
-            [ "$cur" = "${WIFI_COUNTRY:-US}" ] || iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null ;;
-        esac
+        cur=$(iw reg get 2>/dev/null | sed -n 's/^country \([A-Z0-9][A-Z0-9]\):.*/\1/p' | head -1)
+        [ "$cur" = "${WIFI_COUNTRY:-US}" ] || iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
     fi
     pkill -x udhcpc 2>/dev/null
     wpa_stop

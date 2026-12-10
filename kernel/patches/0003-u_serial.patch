@@ -1,0 +1,11 @@
+--- a/drivers/usb/gadget/function/u_serial.c
++++ b/drivers/usb/gadget/function/u_serial.c
+@@ -100,7 +100,7 @@
+  */
+ #define QUEUE_SIZE		16
+ #define WRITE_BUF_SIZE		8192		/* TX only */
+-#define GS_CONSOLE_BUF_SIZE	8192
++#define GS_CONSOLE_BUF_SIZE	65536	/* Echo Link: the boot log until the host opens the port */
+ 
+ /* Prevents race conditions while accessing gser->ioport */
+ static DEFINE_SPINLOCK(serial_port_lock);

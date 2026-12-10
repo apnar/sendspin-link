@@ -1,0 +1,395 @@
+Subject: leds: Awinic AW9120 driver for the Echo Link
+
+Amazon's 4.4 driver ported: same sysfs (echoux, brightness, reg) and the bootloader's ledcalibparams, so the same userspace runs on either kernel.
+
+---
+--- a/drivers/leds/leds-aw9120.c
++++ b/drivers/leds/leds-aw9120.c
+@@ -0,0 +1,358 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Awinic AW9120 12+ channel LED driver, as wired on the Amazon Echo Link: LED0..2 are the action
++ * button's blue, red and green, LED3..12 the ten white LEDs around the volume knob.
++ *
++ * Keeps the sysfs interface of Amazon's 4.4 driver (leds-aw9120.c in their GPL release), so the
++ * same userspace runs on either kernel:
++ *   /sys/class/leds/aw9120_led/echoux      "solid HHHH..." (13 hex bytes, LED0 first; missing = 0),
++ *                                          "pulsing" (blue breathing, run by the chip), "off"
++ *   /sys/class/leds/aw9120_led/brightness  0..255, scales the white LEDs (LED3..12)
++ *   /sys/class/leds/aw9120_led/reg         "RR VVVV" writes one 16-bit register (debug)
++ *
++ * The bootloader passes each unit's factory calibration of the RGB LED on the command line, as
++ * leds-aw9120.ledcalibparams=ENABLE,0xRRGGBB,0xRRGGBB (per-colour scaling out of 0x7f, then a cap);
++ * it is applied to the button's colours as Amazon's driver does.
++ *
++ * The chip has 8-bit register addresses and 16-bit data, sent as SMBus words.
++ */
++
++#include <linux/ctype.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/hex.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/leds.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++
++#define REG_IDRSTR	0x00
++#define REG_GCR		0x01
++#define REG_LER1	0x50
++#define REG_LER2	0x51
++#define REG_LCR		0x52
++#define REG_PMD		0x53
++#define REG_RMD		0x54
++#define REG_CTRSR1	0x55
++#define REG_CTRSR2	0x56
++#define REG_IMAX1	0x57
++#define REG_IMAX4	0x5a
++#define REG_SADDR	0x5f
++#define REG_CMDR	0x61
++#define REG_WADDR	0x7e
++#define REG_WDATA	0x7f
++
++#define AW9120_ID		0x23b2
++#define AW9120_SWRST		0xaa55
++#define AW9120_GCR_LEDE		0x0100
++#define AW9120_LER1_LEDE	0xff0f
++#define AW9120_LER2_LEDE	0xff00
++#define AW9120_LCR_SRAMRST	0x0001
++#define AW9120_PMD_LOAD		0x0000
++#define AW9120_PMD_RELOAD	0x0100
++#define AW9120_RMD_HOLD		0x0000
++#define AW9120_RMD_RUN		0x0200
++#define AW9120_CTRSR_SRAM	0x0000
++#define AW9120_CTRSR_EXT	0xffff
++#define AW9120_MAX_CUR		0x6666		/* 21 mA, as Amazon's driver */
++#define AW9120_CMD_PWM		0x00a0
++
++#define AW9120_LED_NUM		13
++#define AW9120_FIRST_WHITE	3
++#define AW9120_PIN_B		0
++
++/* SRAM program instructions */
++#define PRG_SETPWM(ch, v)	((0x5 << 5) | ((ch) & 0x1f) | (((v) & 0xff) << 8))
++#define PRG_WAIT(pre, t)	((0x7 << 3) | (((pre) & 1) << 2) | (((t) & 0xff) << 8))
++#define PRG_JMP(a)		(((a) & 0xff) << 8)
++#define PRG_CH_ALL		0x1f
++
++static unsigned int ledcalibparams[3];
++static int ledcalibparams_n;
++module_param_array(ledcalibparams, uint, &ledcalibparams_n, 0444);
++MODULE_PARM_DESC(ledcalibparams, "RGB calibration from the bootloader: enable,0xRRGGBB scaling,0xRRGGBB cap");
++
++/* the RGB LED's pins in R, G, B order */
++static const u8 aw9120_rgb_pin[3] = { 1, 2, 0 };
++
++/* the factory calibration of one colour channel, as Amazon's driver applies it */
++static u8 aw9120_calib(u8 pin, u8 v)
++{
++	int c, shift;
++
++	if (ledcalibparams_n < 3 || !ledcalibparams[0])
++		return v;
++	for (c = 0; c < 3; c++) {
++		if (aw9120_rgb_pin[c] != pin)
++			continue;
++		shift = 8 * (2 - c);
++		v = min_t(unsigned int, v * ((ledcalibparams[1] >> shift) & 0xff) / 0x7f,
++			  (ledcalibparams[2] >> shift) & 0xff);
++	}
++	return v;
++}
++
++struct aw9120 {
++	struct i2c_client *client;
++	struct gpio_desc *reset;
++	struct led_classdev cdev;
++	struct mutex lock;		/* the chip and the fields below */
++	u8 frame[AW9120_LED_NUM];	/* last "solid" frame, unscaled */
++	bool solid;			/* frame is showing (not pulsing or off) */
++};
++
++static int aw9120_write(struct aw9120 *aw, u8 reg, u16 val)
++{
++	int ret, i;
++
++	for (i = 0; i < 5; i++) {
++		ret = i2c_smbus_write_word_data(aw->client, reg, val);
++		if (ret >= 0)
++			return 0;
++		usleep_range(5000, 6000);
++	}
++	dev_err_ratelimited(&aw->client->dev, "write 0x%02x failed: %d\n", reg, ret);
++	return ret;
++}
++
++/* after every hardware or software reset */
++static void aw9120_init_regs(struct aw9120 *aw)
++{
++	u8 reg;
++
++	for (reg = REG_IMAX1; reg <= REG_IMAX4; reg++)
++		aw9120_write(aw, reg, AW9120_MAX_CUR);
++	aw9120_write(aw, REG_LER1, AW9120_LER1_LEDE);
++	aw9120_write(aw, REG_LER2, AW9120_LER2_LEDE);
++}
++
++static void aw9120_hw_reset(struct aw9120 *aw)
++{
++	gpiod_set_value_cansleep(aw->reset, 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(aw->reset, 0);
++	usleep_range(1000, 2000);
++	aw9120_init_regs(aw);
++}
++
++static void aw9120_show_frame(struct aw9120 *aw)
++{
++	unsigned int scale = aw->cdev.brightness;
++	int i;
++
++	aw9120_write(aw, REG_CTRSR1, AW9120_CTRSR_EXT);
++	aw9120_write(aw, REG_CTRSR2, AW9120_CTRSR_EXT);
++	aw9120_write(aw, REG_GCR, AW9120_GCR_LEDE);
++	for (i = 0; i < AW9120_LED_NUM; i++) {
++		unsigned int v = aw->frame[i];
++
++		if (i >= AW9120_FIRST_WHITE)
++			v = DIV_ROUND_CLOSEST(v * scale, LED_FULL);
++		else
++			v = aw9120_calib(i, v);
++		aw9120_write(aw, REG_CMDR, AW9120_CMD_PWM | (v << 8) | i);
++	}
++	aw->solid = true;
++}
++
++/* Amazon's boot animation: cyan for 88 ms, blue for 968 ms, looped by the chip's own sequencer */
++static void aw9120_pulsing(struct aw9120 *aw)
++{
++	aw9120_write(aw, REG_IDRSTR, AW9120_SWRST);
++	aw9120_init_regs(aw);
++	aw9120_write(aw, REG_CTRSR1, AW9120_CTRSR_SRAM);
++	aw9120_write(aw, REG_CTRSR2, AW9120_CTRSR_SRAM);
++	aw9120_write(aw, REG_LCR, AW9120_LCR_SRAMRST);
++	aw9120_write(aw, REG_GCR, AW9120_GCR_LEDE);
++	aw9120_write(aw, REG_PMD, AW9120_PMD_LOAD);
++	aw9120_write(aw, REG_RMD, AW9120_RMD_HOLD);
++	aw9120_write(aw, REG_WADDR, 0);
++
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(PRG_CH_ALL, 0));
++	/* cyan: red (pin 1) off, green (pin 2) and blue (pin 0) full */
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(1, 0x00));
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(2, aw9120_calib(2, 0xff)));
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(0, aw9120_calib(0, 0xff)));
++	aw9120_write(aw, REG_WDATA, PRG_WAIT(0, 88 << 1));	/* short wait: units of 0.5 ms */
++	/* blue */
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(1, 0x00));
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(2, 0x00));
++	aw9120_write(aw, REG_WDATA, PRG_SETPWM(0, aw9120_calib(0, 0xff)));
++	aw9120_write(aw, REG_WDATA, PRG_WAIT(1, 968 >> 4));	/* long wait: units of 16 ms */
++	aw9120_write(aw, REG_WDATA, PRG_JMP(1));
++
++	aw9120_write(aw, REG_SADDR, 0);
++	aw9120_write(aw, REG_RMD, AW9120_RMD_RUN);
++	aw9120_write(aw, REG_PMD, AW9120_PMD_RELOAD);
++	aw->solid = false;
++}
++
++static int aw9120_brightness_set(struct led_classdev *cdev, enum led_brightness b)
++{
++	struct aw9120 *aw = container_of(cdev, struct aw9120, cdev);
++
++	mutex_lock(&aw->lock);
++	if (aw->solid)
++		aw9120_show_frame(aw);	/* cdev->brightness is already b */
++	mutex_unlock(&aw->lock);
++	return 0;
++}
++
++static ssize_t echoux_store(struct device *dev, struct device_attribute *attr,
++			    const char *buf, size_t len)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct aw9120 *aw = container_of(cdev, struct aw9120, cdev);
++	const char *p = skip_spaces(buf);
++	u8 frame[AW9120_LED_NUM] = { 0 };
++	int i;
++
++	mutex_lock(&aw->lock);
++	switch (tolower(*p)) {
++	case 's':
++		p = skip_spaces(p + strcspn(p, " \t\n"));
++		for (i = 0; i < AW9120_LED_NUM && isxdigit(p[0]); i++, p += 2) {
++			int hi = hex_to_bin(p[0]), lo = isxdigit(p[1]) ? hex_to_bin(p[1]) : -1;
++
++			frame[i] = lo < 0 ? hi : hi << 4 | lo;
++			if (lo < 0)
++				break;
++		}
++		memcpy(aw->frame, frame, sizeof(frame));
++		aw9120_show_frame(aw);
++		break;
++	case 'p':
++		aw9120_pulsing(aw);
++		break;
++	case 'o':
++		aw9120_hw_reset(aw);
++		memset(aw->frame, 0, sizeof(aw->frame));
++		aw->solid = false;
++		break;
++	default:
++		len = -EINVAL;
++	}
++	mutex_unlock(&aw->lock);
++	return len;
++}
++
++static ssize_t echoux_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct aw9120 *aw = container_of(cdev, struct aw9120, cdev);
++	int i, n;
++
++	mutex_lock(&aw->lock);
++	n = sysfs_emit(buf, "%s ", aw->solid ? "solid" : "other");
++	for (i = 0; i < AW9120_LED_NUM; i++)
++		n += sysfs_emit_at(buf, n, "%02x", aw->frame[i]);
++	n += sysfs_emit_at(buf, n, "\n");
++	mutex_unlock(&aw->lock);
++	return n;
++}
++static DEVICE_ATTR_RW(echoux);
++
++static ssize_t reg_store(struct device *dev, struct device_attribute *attr,
++			 const char *buf, size_t len)
++{
++	struct led_classdev *cdev = dev_get_drvdata(dev);
++	struct aw9120 *aw = container_of(cdev, struct aw9120, cdev);
++	unsigned int reg, val;
++
++	if (sscanf(buf, "%x %x", &reg, &val) != 2 || reg > 0xff || val > 0xffff)
++		return -EINVAL;
++	mutex_lock(&aw->lock);
++	aw9120_write(aw, reg, val);
++	mutex_unlock(&aw->lock);
++	return len;
++}
++static DEVICE_ATTR_WO(reg);
++
++static struct attribute *aw9120_attrs[] = {
++	&dev_attr_echoux.attr,
++	&dev_attr_reg.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(aw9120);
++
++static int aw9120_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct aw9120 *aw;
++	int id, ret;
++
++	aw = devm_kzalloc(dev, sizeof(*aw), GFP_KERNEL);
++	if (!aw)
++		return -ENOMEM;
++	aw->client = client;
++	ret = devm_mutex_init(dev, &aw->lock);
++	if (ret)
++		return ret;
++
++	/* active-low reset: asserted (chip held in reset) is logical 1 */
++	aw->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(aw->reset))
++		return dev_err_probe(dev, PTR_ERR(aw->reset), "reset gpio\n");
++	aw9120_hw_reset(aw);
++
++	id = i2c_smbus_read_word_data(client, REG_IDRSTR);
++	if (id < 0)
++		return dev_err_probe(dev, id, "reading the chip id\n");
++	if (id != AW9120_ID)
++		return dev_err_probe(dev, -ENODEV, "unexpected chip id 0x%04x\n", id);
++
++	aw->cdev.name = "aw9120_led";
++	aw->cdev.max_brightness = LED_FULL;
++	aw->cdev.brightness = LED_FULL;
++	aw->cdev.brightness_set_blocking = aw9120_brightness_set;
++	aw->cdev.groups = aw9120_groups;
++	i2c_set_clientdata(client, aw);
++
++	/* the button breathes blue from probe until userspace takes over, as on Fire OS */
++	aw9120_pulsing(aw);
++
++	ret = devm_led_classdev_register(dev, &aw->cdev);
++	if (ret)
++		return dev_err_probe(dev, ret, "registering the LED\n");
++	dev_info(dev, "AW9120 ready\n");
++	return 0;
++}
++
++/* dark across reboot and kexec */
++static void aw9120_shutdown(struct i2c_client *client)
++{
++	struct aw9120 *aw = i2c_get_clientdata(client);
++
++	mutex_lock(&aw->lock);
++	gpiod_set_value_cansleep(aw->reset, 1);
++	aw->solid = false;
++	mutex_unlock(&aw->lock);
++}
++
++static const struct of_device_id aw9120_of_match[] = {
++	{ .compatible = "awinic,aw9120" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, aw9120_of_match);
++
++static const struct i2c_device_id aw9120_id[] = {
++	{ "aw9120" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, aw9120_id);
++
++static struct i2c_driver aw9120_driver = {
++	.driver = {
++		.name = "leds-aw9120",
++		.of_match_table = aw9120_of_match,
++	},
++	.probe = aw9120_probe,
++	.shutdown = aw9120_shutdown,
++	.id_table = aw9120_id,
++};
++module_i2c_driver(aw9120_driver);
++
++MODULE_DESCRIPTION("Awinic AW9120 LED driver (Echo Link)");
++MODULE_LICENSE("GPL");
+--- a/drivers/leds/Kconfig
++++ b/drivers/leds/Kconfig
+@@ -107,6 +107,16 @@
+ 
+ 	  Say Y to if your machine is a Dell Wyse 3020 thin client.
+ 
++config LEDS_AW9120
++	tristate "LED support for Awinic AW9120 (Amazon Echo Link)"
++	depends on LEDS_CLASS
++	depends on I2C
++	depends on GPIOLIB
++	help
++	  The AW9120 LED driver on the Amazon Echo Link: the action button's
++	  RGB LED and the ten white LEDs around the volume knob, with the
++	  same sysfs interface as Amazon's own driver.
++
+ config LEDS_AW200XX
+ 	tristate "LED support for Awinic AW20036/AW20054/AW20072/AW20108"
+ 	depends on LEDS_CLASS
+--- a/drivers/leds/Makefile
++++ b/drivers/leds/Makefile
+@@ -16,6 +16,7 @@
+ obj-$(CONFIG_LEDS_APU)			+= leds-apu.o
+ obj-$(CONFIG_LEDS_ARIEL)		+= leds-ariel.o
+ obj-$(CONFIG_LEDS_AW200XX)		+= leds-aw200xx.o
++obj-$(CONFIG_LEDS_AW9120)		+= leds-aw9120.o
+ obj-$(CONFIG_LEDS_AW2013)		+= leds-aw2013.o
+ obj-$(CONFIG_LEDS_BCM6328)		+= leds-bcm6328.o
+ obj-$(CONFIG_LEDS_BCM6358)		+= leds-bcm6358.o

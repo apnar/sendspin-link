@@ -2,12 +2,12 @@
 # Builds the Linux rootfs for the Echo Link: Alpine's armv7 minirootfs (sha256-checked), its packages through Alpine's
 # own static apk (signature-checked against the minirootfs's keys), our overlay (overlay/), the static sendspin-link
 # (build-link/, cmake/toolchain-link.cmake).  Output: linux/out/rootfs.tar (owners kept: build as root).
-# Installed on the Link into /data/sendspin-linux/root; stage0 (the tethered image) boots it.
+# Installed on the Link into /data/sendspin-linux/root; the boot image's initramfs (kernel/) switches to it.
 #
 #   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 #
 # SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
-# only way in is the Fire OS rescue mode.
+# only way in is the USB gadget's console (ttyGS0) on the tether host.
 set -e
 [ -n "$SSH_KEY" ] && [ -f "$SSH_KEY" ] || { echo "SSH_KEY=<public key file> is required" >&2; exit 2; }
 H=$(cd "$(dirname "$0")" && pwd)

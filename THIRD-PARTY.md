@@ -1,7 +1,7 @@
 # Third-party components
 
-sendspin-link's own code is MIT ([LICENSE](LICENSE)), except `linux/regpeek/`, which is GPL-2.0 (a Linux kernel
-module). It builds on the following; each keeps its own license.
+sendspin-link's own code is MIT ([LICENSE](LICENSE)), except `kernel/`, whose patches, device tree and kernel
+configuration are GPL-2.0 (they are changes to Linux). It builds on the following; each keeps its own license.
 
 | Component | How it is used | License |
 |---|---|---|
@@ -9,9 +9,14 @@ module). It builds on the following; each keeps its own license.
 | [noise-c](https://github.com/rweather/noise-c), [ArduinoJson](https://github.com/bblanchon/ArduinoJson), [IXWebSocket](https://github.com/machinezone/IXWebSocket), micro-flac, micro-opus | fetched by sendspin-cpp's build, linked into the daemon | their own (MIT, BSD-3-Clause, …; see each project) |
 | [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist)'s hassmic | `src/esphome_api.cpp` is a reduced port of its `proto_esphome.c` (the ESPHome API's framing, Noise and key provisioning, the Sendspin capability and token) | MIT |
 | [ESPHome](https://esphome.io/)'s `api.proto` | message numbers and fields, followed (not copied) | MIT / GPL-3.0 |
-| [musl](https://musl.libc.org/), [libc++](https://libcxx.llvm.org/) (through zig) | statically linked into the Linux build | MIT; Apache-2.0 with LLVM exception |
-| [Alpine Linux](https://alpinelinux.org/) minirootfs and packages (busybox, musl, dropbear, alsa-utils, …) | downloaded by `linux/build-rootfs.sh` at build time, not stored here | each package's own (GPL-2.0, MIT, …) |
-| Amazon's kernel, preloader, lk, sepolicy | read from your own Link's backup by the build tools, modified only in memory or in images you build; never in this repository | Amazon's (the kernel GPL-2.0) |
-| Magisk's magiskpolicy, a userdebug adbd | optional, for the Fire OS rescue mode, obtained by you | GPL-3.0; Apache-2.0 |
+| [musl](https://musl.libc.org/), [libc++](https://libcxx.llvm.org/) (through zig) | statically linked into the daemon | MIT; Apache-2.0 with LLVM exception |
+| [Linux](https://kernel.org/) | downloaded by `kernel/fetch.sh`, patched and built; the patches are here | GPL-2.0 |
+| [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) | the MT8516 audio front end driver and the MT7668 Wi-Fi driver's port to mainline, through pinna (patches 3001, 5001, 5002) | GPL-2.0 (the Wi-Fi driver GPL-2.0 or BSD-3-Clause) |
+| [pinna](https://github.com/elsbrock/pinna) | MT8516 clock and device tree patches, the RT5738 regulator, the Wi-Fi driver's build (1001, 1002, 6001, 5001, 5002) | GPL-2.0 |
+| Amazon's GPL source for the Echo Link | the codec drivers (CS42526, CS8422, CS8406), the AW9120 LED driver and the thermal calibration, ported (2001, 4001, 6002) | GPL-2.0 |
+| [kexec-tools](https://kernel.org/pub/linux/utils/kernel/kexec/) | downloaded and built by `kernel/fetch.sh`, carried in the boot image | GPL-2.0 |
+| [Alpine Linux](https://alpinelinux.org/) minirootfs and packages (busybox, musl, dropbear, alsa-utils, wpa_supplicant, iw, wireless-regdb, e2fsprogs, …) | downloaded by `linux/build-rootfs.sh` and `kernel/fetch.sh` at build time, not stored here | each package's own (GPL-2.0, MIT, …) |
+| Amazon's preloader, lk and stock boot image header | read from your own Link's backup by the build tools, modified only in memory or in images you build; never in this repository | Amazon's |
+| Amazon's MT7668 Wi-Fi firmware | copied on the Link from its own Fire OS system partition; never in this repository | Amazon's / MediaTek's |
 
 The BROM exploit the tethered boot needs is not part of this project, in any form.

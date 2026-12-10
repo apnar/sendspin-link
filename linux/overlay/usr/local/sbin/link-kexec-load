@@ -1,7 +1,7 @@
 #!/bin/sh
 # link-kexec-load: load the boot image in swdl (what a tethered cold boot runs) for a kexec restart, so that a
 # software reboot comes back into Linux instead of the bootloader, which boots stock Fire OS without the tether.
-# Needs a kernel with kexec (the mainline kernel; Amazon's 4.4 has none) and a static aarch64 kexec. Exits 1
+# Needs the kernel's kexec and a static aarch64 kexec (/data/sendspin-linux/mainline/kexec).  Exits 1
 # if either is missing or the image is not one of ours; the caller then reboots the ordinary way.
 KEXEC=/data/sendspin-linux/mainline/kexec
 [ -e /sys/kernel/kexec_loaded ] && [ -x $KEXEC ] || exit 1

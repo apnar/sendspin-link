@@ -17,13 +17,14 @@ power-up), it can be made to run code before any preloader is checked. From ther
 2. that preloader verifies and starts the stock, signed lk and TEE exactly as it always does, but just before the
    hand-over it **patches lk in RAM**;
 3. the patched lk thinks the Link is unlocked, and boots the image in the **`swdl` partition**;
-4. that image's ramdisk (**stage0**) starts our **Linux** (Alpine, on userdata), or a rooted Fire OS as a rescue.
+4. that image is our **mainline kernel** with its initramfs, which starts **Linux** (Alpine, on userdata).
 
 Nothing in the boot chain on flash changes; a power-up without step 1 boots stock Fire OS (Alexa) as before. The
 only flash writes are the `swdl` partition (empty on a stock Link) and a directory on userdata.
 
-**The cost:** every boot needs the BROM step, i.e. the button held at power-up and a computer running the exploit.
-Warm resets (a reboot, a crash) come back as stock Fire OS too (see "Warm resets" below).
+**The cost:** every cold boot needs the BROM step, i.e. the button held at power-up and a computer running the
+exploit. A software reboot does not: it restarts through kexec ("Reboots" below). A hardware reset (the watchdog,
+a crash) comes back as stock Fire OS.
 
 ## Step 1: entering the patched preloader (not part of this project)
 
@@ -61,7 +62,7 @@ unaligned 32-bit store faults), then the routine invalidates the I-cache. The pa
 | lk address | stock | becomes | effect |
 |---|---|---|---|
 | `0x41e0196c` | is-unlocked check (reads idme `unlock_code`, `amzn_verify_unlock`) | `movs r0,#1; bx lr` | "Device is unlocked kernel verification skipped!", `androidboot.unlocked_kernel=true` |
-| `0x41e1bea6` | SELinux mode selection | `b 0x41e1bede; nop` | the permissive branch (`androidboot.selinux=permissive`; see Fire OS below) |
+| `0x41e1bea6` | SELinux mode selection | `b 0x41e1bede; nop` | the permissive branch (`androidboot.selinux=permissive`; from the Fire OS days, harmless for Linux) |
 | `0x41e1002e` | idme `bootmode` read | `movs r0,#6; nop` | as if idme said 6 … |
 | `0x41e10048` | the mode for bootmode 6 (fastboot, 0x63) | `movs r3,#0x61` | … and 6 meant "Wifi SWDL" |
 
@@ -78,67 +79,40 @@ This lk has **no `fastboot boot`** (Amazon registers `getvar`, `flash`, `erase`,
 
 So the patched lk boots our image from `swdl`. Held ~10 s at power-up, the action button still sends lk to
 **fastboot** (its late key check), now unlocked: `fastboot flash swdl image.img` writes the image the first time.
-Later updates can be written from the running system (`dd` to `/dev/mmcblk0p12`).
+Later updates can be written from the running system.
 
 Other lk facts: it verifies boot images with `amzn_image_verify` (RSA-2048, "Common Kernel Signing Production
 CA0"); `oem unlock` needs Amazon's key; boot modes from idme `bootmode`: 6 → fastboot (99), 3 → recovery, 5 →
 SWDL (0x61); a header-load failure waits 8 s and resets, a load failure resets at once.
 
-## Step 4: stage0 (`boot/stage0/`)
+## Step 4: the boot image (`kernel/`)
 
-The image in `swdl` is your Link's **stock kernel** (taken from your own `boot_b` dump by
-`boot/stage0/build_bootimg.py`) with our ramdisk. Its `/init` (`init.c`, static, built with NDK r21e) runs as PID 1:
+The image in `swdl` is an Android boot image v0 laid out as lk wants it ([`kernel/mkboot.py`](../kernel/mkboot.py)):
+the header of your Link's own stock boot image (page size, addresses, command line slot), the mainline kernel
+behind a MediaTek 512-byte `KERNEL` header (the gzip'd arm64 Image with the Link's DTB appended: lk loads it at
+0x45000000, finds the DTB in its last 1 MiB by its compatible, and decompresses the kernel to the header's
+kernel_addr, which must be 512 KiB aligned for lk and 2 MiB aligned for a modern arm64 kernel: 0x40200000), and a
+gzip'd cpio initramfs. lk adds its own console, the memory node, the IDME node and its command line (with
+Ethernet's MAC) to the device tree. See [kernel.md](kernel.md) and [linux.md](linux.md).
 
-1. a tmpfs `/dev` with hand-made nodes (no devtmpfs in this kernel), `/proc`, `/sys`;
-2. opens `swdl` to keep a log of its own in the partition's spare space (31 MiB) and copies the kernel log there
-   for four minutes (30 MiB): readable afterwards even when nothing else came up;
-3. **Linux** if `/data/sendspin-linux/root` exists on userdata, `/data/sendspin-linux/android` does not, and Linux
-   has not failed three boots in a row (`/data/sendspin-linux/boots`, raised here, set back to 0 by Linux once it is
-   healthy): userdata mounted, the root bound at `/newroot`, `/data` moved under it, switch root, `exec
-   /sbin/init` (busybox). See [linux.md](linux.md).
-4. otherwise **Fire OS (rescue)**: `system_<slot>` mounted read-only at `/sysroot`, files laid over it with bind
-   mounts, switch root, `exec /init` (Amazon's). See below.
+## Reboots
 
-Before either hand-over it forks the **boot animation** (a comet round the knob LEDs, the button breathing; it
-sets the AW9120's global brightness first) and closes every descriptor it opened: Android's zygote aborts on an
-inherited block device ("Unsupported st_mode"), so everything is `O_CLOEXEC`.
+After a tethered boot a hardware reset goes through the stock preloader to Fire OS. A **software reboot** does not
+need one: `link-down` loads the image from `swdl` with kexec and jumps into it, so the kernel restarts without the
+bootloader (about 10–15 s back to Linux). Only a power cut, the watchdog or a crash needs the tether again.
 
-Lessons: a static PID 1 built with NDK r27c aborts in bionic's startup (TLS segment alignment), r21e works; the
-ramdisk must contain `/dev/console` and `/dev/null`, or bionic's stdio setup crashes PID 1 and the kernel panics.
-
-### The Fire OS rescue mode
-
-Used when Linux is missing or keeps failing, and the way the project got started. stage0 lays over the stock
-system: a `default.prop` with `ro.secure=0`, `ro.adb.secure=0`, `ro.debuggable=1`, `persist.sys.usb.config=mtp,adb`;
-an `init.fosflags.sh` that turns adb on without authentication, brings Ethernet up and runs `dhcpcd`; a userdebug
-`adbd`; a `/sepolicy` with every domain permissive (this user build's init ignores `androidboot.selinux`;
-`boot/sepolicy-dev.rules` through magiskpolicy); `init.zygote32.rc` with zygote disabled (no Alexa, nothing else
-using the audio); a tmpfs on `/oem` with the Android build of sendspin-link and a `fosflags.rc` that starts it.
-Root adb then works over USB (serial `SAPPHIREROOT` with `--marker`) and TCP 5555.
-
-Fire OS lessons: Android's policy routing has no route for multicast, so mDNS must send by interface
-(`IP_MULTICAST_IF`); the audio policy maps no recording source to the Link's line input, so capture goes straight
-to ALSA; Amazon's `ledcontroller` must be stopped (its boot animation never ends without the framework).
-
-## Warm resets
-
-After a tethered boot a warm reset (`reboot`, a panic, the watchdog) goes through the stock preloader to Fire OS.
-MediaTek's boot ROM has a download flag for exactly this (the Link's at 0x10209050, written by the preloader as
-`0x444c0000 | timeout << 2 | enable`; the stock preloader always clears it before the hand-over).
-`patch_preloader.py --usbdl` patches that call to leave the flag set. No effect was seen:
-
-- the 0x10209xxx block is secure-world only (reads 0, ignores writes from the kernel), so it cannot be checked or
-  set from Linux;
-- on older MediaTek chips the flag survives a watchdog reset only after a misc-lock key (0xAD98) and a reset-control
-  bit are written; their addresses for MT8167 are not known, and the Link's preloader writes neither;
-- the kernel has no kexec, so a reboot cannot stay in software.
-
-Finding out needs a BROM session right after a warm reset (the button held through it) to read the flag. A
-persistent unlock, if an old signed preloader for the Link turns up, would make this moot.
+The boot ROM's own way back, its download flag (at 0x10209050 on the Link, written by the preloader as
+`0x444c0000 | timeout << 2 | enable`, always cleared by the stock preloader before the hand-over), was tried with
+`patch_preloader.py --usbdl`, without effect: the 0x10209xxx block is secure-world only (Linux reads 0 there), and
+on older MediaTek chips the flag survives a watchdog reset only after a misc-lock key and a reset-control bit whose
+MT8167 addresses are not known. A persistent unlock, if an old signed preloader for the Link turns up, would make
+the tether unnecessary altogether.
 
 ## Recovery
 
 - Any boot without the BROM step: stock Fire OS. Nothing in the boot chain was changed.
-- Back to stock completely: erase `swdl` (from fastboot, `fastboot erase swdl`, or `dd if=/dev/zero` from the
-  running system) and remove `/data/sendspin-linux` and `/data/local/sendspin-link`.
+- Back to stock completely: erase `swdl` (from fastboot, `fastboot erase swdl`, or zeroes from the running
+  system) and remove `/data/sendspin-linux` and `/data/local/sendspin-link`.
+- A kernel that does not come up: the next cold boot with the button held ~10 s stops in lk's fastboot, where a
+  working image can be written to `swdl` again.
 - Keep a full backup of the eMMC (boot0, the GPT, every partition but system/userdata at least) before starting.
