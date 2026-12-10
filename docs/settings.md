@@ -108,13 +108,17 @@ system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([li
   static address, a gratuitous ARP tells the network about the move at once.
 - **Scan** lists the networks in range (each name once, at its strongest; 2.4 and 5 GHz).
 - **Test Wi-Fi** joins the network beside the connection in use, asks for an address without keeping it, and says
-  what happened: it works (signal, channel, the address offered), the password was not accepted, the network did not
-  let the Link join, or it was not found. Nothing switches over.
-- **The password is never stored**: the page sends it once, and the daemon keeps WPA2's derived key
-  (PBKDF2-HMAC-SHA1 of passphrase and network name, as `wpa_passphrase` makes it). Leave the field empty to keep the
-  saved key for the same network.
-- **WPA2-Personal and open networks.** WPA3-only (SAE) networks are not supported yet: SAE needs the passphrase
-  itself, which this design does not keep. Mixed WPA2/WPA3 networks work over WPA2.
+  what happened: it works (signal, channel, the address offered, WPA2 or WPA3), the password was not accepted, the
+  network did not let the Link join, or it was not found. Nothing switches over.
+- **WPA2-Personal, WPA3-Personal (SAE) and open networks.** With a passphrase the network is offered both ways and
+  wpa_supplicant takes the strongest the access point allows: WPA3 on a WPA3 or WPA2/WPA3 transition network, with
+  management frame protection. WPA3 needs a Wi-Fi driver with SAE: the mainline kernel's build of MediaTek's driver
+  has it; Amazon's own module on the stock kernel offers WPA2 only (transition networks then join over WPA2).
+- **What is stored:** WPA2's derived key (PBKDF2-HMAC-SHA1 of passphrase and network name, as `wpa_passphrase` makes
+  it) and, because SAE cannot work from that key, the passphrase itself (hex, `WIFI_PASS`), both only in
+  `network.conf` on userdata (mode 0600). A 64-digit hex key instead of a passphrase gives WPA2 only. Leave the field
+  empty to keep what is saved for the same network; a network saved before WPA3 support stays WPA2 until its
+  password is entered again.
 - Like every network change, a new Wi-Fi setting is tried for 90 s and goes back unless confirmed from the address
   it ends up on.
 - The status panel and Home Assistant show the connection in use and, on Wi-Fi, the signal.

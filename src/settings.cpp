@@ -371,14 +371,20 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
         if (ssid.empty()) {
             t.wifi_ssid.clear();
             t.wifi_psk.clear();
+            t.wifi_pass.clear();
         } else if (!wifi_ssid_ok(ssid)) {
             err += "wifi_ssid: 1 to 32 bytes\n";
         } else if (open) {
             t.wifi_ssid = ssid;
             t.wifi_psk.clear();
+            t.wifi_pass.clear();
         } else if (!pass.empty()) {
             if (!wifi_pass_ok(pass)) err += "wifi_password: 8 to 63 characters (or a 64-digit hex key)\n";
-            else { t.wifi_ssid = ssid; t.wifi_psk = wpa_psk_hex(pass, ssid); }
+            else {
+                t.wifi_ssid = ssid;
+                t.wifi_psk = wpa_psk_hex(pass, ssid);
+                t.wifi_pass = pass.size() == 64 ? "" : pass;      // a key gives WPA2 only: SAE needs the passphrase
+            }
         } else if (ssid == n.wifi_ssid && !n.wifi_psk.empty()) {
             t.wifi_ssid = ssid;            // the saved key stays
         } else {
@@ -405,6 +411,7 @@ std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSett
     if (!n.wifi_ssid.empty()) {
         kv.push_back({"WIFI_SSID", hex_encode(n.wifi_ssid)});
         kv.push_back({"WIFI_PSK", n.wifi_psk});
+        if (!n.wifi_pass.empty()) kv.push_back({"WIFI_PASS", hex_encode(n.wifi_pass)});
     }
     return kv;
 }
@@ -422,6 +429,10 @@ void network_load(NetworkSettings& n, const std::string& path) {
         if (hex_decode(it->second, &ssid) && wifi_ssid_ok(ssid)) n.wifi_ssid = ssid;
     }
     if (auto it = kv.find("WIFI_PSK"); it != kv.end() && it->second.size() == 64 && !n.wifi_ssid.empty()) n.wifi_psk = it->second;
+    if (auto it = kv.find("WIFI_PASS"); it != kv.end() && !n.wifi_psk.empty()) {
+        std::string pass;
+        if (hex_decode(it->second, &pass) && wifi_pass_ok(pass)) n.wifi_pass = pass;
+    }
 }
 
 std::string json_str(const std::string& s) {

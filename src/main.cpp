@@ -1104,7 +1104,8 @@ int main(int argc, char** argv) {
         std::string err;
         if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
         if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
-        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), n.wifi_psk.empty() ? "-" : n.wifi_psk}, 60);
+        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), n.wifi_psk.empty() ? "-" : n.wifi_psk,
+                                       n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)}, 60);
         while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
         if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
         bool ok = out.rfind("ok ", 0) == 0;

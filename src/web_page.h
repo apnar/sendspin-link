@@ -158,7 +158,7 @@ a { color:var(--accent); }
       <div><input type="text" id="wifi_ssid" name="wifi_ssid" maxlength="32" autocomplete="off">
         <button type="button" class="plain" id="wifi-scan" style="margin-left:6px">Scan</button>
         <div id="wifi-list" class="hidden" style="margin-top:6px"></div>
-        <div class="help">WPA2 or open (WPA3-only networks are not supported yet). Leave it empty for no Wi-Fi.</div></div></div>
+        <div class="help">WPA2, WPA3 or open. Leave it empty for no Wi-Fi.</div></div></div>
     <div class="row"><label for="wifi_open">Security</label>
       <div><select id="wifi_open" name="wifi_open"><option value="off">Password (WPA2)</option><option value="on">Open network</option></select></div></div>
     <div class="row" id="wifi-pw-row"><label for="wifi_password">Wi-Fi password</label>

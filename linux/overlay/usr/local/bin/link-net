@@ -10,7 +10,7 @@
 #   link-net confirm
 #   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
 #   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
-#   link-net wifi-test SSIDHEX PSK|-   join that network beside the active interface and say whether it worked
+#   link-net wifi-test SSIDHEX PSK|- [PASSHEX]   join that network beside the active interface and say whether it worked
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
 #
 # network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
@@ -21,6 +21,8 @@
 #   CONNECTION=auto|ethernet|wifi                             auto (default): Ethernet with a cable, else Wi-Fi
 #   WIFI_SSID=<hex>                                           the network's name, hex (any bytes, nothing to quote)
 #   WIFI_PSK=<64 hex>                                         WPA2's key (PBKDF2 of the passphrase); empty: open
+#   WIFI_PASS=<hex>                                           the passphrase itself, hex: WPA3 (SAE) needs it; without
+#                                                             it only WPA2 is offered
 #   WIFI_COUNTRY=US                                           regulatory country (ISO 3166 alpha-2), mainline
 #                                                             kernel only; default US
 #
@@ -28,7 +30,9 @@
 # firmware, from the system partition of the slot the Link booted.  Copied once to /data/sendspin-linux/wifi, so a
 # Fire OS update that rewrites the other slot cannot leave us with modules for another kernel build.  Loaded only
 # when Wi-Fi is wanted (or scanned for), never unloaded (Amazon's MT76x8 driver is not known to unload cleanly).
-# Stock Alpine wpa_supplicant 2.12 joins with it (WPA2-PSK, CCMP; 2026-12-09); WPA3-only networks are not offered.
+# Stock Alpine wpa_supplicant 2.12 joins with it (WPA2-PSK, CCMP; 2026-12-09).  WPA3 (SAE, with PMF) works on the
+# mainline kernel's build of the driver (2026-12-10); with the passphrase known, a network is offered both ways and
+# wpa_supplicant takes the strongest the access point allows.
 # On the mainline kernel the driver is MediaTek's gen4 driver as lidar-mainline and pinna ported it, built with the
 # kernel (/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko), on the same firmware files.
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -43,7 +47,7 @@ WAIT=90
 uptime_s() { cut -d. -f1 /proc/uptime; }
 
 load() {
-    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_COUNTRY=US
+    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
     [ -f $C ] && . $C
 }
 
@@ -149,11 +153,33 @@ wpa_stop() {
 }
 
 # The network block of a wpa_supplicant.conf, for SSIDHEX and PSK ("" or "-": open)
+# The global lines of a wpa_supplicant.conf: its control socket directory, and SAE either way (hunting-and-pecking
+# or hash-to-element, whichever the access point takes)
+wpa_head() {
+    echo "ctrl_interface=$1"
+    echo "sae_pwe=2"
+}
+
+# The network block of a wpa_supplicant.conf, for SSIDHEX, PSK ("" or "-": open) and PASSHEX (the passphrase,
+# hex; "" or "-": none, WPA2 only)
 wpa_net() {
     echo "network={"
     echo "    ssid=$1"
     echo "    scan_ssid=1"
-    if [ -n "$2" ] && [ "$2" != - ]; then echo "    key_mgmt=WPA-PSK WPA-PSK-SHA256"; echo "    psk=$2"; else echo "    key_mgmt=NONE"; fi
+    if [ -n "$2" ] && [ "$2" != - ]; then
+        if [ -n "$3" ] && [ "$3" != - ]; then
+            # WPA2 or WPA3, whichever the network offers (both: SAE); PMF where the network has it (WPA3 needs it)
+            echo "    key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
+            echo "    psk=$2"
+            printf '    sae_password="%s"\n' "$(printf "$(echo "$3" | sed 's/../\\x&/g')")"
+            echo "    ieee80211w=1"
+        else
+            echo "    key_mgmt=WPA-PSK WPA-PSK-SHA256"
+            echo "    psk=$2"
+        fi
+    else
+        echo "    key_mgmt=NONE"
+    fi
     echo "}"
 }
 
@@ -179,7 +205,7 @@ up() {
     done
     if [ "$IF" = wlan0 ]; then
         ip link set wlan0 up
-        ( umask 077; { echo "ctrl_interface=/run/wpa_supplicant"; wpa_net "$WIFI_SSID" "$WIFI_PSK"; } > /run/wpa_supplicant.conf )
+        ( umask 077; { wpa_head /run/wpa_supplicant; wpa_net "$WIFI_SSID" "$WIFI_PSK" "$WIFI_PASS"; } > /run/wpa_supplicant.conf )
         wpa_supplicant -B -s -i wlan0 -D nl80211 -c /run/wpa_supplicant.conf -P /run/wpa_supplicant.pid 9>&- ||
             echo "network: wpa_supplicant did not start" >&2
     elif [ -e /sys/class/net/wlan0 ]; then
@@ -292,7 +318,7 @@ scan)
     echo "$out" | scan_parse
     ;;
 wifi-test)
-    SSID="$2" PSK="$3"
+    SSID="$2" PSK="$3" PASS="$4"
     case "$SSID" in ""|*[!0-9a-fA-F]*) echo "fail the network name is missing"; exit 0 ;; esac
     if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
         load
@@ -310,28 +336,32 @@ wifi-test)
       wifi_load > /dev/null || { echo "fail no Wi-Fi driver"; exit 0; }
       ip link set wlan0 up
       T=/run/wpa-test
-      ( umask 077; { echo "ctrl_interface=$T"; wpa_net "$SSID" "$PSK"; } > $T.conf )
+      ( umask 077; { wpa_head $T; wpa_net "$SSID" "$PSK" "$PASS"; } > $T.conf )
       wpa_supplicant -B -i wlan0 -D nl80211 -c $T.conf -P $T.pid > /dev/null 2>&1 9>&- || { echo "fail wpa_supplicant did not start"; exit 0; }
       state="" seen=""
       i=0
       while [ $i -lt 25 ]; do
           state=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
-          case "$state" in COMPLETED) break ;; ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen="$seen $state" ;; esac
+          case "$state" in COMPLETED) break ;; AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen="$seen $state" ;; esac
           sleep 1; i=$((i + 1))
       done
       if [ "$state" = COMPLETED ]; then
           sig=$(wifi_signal)
-          freq=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p')
+          st=$(wpa_cli -p $T -i wlan0 status 2>/dev/null)
+          freq=$(echo "$st" | sed -n 's/^freq=//p')
+          case "$(echo "$st" | sed -n 's/^key_mgmt=//p')" in SAE*) sec=wpa3 ;; NONE|"") sec=open ;; *) sec=wpa2 ;; esac
           # a lease asked for and not kept: the address may be the active interface's own (a reservation per MAC)
           printf '#!/bin/sh\n[ "$1" = bound ] && echo "$ip" > %s.ip\nexit 0\n' $T > $T.dhcp && chmod +x $T.dhcp
           rm -f $T.ip
           udhcpc -i wlan0 -n -q -t 4 -T 2 -s $T.dhcp > /dev/null 2>&1 9>&-
           ip=$(cat $T.ip 2>/dev/null)
-          if [ -n "$ip" ]; then echo "ok signal=$sig freq=$freq ip=$ip"; else echo "fail joined (signal $sig dBm), but no DHCP lease"; fi
+          if [ -n "$ip" ]; then echo "ok signal=$sig freq=$freq ip=$ip security=$sec"; else echo "fail joined (signal $sig dBm), but no DHCP lease"; fi
       else
           case "$seen" in
               *4WAY_HANDSHAKE*) echo "fail the password was not accepted" ;;
               *ASSOC*) echo "fail the network did not let the Link join" ;;
+              # WPA3 checks the password in its authentication exchange (SAE), before association
+              *AUTHENTICATING*) echo "fail the password was not accepted, or the network refused the Link" ;;
               *) echo "fail the network was not found" ;;
           esac
       fi

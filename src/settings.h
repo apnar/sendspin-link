@@ -46,10 +46,12 @@ struct NetworkSettings {
     std::string connection = "auto";       // auto (Ethernet with a cable, else Wi-Fi) | ethernet | wifi
     std::string wifi_ssid;                 // the network's name, as bytes (kept hex in the file)
     std::string wifi_psk;                  // WPA2's 256-bit key, 64 hex digits; empty: an open network
+    std::string wifi_pass;                 // the passphrase (kept hex in the file): WPA3's SAE needs it; empty when
+                                           // a 64-digit key was given or for a network saved before WPA3
 };
 
 // WPA2's key from a passphrase (IEEE 802.11i: PBKDF2-HMAC-SHA1, the SSID as salt, 4096 rounds, 256 bits), as
-// wpa_passphrase makes it: the passphrase itself is never stored
+// wpa_passphrase makes it (WPA3 takes the passphrase itself, which is stored too)
 std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid);
 std::string hex_encode(const std::string& bytes);
 bool hex_decode(const std::string& hex, std::string* out);
