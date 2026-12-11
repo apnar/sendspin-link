@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -111,20 +112,37 @@ void AlsaCapture::stop() {
 
 void AlsaCapture::run() {
     std::vector<int16_t> buf(PERIOD_FRAMES * CHANNELS);
-    unsigned overruns = 0;
+    unsigned overruns = 0, reopens = 0;
+    // An error other than an overrun (the device gone wrong under us): closed and opened again, 1 s, 2 s, ...
+    // 30 s apart, rather than the line-in going dead until the daemon restarts
+    auto reopen = [&] {
+        if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        present_.store(false);
+        above_ms_ = below_ms_ = 0;
+        for (unsigned wait_s = 1; run_.load(); wait_s = wait_s < 30 ? wait_s * 2 : 30) {
+            for (unsigned i = 0; i < wait_s * 10 && run_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (!run_.load()) return;
+            if (open_pcm()) {
+                std::fprintf(stderr, "capture: open again (%u)\n", ++reopens);
+                return;
+            }
+        }
+    };
     while (run_.load()) {
+        if (fd_ < 0) { reopen(); continue; }
         snd_xferi x{};
         x.buf = buf.data();
         x.frames = PERIOD_FRAMES;
         if (ioctl(fd_, SNDRV_PCM_IOCTL_READI_FRAMES, &x)) {
             if (errno == EPIPE) {           // overrun: the reader fell 160 ms behind
                 if (++overruns <= 5 || overruns % 100 == 0) std::fprintf(stderr, "capture: overrun %u\n", overruns);
-                if (!recover()) break;
+                if (!recover()) reopen();
                 continue;
             }
             if (errno == EINTR || errno == EAGAIN) continue;
             std::fprintf(stderr, "capture: read: %s\n", std::strerror(errno));
-            break;
+            reopen();
+            continue;
         }
         int64_t now = sendspin::SendspinClient::now_us();
         // What the driver holds beyond this period is newer: the period's first sample is that much plus one

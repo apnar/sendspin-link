@@ -30,7 +30,7 @@ next steps take their inputs from them.
 git submodule update --init
 
 # the boot chain's RAM patches (applied by the BROM step at every boot)
-python3 boot/patch_preloader.py backup/boot0.bin backup/lk_b.bin preloader-patched.bin
+python3 boot/patch_preloader.py backup/boot0.bin backup/lk_a.bin,backup/lk_b.bin preloader-patched.bin
 python3 boot/build_tramp.py tramp.bin
 
 # the kernel and its boot image (docs/kernel.md)
@@ -106,7 +106,7 @@ curl -fLO https://d1s31zyz7dcc2d.cloudfront.net/2024/8/24/0b1471f8-0398-4f58-8cc
 md5sum update-kindle-sapphire-NS6564_user_5411_0010705249156.bin    # a1c2ae55fb83fd72c34b9eb3f7fe8f26 (341 MB)
 python3 tools/wifi-firmware.py update-kindle-sapphire-NS6564_user_5411_0010705249156.bin wifi-fw/   # needs debugfs
 ssh root@<link> mkdir -p /data/sendspin-linux/wifi/firmware
-scp -O wifi-fw/* root@<link>:/data/sendspin-linux/wifi/firmware/
+scp -O wifi-fw/*7668* wifi-fw/*76x8* wifi-fw/wifi.cfg root@<link>:/data/sendspin-linux/wifi/firmware/
 ```
 
 `tools/wifi-firmware.py` rebuilds the system partition from the update's payload, checks it against the hashes the

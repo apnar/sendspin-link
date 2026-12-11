@@ -9,12 +9,14 @@
 //   POST /api/network/confirm
 //   POST /api/restart | /api/reboot
 //   POST /api/esphome/forget    forget Home Assistant's key (esphome_api.h)
-//   GET  /api/wifi/scan         Wi-Fi networks in range (link-net scan)
+//   POST /api/wifi/scan         Wi-Fi networks in range (link-net scan)
 //   POST /api/wifi/test         wifi_ssid, wifi_password, wifi_open: join beside the active interface, say how it went
 //
 // Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS
 // preflight, which this server never grants, so another site open in a browser on the LAN cannot change
-// settings.  With a password set (web_password), every request needs HTTP Basic authentication (any user name).
+// settings.  Every request with a Host header must name this device (an IP address, localhost, the host name or
+// <host name>.local): a page that rebinds its own DNS name to the Link's address is same-origin and could send the
+// header, but its requests still carry its own name.  A request has 5 s in all to arrive.  With a password set (web_password), every request needs HTTP Basic authentication (any user name).
 // Plain HTTP on the LAN: the password keeps out casual hands, not someone reading the network.
 #pragma once
 
@@ -24,6 +26,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <vector>
 
 class WebUi {
 public:
@@ -41,6 +44,7 @@ public:
         std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
         std::function<std::string()> password;   // empty: none
+        std::function<std::vector<std::string>()> host_names;   // names the Host header may carry (besides IPs, localhost)
     };
 
     WebUi(uint16_t port, Handlers h) : port_(port), h_(std::move(h)) {}
@@ -54,6 +58,7 @@ public:
 private:
     void run();
     void serve(int fd);
+    bool host_ok(const std::string& host_hdr) const;
 
     uint16_t port_;
     Handlers h_;

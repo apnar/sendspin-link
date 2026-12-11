@@ -19,6 +19,7 @@
 #include "esphome_api.h"
 #include "settings.h"
 #include "web_ui.h"
+#include "net_iface.h"
 // Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for
 // protocol tests against a real server)
 #ifdef SL_LINK_HW
@@ -234,11 +235,14 @@ static std::string tzif_from_posix(const std::string& posix) {
     return o;
 }
 
-// A POSIX TZ rule as Home Assistant sends it: printable, no slash (no file path), bounded
+// A POSIX TZ rule as Home Assistant sends it: printable and bounded, and not a file name. musl reads TZ
+// as a zoneinfo path when it starts with ':' or has a '/' before the first ','; a '/' after it is the
+// rule's switch time ("CET-1CEST,M3.5.0,M10.5.0/3").
 static bool tz_rule_ok(const std::string& tz) {
-    if (tz.empty() || tz.size() > 100) return false;
-    for (unsigned char c : tz) if (c < 0x20 || c > 0x7e || c == '/') return false;
-    return true;
+    if (tz.empty() || tz.size() > 100 || tz[0] == ':') return false;
+    for (unsigned char c : tz) if (c < 0x20 || c > 0x7e) return false;
+    size_t slash = tz.find('/');
+    return slash == std::string::npos || tz.find(',') < slash;
 }
 
 static bool write_file(const std::string& path, const std::string& data, unsigned mode) {
@@ -364,21 +368,6 @@ static std::string read_tail(const std::string& path, size_t max) {
     out.resize(fread(out.data(), 1, out.size(), f));
     fclose(f);
     if (from) if (size_t nl = out.find('\n'); nl != std::string::npos) out.erase(0, nl + 1);
-    return out;
-}
-
-static std::string ipv4_address() {
-    ifaddrs* ifs = nullptr;
-    std::string out;
-    if (getifaddrs(&ifs)) return out;
-    for (ifaddrs* i = ifs; i; i = i->ifa_next) {
-        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_UP)) continue;
-        char b[INET_ADDRSTRLEN];
-        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr, b, sizeof b);
-        out = b;
-        break;
-    }
-    freeifaddrs(ifs);
     return out;
 }
 
@@ -753,6 +742,7 @@ int main(int argc, char** argv) {
 #else
         false;
 #endif
+    int64_t last_net_apply_ms = -100000;   // when the page last started a network trial (link-net apply)
     const bool has_net =
 #ifdef SL_LINK_HW
         true;
@@ -911,6 +901,7 @@ int main(int argc, char** argv) {
 #endif
     };
     std::function<void()> mdns_esphome_txt;
+    std::mutex mdns_txt_mu;   // mdns_esphome_txt is set after the API thread runs, which may call it (a new key)
     if (esphome_port) {
         EsphomeApi::Handlers ah;
         ah.device = [&] {
@@ -945,6 +936,10 @@ int main(int argc, char** argv) {
         ah.time = ha_time;
 #endif
         api = std::make_unique<EsphomeApi>(static_cast<uint16_t>(esphome_port), state + "/esphome-key", ah);
+        api->on_key_changed = [&] {   // set before the thread starts
+            std::lock_guard<std::mutex> l(mdns_txt_mu);
+            if (mdns_esphome_txt) mdns_esphome_txt();
+        };
         if (!api->start()) api.reset();
     }
 #ifdef SL_LINK_HW
@@ -963,13 +958,21 @@ int main(int argc, char** argv) {
                                                 EsphomeApi::NOISE_NAME};
         };
         int idx = announce->add({node, "_esphomelib._tcp", static_cast<uint16_t>(esphome_port), txt()});
+        std::lock_guard<std::mutex> l(mdns_txt_mu);
         mdns_esphome_txt = [&announce, idx, txt] { announce->set_txt(idx, txt()); };
-        api->on_key_changed = [&mdns_esphome_txt] { if (mdns_esphome_txt) mdns_esphome_txt(); };
     }
 #endif
 
     WebUi::Handlers wh;
     wh.password = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.web_password; };
+    // The names the page may be opened by: the announced one, and during a trial the one on trial
+    wh.host_names = [&] {
+        std::vector<std::string> v{mdns_host};
+        char h[256] = "";
+        if (gethostname(h, sizeof h - 1) == 0 && h[0]) v.push_back(h);
+        if (has_net) { NetworkSettings n; network_load(n, netconf); v.push_back(n.hostname); }
+        return v;
+    };
     wh.status_json = [&] {
         Status st;
         std::string nm;
@@ -991,7 +994,7 @@ int main(int argc, char** argv) {
         j += "\"version\":" + json_str(SENDSPIN_LINK_VERSION);
         j += ",\"name\":" + json_str(nm);
         j += ",\"hostname\":" + json_str(mdns_host);
-        j += ",\"ip\":" + json_str(ipv4_address());
+        j += ",\"ip\":" + json_str(sl::lan_ipv4_str());
         j += ",\"uptime\":" + std::to_string(uptime_s());
         j += std::string(",\"connected\":") + (st.connected ? "true" : "false");
         j += std::string(",\"synced\":") + (st.synced ? "true" : "false");
@@ -1093,14 +1096,20 @@ int main(int argc, char** argv) {
         std::string err;
         if (!network_apply(n, form, &err)) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
         if (network_pairs(n) == network_pairs(before)) return "{\"ok\":true,\"unchanged\":true}";
-        if (access("/run/link-net.pending", F_OK) == 0)
+        // link-net makes the trial's marker atomically; the page sees it a moment after link-net starts, so a
+        // second save in that moment is refused here too (the first's file is not yet moved into place)
+        if (access("/run/link-net.pending", F_OK) == 0 || access("/run/link-net.reverting", F_OK) == 0 ||
+            mono_ms() - last_net_apply_ms < 10000)
             return "{\"ok\":false,\"errors\":\"a change is already on trial: confirm it or wait for it to go back\"}";
         const std::string tmp = netconf + ".new";
         if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600))
             return "{\"ok\":false,\"errors\":\"could not write the network settings\"}";
         fprintf(stderr, "network: trying %s\n", n.address.empty() ? "DHCP" : n.address.c_str());
         run_cmd({"/usr/local/bin/link-net", "apply", tmp}, false);
-        std::string host = n.address.empty() ? n.hostname + ".local" : n.address.substr(0, n.address.find('/'));
+        last_net_apply_ms = mono_ms();
+        // where to confirm from: a static address, or with DHCP the name announced now (a new host name is announced
+        // only once confirmed: the player restarts under it then)
+        std::string host = n.address.empty() ? mdns_host + ".local" : n.address.substr(0, n.address.find('/'));
         std::string url = "http://" + host + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
         return "{\"ok\":true,\"url\":" + json_str(url) + ",\"confirm_within\":90,\"dhcp\":" +
                (n.address.empty() ? "true" : "false") + "}";
@@ -1295,7 +1304,7 @@ int main(int argc, char** argv) {
             if (!told_any || st.iface != told.iface) {
                 keys.push_back(HK_CONNECTION);
                 keys.push_back(HK_WIFI_SIGNAL);
-                if (told_any && mdns_esphome_txt) mdns_esphome_txt();     // its network= follows (ethernet, wifi)
+                if (told_any) { std::lock_guard<std::mutex> l(mdns_txt_mu); if (mdns_esphome_txt) mdns_esphome_txt(); }     // its network= follows (ethernet, wifi)
             }
             else if (now - signal_told_at >= std::chrono::seconds(30) && std::abs(st.wifi_signal - signal_told) >= 2) {
                 keys.push_back(HK_WIFI_SIGNAL);
@@ -1324,7 +1333,7 @@ int main(int argc, char** argv) {
         // The host name changed (a network change confirmed, or reverted back): start again, for the mDNS name
         if (auto now = std::chrono::steady_clock::now(); now >= next_host_check) {
             next_host_check = now + std::chrono::seconds(5);
-            if (access("/run/link-net.pending", F_OK) != 0) {
+            if (access("/run/link-net.pending", F_OK) != 0 && access("/run/link-net.reverting", F_OK) != 0) {
                 NetworkSettings n;
                 n.hostname = mdns_host;
                 network_load(n, netconf);

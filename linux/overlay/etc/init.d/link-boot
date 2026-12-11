@@ -33,7 +33,9 @@ dropbear -R -s -p 22                             # keys only (/root/.ssh/authori
 # network
 (
     sleep 30
-    if ip -4 addr show scope global | grep -q "inet " && pidof sendspin-link > /dev/null; then
+    # the interface link-net uses (the USB gadget's 192.168.7.2 is global scope too and counts for nothing)
+    if ip -4 addr show dev "$(cat /run/link-net.iface 2>/dev/null)" scope global 2>/dev/null | grep -q "inet " &&
+       pidof sendspin-link > /dev/null; then
         echo "healthy $(cat /proc/uptime)"
     else
         echo "NOT healthy $(cat /proc/uptime)"

@@ -404,7 +404,7 @@ $("#wifi-scan").addEventListener("click", async () => {
   const box = $("#wifi-list"), b = $("#wifi-scan");
   b.disabled = true; b.textContent = "Scanning\u2026";
   try {
-    const d = await (await fetch("/api/wifi/scan")).json();
+    const d = await post("/api/wifi/scan", {});
     box.innerHTML = "";
     if (!d.networks || !d.networks.length) box.textContent = d.errors || "No networks found.";
     for (const n of d.networks || []) {

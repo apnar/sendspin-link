@@ -1,5 +1,6 @@
 // sendspin-link: a minimal mDNS responder (mdns_responder.h)
 #include "mdns_responder.h"
+#include "net_iface.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -23,7 +24,7 @@ const char* const ENUM = "_services._dns-sd._udp.local";
 void put16(std::vector<uint8_t>& b, uint16_t v) { b.push_back(v >> 8); b.push_back(v & 0xff); }
 void put32(std::vector<uint8_t>& b, uint32_t v) { put16(b, v >> 16); put16(b, v & 0xffff); }
 
-// A dotted name as labels; the first label (an instance name) may itself hold dots only if escaped: ours do not
+// A dotted name as labels (host and service type names: no dots inside a label)
 void put_name(std::vector<uint8_t>& b, const std::string& name) {
     size_t start = 0;
     while (start < name.size()) {
@@ -36,6 +37,20 @@ void put_name(std::vector<uint8_t>& b, const std::string& name) {
         start = dot + 1;
     }
     b.push_back(0);
+}
+
+// A service instance name: the instance is one label whatever it holds ("Dr. X's Link" keeps its dot,
+// RFC 6763 4.3), at most 63 bytes, cut back to a whole UTF-8 character; then the service type
+std::string inst_label(const std::string& instance) {
+    size_t len = instance.size() > 63 ? 63 : instance.size();
+    while (len > 0 && len < instance.size() && (static_cast<unsigned char>(instance[len]) & 0xc0) == 0x80) len--;
+    return instance.substr(0, len);
+}
+void put_inst(std::vector<uint8_t>& b, const std::string& instance, const std::string& type) {
+    std::string l = inst_label(instance);
+    b.push_back(static_cast<uint8_t>(l.size()));
+    b.insert(b.end(), l.begin(), l.end());
+    put_name(b, type);
 }
 
 // A name from a packet (compression pointers followed, at most 16), lower-cased; false if malformed
@@ -68,20 +83,6 @@ bool read_name(const uint8_t* p, size_t n, size_t& off, std::string& out) {
 std::string lower(std::string s) {
     for (auto& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
     return s;
-}
-
-uint32_t first_ipv4(unsigned* ifindex) {
-    ifaddrs* ifs = nullptr;
-    if (getifaddrs(&ifs)) return 0;
-    uint32_t a = 0;
-    for (ifaddrs* i = ifs; i; i = i->ifa_next) {
-        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_UP)) continue;
-        a = reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr;
-        *ifindex = if_nametoindex(i->ifa_name);
-        break;
-    }
-    freeifaddrs(ifs);
-    return a;
 }
 
 }  // namespace
@@ -143,7 +144,7 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
     put16(b, static_cast<uint16_t>(additional.size()));
     auto rec = [&](const Rec& r) {
         const Service* sv = r.svc >= 0 && r.svc < static_cast<int>(services_.size()) ? &services_[r.svc] : nullptr;
-        std::string type = sv ? sv->type + ".local" : "", inst = sv ? sv->instance + "." + type : "";
+        std::string type = sv ? sv->type + ".local" : "";
         switch (r.kind) {
             case K_ENUM:
                 put_name(b, ENUM); put16(b, T_PTR); put16(b, 1); put32(b, ttl);
@@ -151,15 +152,15 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
                 break;
             case K_PTR:
                 put_name(b, type); put16(b, T_PTR); put16(b, 1); put32(b, ttl);
-                { std::vector<uint8_t> d; put_name(d, inst); put16(b, static_cast<uint16_t>(d.size())); b.insert(b.end(), d.begin(), d.end()); }
+                { std::vector<uint8_t> d; put_inst(d, sv->instance, type); put16(b, static_cast<uint16_t>(d.size())); b.insert(b.end(), d.begin(), d.end()); }
                 break;
             case K_SRV:
-                put_name(b, inst); put16(b, T_SRV); put16(b, 0x8001); put32(b, ttl);
+                put_inst(b, sv->instance, type); put16(b, T_SRV); put16(b, 0x8001); put32(b, ttl);
                 { std::vector<uint8_t> d; put16(d, 0); put16(d, 0); put16(d, sv->port); put_name(d, host);
                   put16(b, static_cast<uint16_t>(d.size())); b.insert(b.end(), d.begin(), d.end()); }
                 break;
             case K_TXT: {
-                put_name(b, inst); put16(b, T_TXT); put16(b, 0x8001); put32(b, ttl);
+                put_inst(b, sv->instance, type); put16(b, T_TXT); put16(b, 0x8001); put32(b, ttl);
                 std::vector<uint8_t> d;
                 for (auto& kv : sv->txt) {
                     size_t n = kv.size() > 255 ? 255 : kv.size();
@@ -211,7 +212,7 @@ void MdnsResponder::run() {
         if (now >= next_check) {          // the address, every 5 s: announce a new one (twice, RFC 6762 8.3)
             next_check = now + std::chrono::seconds(5);
             unsigned ifindex = 0;
-            uint32_t a = first_ipv4(&ifindex);
+            uint32_t a = sl::lan_ipv4(&ifindex);
             // a new address, or the same one on another interface (a static address moved from Ethernet to Wi-Fi:
             // the group joined and the multicast interface set again, or the announcements go out of the old one)
             if (a != addr_ || (a && ifindex != ifindex_)) {
@@ -301,7 +302,7 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
         if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
         for (int i = 0; i < static_cast<int>(services_.size()); i++) {
             if (i == withdrawn_) continue;
-            std::string st = lower(services_[i].type) + ".local", inst = lower(services_[i].instance) + "." + st;
+            std::string st = lower(services_[i].type) + ".local", inst = lower(inst_label(services_[i].instance)) + "." + st;
             if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
             else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});
             else if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});

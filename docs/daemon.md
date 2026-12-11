@@ -70,6 +70,9 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every 
 - A small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`) and
   the host's A record, announced at start and when the address changes, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
+  The address is the one on the interface link-net reports in use (`/run/link-net.iface`), else the default
+  route's (`net_iface.h`); never the USB gadget's 192.168.7.2, which on Wi-Fi would otherwise come first. The
+  instance name is one DNS label whatever it holds ("Dr. X's Link" keeps its dot), cut at 63 bytes.
 - **After a lost connection** the daemon withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
   and announces it again: 5 s after the drop, then 1, 2 and 5 minutes apart, and every 5 minutes until a server is
   back. Music Assistant (aiosendspin) treats a connection that dropped with no goodbye and no playback as a finished

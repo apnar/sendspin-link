@@ -301,7 +301,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +#endif
 --- a/sound/soc/mediatek/mt8516/mt8516-afe-common.h
 +++ b/sound/soc/mediatek/mt8516/mt8516-afe-common.h
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,139 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * MediaTek MT8516 audio front end common definitions
@@ -316,6 +316,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +
 +#include <linux/clk.h>
 +#include <linux/mutex.h>
++#include <linux/spinlock.h>
 +#include <linux/types.h>
 +
 +enum {
@@ -417,6 +418,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +	int irq;
 +	/* set at shutdown (reboot, kexec): no memif may start again */
 +	bool dead;
++	spinlock_t dead_lock;	/* a START's check of dead and its memif enable, against shutdown setting it */
 +	/* protects the reference counters below */
 +	struct mutex clk_lock;
 +	int afe_on_ref_cnt;
@@ -441,7 +443,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +#endif
 --- a/sound/soc/mediatek/mt8516/mt8516-afe-pcm.c
 +++ b/sound/soc/mediatek/mt8516/mt8516-afe-pcm.c
-@@ -0,0 +1,1651 @@
+@@ -0,0 +1,1668 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * MediaTek MT8516 ALSA SoC audio front end platform driver
@@ -503,7 +505,11 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +		SNDRV_PCM_INFO_MMAP_VALID,
 +	.buffer_bytes_max = 1024 * 1024,
 +	.period_bytes_min = 256,
-+	.period_bytes_max = 512 * 1024,
++	/*
++	 * The IRQ counter is 18 bits (irq_cnt_maskbit 0x3ffff): a period of at most 256 KiB stays within it at
++	 * any format (mono 16-bit: 131072 frames)
++	 */
++	.period_bytes_max = 256 * 1024,
 +	.periods_min = 2,
 +	.periods_max = 256,
 +	.fifo_size = 0,
@@ -652,12 +658,17 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +{
 +	struct mtk_base_afe *afe = snd_soc_dai_get_drvdata(dai);
 +	struct mt8516_afe_private *afe_priv = afe->platform_priv;
++	unsigned long flags;
++	int ret;
 +
-+	if (READ_ONCE(afe_priv->dead) &&
-+	    (cmd == SNDRV_PCM_TRIGGER_START || cmd == SNDRV_PCM_TRIGGER_RESUME ||
-+	     cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE))
-+		return -ENODEV;
-+	return mtk_afe_fe_trigger(substream, cmd, dai);
++	if (cmd != SNDRV_PCM_TRIGGER_START && cmd != SNDRV_PCM_TRIGGER_RESUME &&
++	    cmd != SNDRV_PCM_TRIGGER_PAUSE_RELEASE)
++		return mtk_afe_fe_trigger(substream, cmd, dai);
++	/* the check and the enable as one against shutdown: a start either runs before it (and stop_all ends it) or fails */
++	spin_lock_irqsave(&afe_priv->dead_lock, flags);
++	ret = afe_priv->dead ? -ENODEV : mtk_afe_fe_trigger(substream, cmd, dai);
++	spin_unlock_irqrestore(&afe_priv->dead_lock, flags);
++	return ret;
 +}
 +
 +static const struct snd_soc_dai_ops mt8516_afe_fe_dai_ops = {
@@ -1928,6 +1939,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +
 +	afe->dev = dev;
 +	afe->platform_priv = afe_priv;
++	spin_lock_init(&afe_priv->dead_lock);
 +	afe_priv->i2s.apll = MT8516_AFE_APLL_NONE;
 +	afe_priv->tdm_in.apll = MT8516_AFE_APLL_NONE;
 +	afe_priv->tdm_out.apll = MT8516_AFE_APLL_NONE;
@@ -1991,6 +2003,11 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +	}
 +
 +	afe->mtk_afe_hardware = &mt8516_afe_hardware;
++	/*
++	 * Each PCM's buffer allocated once at probe (1 MiB: two PCMs on the Link) rather than at every open: a
++	 * 64 KiB contiguous block found at open after weeks of uptime is not certain on 512 MB with no compaction
++	 */
++	afe->preallocate_buffers = true;
 +	afe->memif_fs = mt8516_afe_memif_fs;
 +	afe->irq_fs = mt8516_afe_memif_fs;
 +
@@ -2059,13 +2076,15 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +static void mt8516_afe_pcm_dev_shutdown(struct platform_device *pdev)
 +{
 +	struct mtk_base_afe *afe = platform_get_drvdata(pdev);
-+
 +	struct mt8516_afe_private *afe_priv;
++	unsigned long flags;
 +
 +	if (!afe)
 +		return;
 +	afe_priv = afe->platform_priv;
-+	WRITE_ONCE(afe_priv->dead, true);
++	spin_lock_irqsave(&afe_priv->dead_lock, flags);
++	afe_priv->dead = true;
++	spin_unlock_irqrestore(&afe_priv->dead_lock, flags);
 +	if (afe_priv->irq > 0)
 +		disable_irq(afe_priv->irq);
 +	mt8516_afe_stop_all(afe);
@@ -2310,7 +2329,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +#endif
 --- a/sound/soc/mediatek/mt8516/mt8516-amazon-sapphire.c
 +++ b/sound/soc/mediatek/mt8516/mt8516-amazon-sapphire.c
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,359 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Amazon Echo Link ("sapphire") ALSA SoC machine driver, MT8167 (MT8516 AFE).
@@ -2437,13 +2456,25 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +	return sapphire_mclk_hw_params(substream, params);
 +}
 +
++/* the link's CS42526 by its compatible, not by its place in sound-dai */
++static struct snd_soc_component *sapphire_dac(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_dai *dai;
++	int i;
++
++	for_each_rtd_codec_dais(rtd, i, dai)
++		if (dai->component->dev && of_device_is_compatible(dai->component->dev->of_node, "cirrus,cs42526"))
++			return dai->component;
++	return NULL;
++}
++
 +static int sapphire_hdmio_prepare(struct snd_pcm_substream *substream)
 +{
 +	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
-+	struct snd_soc_component *codec = snd_soc_rtd_to_codec(rtd, 0)->component;	/* the CS42526 */
++	struct snd_soc_component *codec = sapphire_dac(rtd);
 +	int val;
 +
-+	if (!sapphire_tdm.next_rate ||
++	if (!codec || !sapphire_tdm.next_rate ||
 +	    (sapphire_tdm.next_rate == sapphire_tdm.rate && sapphire_tdm.next_width == sapphire_tdm.width))
 +		return 0;
 +
@@ -2552,12 +2583,18 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +	of_node_put(data);
 +}
 +
++/*
++ * One link's codec nodes put.  Registered right after that link's codecs are parsed, so devres runs it before
++ * the codec array (devm_kcalloc'd by the parse) is freed; the link (in a static card) is left without codecs
++ * for the next probe.
++ */
 +static void sapphire_put_codecs(void *data)
 +{
-+	struct snd_soc_card *card = data;
++	struct snd_soc_dai_link *link = data;
 +
-+	snd_soc_of_put_dai_link_codecs(&card->dai_link[DAI_LINK_HDMIO]);
-+	snd_soc_of_put_dai_link_codecs(&card->dai_link[DAI_LINK_I2S]);
++	snd_soc_of_put_dai_link_codecs(link);
++	link->codecs = NULL;
++	link->num_codecs = 0;
 +}
 +
 +static int sapphire_parse_codecs(struct device *dev, const char *name,
@@ -2576,7 +2613,7 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +	if (ret)
 +		return dev_err_probe(dev, ret, "failed to get %s codecs\n", name);
 +
-+	return 0;
++	return devm_add_action_or_reset(dev, sapphire_put_codecs, link);
 +}
 +
 +/* removal: the card (and the codec) is unregistered before this runs, so no unmute write any more */
@@ -2620,10 +2657,6 @@ From lidar-mainline by LeagueRaINi (GPL-2.0, sound/soc/mediatek/mt8516 at commit
 +		link->cpus->of_node = platform_node;
 +		link->platforms->of_node = platform_node;
 +	}
-+
-+	ret = devm_add_action(dev, sapphire_put_codecs, card);
-+	if (ret)
-+		return ret;
 +
 +	ret = sapphire_parse_codecs(dev, "hdmio-dai-link",
 +				    &card->dai_link[DAI_LINK_HDMIO]);

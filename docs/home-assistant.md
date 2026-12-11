@@ -92,7 +92,10 @@ As ESPHome's `api: encryption:` without a key in the YAML:
 - Deleting the device in Home Assistant sends an empty key, which starts over. The settings page's *Forget Home
   Assistant's key* does the same from the Link's side (for example when Home Assistant lost the device while the Link
   was off).
-- The Sendspin pairing token goes only over the connection that holds the key, as ESPHome hands it out.
+- The Sendspin pairing token goes only over the connection that holds the key, as ESPHome hands it out. Before
+  adoption (or after the key is forgotten) the first client to adopt the device gets it: the settings page's
+  password is what keeps someone else on the LAN from forgetting the key and adopting it
+  ([settings.md](settings.md#security)).
 
 ## Time
 

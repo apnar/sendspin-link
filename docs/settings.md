@@ -54,9 +54,13 @@ Everything except the name and line-in on/off applies at once, without interrupt
 
 A typo in an address must not strand a device with no screen and no serial console. So `link-net apply` installs
 the new `network.conf`, applies it, and puts the previous one back after **90 seconds** unless it is confirmed.
-The page then shows the new address (for DHCP, the `.local` name, since the router picks the address). Opening the
-page there shows a banner with *Keep these settings*, which sends the confirmation. Without it, the old settings
-come back by themselves. A host name change restarts the daemon once confirmed (or reverted), so its mDNS
+The page then shows the new address (for DHCP, the `.local` name announced now, since the router picks the
+address; a new host name is announced only once confirmed). Opening the page there shows a banner with *Keep these
+settings*, which sends the confirmation. Without it, the old settings come back by themselves, and also if the Link
+restarts during the trial (a power cut): `link-net up` at boot finds the unconfirmed trial's saved settings and puts
+them back first. One trial at a time: a second change is refused until the first is confirmed or reverted, and a
+confirmation that comes as the revert starts is refused (confirm and revert each take the trial's marker
+atomically, and only one can). A host name change restarts the daemon once confirmed (or reverted), so its mDNS
 announcements carry the new name.
 
 Tested on the Link (2026-12-09): an unconfirmed change reverted after 90 s with the daemon left running; confirmed
@@ -107,8 +111,10 @@ WIFI_COUNTRY=US               # regulatory country (ISO 3166): channels and powe
 
 ## Wi-Fi
 
-The Link's Wi-Fi is a MediaTek MT7668 on SDIO. It runs on Amazon's own driver and firmware, copied once from the
-system partition of the slot the Link booted to `/data/sendspin-linux/wifi` ([linux.md](linux.md#wi-fi)).
+The Link's Wi-Fi is a MediaTek MT7668 on SDIO. It runs on MediaTek's gen4 driver, built with the kernel
+([kernel.md](kernel.md)), and Amazon's firmware, copied once from the system partition of the slot the Link booted
+(or extracted from Amazon's update file, [install.md](install.md)) to `/data/sendspin-linux/wifi`
+([linux.md](linux.md#wi-fi)).
 
 - **One connection at a time.** *Automatic* uses Ethernet while its cable has link and Wi-Fi otherwise, and switches
   within a few seconds when the cable comes or goes. *Ethernet only* and *Wi-Fi only* stay put. The address settings
@@ -162,9 +168,16 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **Every change needs the header `X-Sendspin-Link: 1`.** A page on another site cannot add that header without a
   CORS preflight, which this server never grants, so a website open in a browser on your LAN cannot change the
   Link's settings or reboot it.
+- **The `Host` header must name the Link:** an IP address, `localhost`, its host name or `<host name>.local`
+  (anything else gets `421`). A website that points its own DNS name at the Link's address (DNS rebinding) is
+  same-origin and could send the header above, but its requests still carry its own name.
 - **With a password set**, every request needs HTTP Basic authentication (any user name). The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
-- The server handles one connection at a time, with 5 s timeouts and size limits (8 kB of headers, 16 kB of body).
+- **Without a password, anyone on the LAN can take the Music Assistant pairing token:** *Forget Home Assistant's key*
+  (here or `POST /api/esphome/forget`) leaves the ESPHome API open to adoption, and the adopting client gets the
+  token, as with any unkeyed ESPHome device. Set a password if the LAN is not yours alone.
+- The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
+  headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 60 s).
 
 ## API
 
@@ -177,7 +190,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/log` | the daemon's log, last 64 kB |
 | `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
 | `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
-| `GET /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
+| `POST /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
 | `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |

@@ -159,7 +159,7 @@ cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./m
                                                     # -> kernel/out/boot-mainline-full.img
 
 # the boot pieces, from your Link's backup
-python3 boot/patch_preloader.py boot0.bin lk_b.bin preloader-patched.bin      # needs keystone-engine
+python3 boot/patch_preloader.py boot0.bin lk_a.bin,lk_b.bin preloader-patched.bin   # needs keystone-engine
 python3 boot/build_tramp.py tramp.bin
 ```
 

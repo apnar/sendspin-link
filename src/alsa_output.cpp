@@ -135,7 +135,7 @@ size_t AlsaOutput::take(uint8_t* dst, size_t max_bytes) {
 void AlsaOutput::run() {
     std::vector<uint8_t> in(period_ * frame_bytes_);
     std::vector<int32_t> out(static_cast<size_t>(period_) * OUT_CHANNELS);
-    unsigned underruns = 0;
+    unsigned underruns = 0, write_errors = 0;
     while (run_.load()) {
         size_t got = take(in.data(), in.size());
         uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
@@ -168,10 +168,13 @@ void AlsaOutput::run() {
                 continue;
             }
             if (errno == EINTR) continue;
-            std::fprintf(stderr, "output: write: %s\n", std::strerror(errno));
+            // a lasting error would otherwise log every period: the first few, then every 500th (~5 s)
+            if (++write_errors <= 3 || write_errors % 500 == 0)
+                std::fprintf(stderr, "output: write: %s (%u)\n", std::strerror(errno), write_errors);
             std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
             continue;
         }
+        if (write_errors) { std::fprintf(stderr, "output: writing again after %u errors\n", write_errors); write_errors = 0; }
         if (frames && played_) {
             // The period's real frames come first, its silence after them: their last leaves when everything ALSA
             // holds now, less that silence, has gone out

@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <chrono>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -145,21 +146,48 @@ void WebUi::run() {
         if (poll(&p, 1, 250) <= 0) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
-        timeval tv{5, 0};   // a slow or silent client holds the page up for 5 s at most
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         serve(fd);
         ::close(fd);
     }
 }
 
+// recv with a deadline for the whole request: a client trickling a byte every few seconds is cut off too
+static ssize_t recv_by(int fd, char* buf, size_t n, std::chrono::steady_clock::time_point deadline) {
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    if (left <= 0) return -1;
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, static_cast<int>(left)) <= 0) return -1;
+    return ::recv(fd, buf, n, MSG_DONTWAIT);
+}
+
+// The Host header names this device: an IPv4 or bracketed IPv6 literal, localhost, or one of the host names (also
+// with .local); a trailing dot and the port ignored.  None at all (HTTP/1.0 tools) is accepted.
+bool WebUi::host_ok(const std::string& host_hdr) const {
+    std::string h = lower(host_hdr);
+    if (h.empty()) return true;
+    if (h[0] == '[') return h.find(']') != std::string::npos;          // [v6]:port
+    if (size_t c = h.rfind(':'); c != std::string::npos) h.resize(c);
+    if (!h.empty() && h.back() == '.') h.pop_back();
+    in_addr a;
+    if (inet_pton(AF_INET, h.c_str(), &a) == 1 || h == "localhost") return true;
+    if (h_.host_names)
+        for (std::string n : h_.host_names()) {
+            n = lower(n);
+            if (!n.empty() && (h == n || h == n + ".local")) return true;
+        }
+    return false;
+}
+
 void WebUi::serve(int fd) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     std::string req;
     char buf[2048];
     size_t head_end;
     while ((head_end = req.find("\r\n\r\n")) == std::string::npos) {
         if (req.size() > MAX_HEADER) { respond(fd, 413, "text/plain", "headers too large\n"); return; }
-        ssize_t n = ::recv(fd, buf, sizeof buf, 0);
+        ssize_t n = recv_by(fd, buf, sizeof buf, deadline);
         if (n <= 0) return;
         req.append(buf, static_cast<size_t>(n));
     }
@@ -186,6 +214,8 @@ void WebUi::serve(int fd) {
         i = e + 2;
     }
 
+    if (!host_ok(hdr.count("host") ? hdr["host"] : "")) { respond(fd, 421, "text/plain", "wrong host name\n"); return; }
+
     if (std::string pw = h_.password(); !pw.empty()) {
         std::string auth = hdr["authorization"], got;
         if (lower(auth.substr(0, 6)) == "basic ") {
@@ -203,7 +233,6 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
-        else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
         else if (path == "/favicon.ico") respond(fd, 204, "text/plain", "");
         else respond(fd, 404, "text/plain", "not found\n");
         return;
@@ -215,7 +244,7 @@ void WebUi::serve(int fd) {
     if (auto it = hdr.find("content-length"); it != hdr.end()) len = std::strtoul(it->second.c_str(), nullptr, 10);
     if (len > MAX_BODY) { respond(fd, 413, "text/plain", "body too large\n"); return; }
     while (body.size() < len) {
-        ssize_t n = ::recv(fd, buf, sizeof buf, 0);
+        ssize_t n = recv_by(fd, buf, sizeof buf, deadline);
         if (n <= 0) return;
         body.append(buf, static_cast<size_t>(n));
     }
@@ -228,6 +257,7 @@ void WebUi::serve(int fd) {
     else if (path == "/api/restart") respond(fd, 200, "application/json", h_.restart());
     else if (path == "/api/reboot") respond(fd, 200, "application/json", h_.reboot());
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
+    else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
     else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
     else respond(fd, 404, "text/plain", "not found\n");
 }

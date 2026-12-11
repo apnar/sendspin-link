@@ -36,7 +36,8 @@ export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 C=/data/sendspin-linux/network.conf
 W=/data/sendspin-linux/wifi
 PENDING=/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
-CONFIRMED=/run/link-net.confirm
+CONFIRMED=/run/link-net.confirm    # "link-net confirm" renames PENDING to this; the trial's end time inside
+REVERTING=/run/link-net.reverting  # the trial renames PENDING to this when it goes back (confirm can no longer win)
 IFACE=/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
 LOCK=/run/link-net.lock
 WIFI_FAILED=/run/link-net.wifi-failed  # the uptime second Wi-Fi last failed to load (the watcher backs off 5 min)
@@ -251,12 +252,24 @@ locked_up() { ( flock 9; up ) 9> $LOCK; }
 # Scan results of `iw dev wlan0 scan`, one line a network (the strongest of each name)
 scan_parse() {
     awk '
+        # iw writes a space at either end, a backslash and every byte outside printable ASCII as \xNN: those back to
+        # bytes (UTF-8 names whole again), but control bytes stay escaped (a tab would split the line)
+        function unesc(s,   out, h, v) {
+            out = ""
+            while (match(s, /\\x[0-9a-fA-F][0-9a-fA-F]/)) {
+                h = tolower(substr(s, RSTART + 2, 2))
+                v = index("0123456789abcdef", substr(h, 1, 1)) * 16 + index("0123456789abcdef", substr(h, 2, 1)) - 17
+                out = out substr(s, 1, RSTART - 1) ((v >= 32 && v != 127) ? sprintf("%c", v) : substr(s, RSTART, 4))
+                s = substr(s, RSTART + 4)
+            }
+            return out s
+        }
         function flush() { if (bss != "" && ssid != "") { sec = rsn ? (psk ? "wpa2" : (sae ? "wpa3" : "wpa2")) : (wpa ? "wpa2" : (priv ? "wpa2" : "open"));
                            print sig "\t" freq "\t" sec "\t" ssid } }
         /^BSS / { flush(); bss = $2; ssid = ""; sig = ""; freq = ""; rsn = 0; wpa = 0; psk = 0; sae = 0; priv = 0; next }
         /^\tfreq:/ { freq = int($2) }
         /^\tsignal:/ { sig = int($2) }
-        /^\tSSID: / { ssid = substr($0, index($0, "SSID: ") + 6) }
+        /^\tSSID: / { ssid = unesc(substr($0, index($0, "SSID: ") + 6)) }
         /^\tcapability:.*Privacy/ { priv = 1 }
         /^\tRSN:/ { rsn = 1 }
         /^\tWPA:/ { wpa = 1 }
@@ -267,6 +280,12 @@ scan_parse() {
 
 case "$1" in
 up)
+    # A trial the Link was restarted during (power cut, crash) was never confirmed: back to the settings before it,
+    # or a mistake would stay for good.  /run is empty after a restart, so no trial is running now.
+    if [ -f $C.prev ] && [ ! -e $PENDING ] && [ ! -e $REVERTING ]; then
+        mv $C.prev $C && sync
+        echo "link-net: a trial was cut short by a restart: back to the previous settings"
+    fi
     locked_up
     ;;
 watch)
@@ -297,27 +316,31 @@ watch)
 apply)
     NEW="$2"
     [ -f "$NEW" ] || { echo "link-net: no $NEW" >&2; exit 1; }
-    if [ -f $PENDING ]; then echo "link-net: a trial is already running" >&2; exit 1; fi
-    if [ -f $C ]; then cp -p $C $C.prev; else rm -f $C.prev; fi
+    # the trial's marker made atomically (noclobber: O_EXCL), before anything is copied: a second apply racing this
+    # one stops here and cannot copy the first trial's file over the previous settings
+    ( set -C; echo $(( $(uptime_s) + WAIT )) > $PENDING ) 2> /dev/null || { echo "link-net: a trial is already running" >&2; exit 1; }
+    end=$(cat $PENDING)
+    # the settings to go back to; none yet: an empty file (the defaults), so a restart mid-trial reverts too
+    if [ -f $C ]; then cp -p $C $C.prev; else ( umask 077; : > $C.prev ); fi
     chmod 600 "$NEW"
     mv "$NEW" $C && sync
-    rm -f $CONFIRMED
-    echo $(( $(uptime_s) + WAIT )) > $PENDING
     echo "link-net: new settings on trial"         # (not the file: it holds the Wi-Fi key)
     locked_up
     (
-        end=$(cat $PENDING)
-        while [ "$(uptime_s)" -lt "$end" ] && [ ! -e $CONFIRMED ]; do sleep 1; done
-        if [ -e $CONFIRMED ]; then
-            rm -f $C.prev $CONFIRMED
-            echo "link-net: confirmed"
-        else
-            if [ -f $C.prev ]; then mv $C.prev $C; else rm -f $C; fi
+        while [ "$(uptime_s)" -lt "$end" ] && [ "$(cat $CONFIRMED 2>/dev/null)" != "$end" ]; do sleep 1; done
+        # confirm and the revert both rename PENDING: whichever does it first wins, never both
+        if [ "$(cat $CONFIRMED 2>/dev/null)" != "$end" ] && [ "$(cat $PENDING 2>/dev/null)" = "$end" ] &&
+           mv $PENDING $REVERTING 2> /dev/null; then
+            mv $C.prev $C
             sync
             echo "link-net: not confirmed, back to the previous settings"
             locked_up
+            rm -f $REVERTING
+        else
+            rm -f $C.prev
+            [ "$(cat $CONFIRMED 2>/dev/null)" = "$end" ] && rm -f $CONFIRMED
+            echo "link-net: confirmed"
         fi
-        rm -f $PENDING
     ) < /dev/null >> /run/link-net.log 2>&1 &
     ;;
 ntp)
@@ -325,8 +348,7 @@ ntp)
     ntp_start
     ;;
 confirm)
-    [ -f $PENDING ] || { echo "link-net: no trial running" >&2; exit 1; }
-    touch $CONFIRMED
+    mv $PENDING $CONFIRMED 2> /dev/null || { echo "link-net: no trial running (or it is going back already)" >&2; exit 1; }
     ;;
 scan)
     # under the lock: not while up switches interfaces (it would read a stale interface and down wlan0 under it)

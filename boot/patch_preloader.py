@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build a patched copy of the Echo Link's own preloader for the tethered boot.
 
-Usage:  patch_preloader.py BOOT0_DUMP LK_DUMP OUT [--usbdl]
+Usage:  patch_preloader.py BOOT0_DUMP LK_DUMP[,LK_DUMP...] OUT [--usbdl]
 
   BOOT0_DUMP  your Link's eMMC boot0 (raw, from offset 0) or the GFH image sliced from it at 0x800
-  LK_DUMP     your Link's lk partition (lk_a or lk_b), only read to check that its code is the build these
-              addresses were found in; refused otherwise
+  LK_DUMP     your Link's lk partitions, lk_a and lk_b, comma-separated: only read to check that their code is
+              the build these addresses were found in; refused otherwise.  Give both: the preloader loads lk from
+              the active slot, and a slot left on another build would get these patches in the wrong places (the
+              tethered boot hangs; flash is not touched)
   OUT         the patched GFH image, to load at 0x200D00 and enter at 0x201000 (through the trampoline,
               build_tramp.py)
 
@@ -71,9 +73,13 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(args) != 3:
         raise SystemExit(__doc__)
-    src, lk, dst = args
+    src, lks, dst = args
     usbdl = '--usbdl' in sys.argv
-    check_lk(lk)
+    lks = [p for p in lks.split(',') if p]
+    for lk in lks:
+        check_lk(lk)
+    if len(lks) < 2:
+        print("note: only one lk dump checked; the slot the preloader boots must hold the same build", file=sys.stderr)
     raw = open(src, 'rb').read()
     if raw[:9] == b'EMMC_BOOT':          # raw boot0 dump: skip EMMC_BOOT/BRLYT headers
         img = bytearray(raw[IMG_OFF:IMG_OFF + IMG_LEN])

@@ -30,6 +30,13 @@ bool parse_int(const std::string& v, int lo, int hi, int* out) {
     return true;
 }
 
+// Decimal digits only (no sign or space, which strtol would take): address parts and the prefix
+bool digits(const std::string& v) {
+    if (v.empty()) return false;
+    for (unsigned char c : v) if (c < '0' || c > '9') return false;
+    return true;
+}
+
 bool parse_bool(const std::string& v, bool* out) {
     if (v == "on" || v == "true" || v == "1" || v == "yes") { *out = true; return true; }
     if (v == "off" || v == "false" || v == "0" || v == "no") { *out = false; return true; }
@@ -57,7 +64,7 @@ bool ipv4(const std::string& v) {
         size_t j = v.find('.', i);
         if (j == std::string::npos) j = v.size();
         int x;
-        if (j == i || j - i > 3 || !parse_int(v.substr(i, j - i), 0, 255, &x)) return false;
+        if (j == i || j - i > 3 || !digits(v.substr(i, j - i)) || !parse_int(v.substr(i, j - i), 0, 255, &x)) return false;
         parts++;
         i = j + 1;
         if (j == v.size()) break;
@@ -76,6 +83,9 @@ bool host_list_ok(const std::string& v) {   // NTP servers: names or addresses, 
     if (v.size() > 200) return false;
     for (unsigned char c : v)
         if (!std::isalnum(c) && c != '.' && c != '-' && c != ' ') return false;
+    // no name starting with '-' or '.' (ntpd would take "-q" as an option)
+    for (size_t i = 0; i < v.size(); i++)
+        if ((v[i] == '-' || v[i] == '.') && (i == 0 || v[i - 1] == ' ')) return false;
     return true;
 }
 
@@ -336,7 +346,7 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
             if (!v.empty()) {
                 size_t sl = v.find('/');
                 int prefix;
-                if (sl == std::string::npos || !ipv4(v.substr(0, sl)) || !parse_int(v.substr(sl + 1), 8, 30, &prefix)) {
+                if (sl == std::string::npos || !ipv4(v.substr(0, sl)) || !digits(v.substr(sl + 1)) || !parse_int(v.substr(sl + 1), 8, 30, &prefix)) {
                     err += "address: a.b.c.d/prefix (prefix 8-30), or empty for DHCP\n";
                     continue;
                 }

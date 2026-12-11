@@ -19,6 +19,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     h.forget_ha = j; h.wifi_scan = j;
     h.save_settings = jf; h.save_network = jf; h.wifi_test = jf;
     h.password = [pw] { return pw ? std::string("secret") : std::string(); };
+    h.host_names = [] { return std::vector<std::string>{"echo-link"}; };
     WebUi web(0, h);
     over_socketpair(data + 1, size - 1, [&](int fd) { web.serve_fd(fd); }, false);
     return 0;
