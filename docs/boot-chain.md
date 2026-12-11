@@ -62,7 +62,6 @@ unaligned 32-bit store faults), then the routine invalidates the I-cache. The pa
 | lk address | stock | becomes | effect |
 |---|---|---|---|
 | `0x41e0196c` | is-unlocked check (reads idme `unlock_code`, `amzn_verify_unlock`) | `movs r0,#1; bx lr` | "Device is unlocked kernel verification skipped!", `androidboot.unlocked_kernel=true` |
-| `0x41e1bea6` | SELinux mode selection | `b 0x41e1bede; nop` | the permissive branch (`androidboot.selinux=permissive`; from the Fire OS days, harmless for Linux) |
 | `0x41e1002e` | idme `bootmode` read | `movs r0,#6; nop` | as if idme said 6 … |
 | `0x41e10048` | the mode for bootmode 6 (fastboot, 0x63) | `movs r3,#0x61` | … and 6 meant "Wifi SWDL" |
 

@@ -16,7 +16,6 @@ RSA-verifies the stock lk and tee from eMMC as the original does; right before i
 calls are hooked), it patches lk in DRAM:
 
   0x41e0196c  is-unlocked check   -> movs r0,#1 ; bx lr   (kernel verification skipped, "unlocked")
-  0x41e1bea6  SELinux mode        -> b 0x41e1bede ; nop    (the permissive branch; user-build init ignores it)
   0x41e1002e  idme bootmode read  -> movs r0,#6 ; nop      (as if idme said 6 ...)
   0x41e10048  bootmode 6's mode   -> movs r3,#0x61         (... and 6 meant lk's "Wifi SWDL" boot)
 
@@ -56,7 +55,7 @@ IMG_LEN = 0x23C34    # GFH FILE_INFO file_len
 
 # lk's original code at the patch sites (lk build 6f7225e-20230407_000633), as in the partition dump: the image
 # follows a 512-byte MediaTek header and loads at 0x41e00000
-LK_ORIG = {0x41e0196c: "10b5c0b0", 0x41e1bea6: "01f0b5f9", 0x41e1002e: "f0f76df9", 0x41e10048: "6323"}
+LK_ORIG = {0x41e0196c: "10b5c0b0", 0x41e1002e: "f0f76df9", 0x41e10048: "6323"}
 
 def check_lk(path):
     d = open(path, 'rb').read()
@@ -90,19 +89,15 @@ def main():
 
     # lk patches, applied in DRAM by the hook before the hand-off (all Thumb):
     #   0x41e0196c  is-unlocked check  -> movs r0,#1 ; bx lr            (kernel verification skipped)
-    #   0x41e1bea6  SELinux mode       -> b 0x41e1bede (the permissive branch) ; nop
     #   0x41e1002e  idme bootmode read -> movs r0,#6 ; nop            (as if idme said 6 ...)
     #   0x41e10048  bootmode 6's mode  -> movs r3,#0x61               (... and 6 meant SWDL, not fastboot 99)
     # Boot mode 0x61 is lk's own "Wifi SWDL" boot: it loads the boot image from the swdl partition, leaves
     # skip_initramfs and the dm-verity root line off the command line, and is (with recovery) the only mode
     # that hands the kernel the image's ramdisk (linux,initrd-* in /chosen).  Our kernel image lives in swdl.
-    # (The SELinux patch is from the Fire OS days and makes no difference to Linux; kept until a boot without it
-    # has been tested.)
     # Written as halfwords: two sites are only 2-aligned, and with the MMU off an unaligned 32-bit
     # store faults.
     lk_patches = [
         (LK_UNLOCK, asm("movs r0, #1\nbx lr", LK_UNLOCK)),
-        (0x41e1bea6, asm("b #0x41e1bede\nnop", 0x41e1bea6)),
         (0x41e1002e, asm("movs r0, #6\nnop", 0x41e1002e)),
         (0x41e10048, asm("movs r3, #0x61", 0x41e10048)),
     ]

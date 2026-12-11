@@ -1,6 +1,6 @@
 Subject: leds: Awinic AW9120 driver for the Echo Link
 
-Amazon's 4.4 driver ported: same sysfs (echoux, brightness, reg) and the bootloader's ledcalibparams, so the same userspace runs on either kernel.
+Amazon's 4.4 driver ported: same sysfs (echoux, brightness, reg) and the bootloader's ledcalibparams.
 
 ---
 --- a/drivers/leds/leds-aw9120.c
@@ -12,7 +12,7 @@ Amazon's 4.4 driver ported: same sysfs (echoux, brightness, reg) and the bootloa
 + * button's blue, red and green, LED3..12 the ten white LEDs around the volume knob.
 + *
 + * Keeps the sysfs interface of Amazon's 4.4 driver (leds-aw9120.c in their GPL release), so the
-+ * same userspace runs on either kernel:
++ * userspace written for it (sendspin-link) runs unchanged:
 + *   /sys/class/leds/aw9120_led/echoux      "solid HHHH..." (13 hex bytes, LED0 first; missing = 0),
 + *                                          "pulsing" (blue breathing, run by the chip), "off"
 + *   /sys/class/leds/aw9120_led/brightness  0..255, scales the white LEDs (LED3..12)
