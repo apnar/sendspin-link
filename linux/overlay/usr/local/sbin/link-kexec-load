@@ -22,5 +22,26 @@ dd if="$DEV" bs="$page" skip=$((1 + kpages)) count=$(( (rsz + page - 1) / page )
     | head -c "$rsz" > $W/initramfs.cpio.gz
 [ "$(od -An -tx4 -j 56 -N4 $W/Image | tr -d ' ')" = "644d5241" ] || { echo "link-kexec-load: no arm64 Image in swdl" >&2; exit 1; }
 cp $KEXEC $W/kexec       # /data is unmounted before the jump: link-down runs this copy
-$KEXEC -c -l $W/Image --initrd=$W/initramfs.cpio.gz --reuse-cmdline 2>&1 | grep -v -e kcore -e page_offset
+# The command line: lk's own arguments from the running one, plus the image's (boot header offset 64, 512
+# bytes) in place of whatever the running image put there, so a new image's options take effect on a
+# software reboot too.  A running token is dropped when the image has it exactly or (console= aside, of which
+# there are several) has the same key; crashkernel= and the panic options are dropped as well, so arguments an
+# older image added don't outlive it.
+new=$(dd if="$DEV" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000')
+set -f
+keep=
+for t in $(cat /proc/cmdline); do
+    k=${t%%=*}
+    case " $new " in *" $t "*) continue ;; esac
+    case "$k" in
+        console) ;;
+        crashkernel|panic|panic_on_oops|softlockup_panic|link.crashstay) continue ;;
+        *) case " $new " in *" $k="*|*" $k "*) continue ;; esac ;;
+    esac
+    keep="$keep $t"
+done
+set +f
+echo "${keep# } $new" > $W/cmdline
+$KEXEC -c -l $W/Image --initrd=$W/initramfs.cpio.gz --command-line="$(cat $W/cmdline)" 2>&1 \
+    | grep -v -e kcore -e page_offset
 [ "$(cat /sys/kernel/kexec_loaded)" = 1 ]

@@ -76,7 +76,8 @@ busybox's `watchdog`: a reset there would boot stock Fire OS, so a hung daemon m
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
 `link-down` stops the daemon, darkens the LEDs, loads the boot image from `swdl` (`link-kexec-load`: the kernel and
-initramfs, the running device tree), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
+initramfs and the image's own command-line arguments, alongside lk's from the running command line, on the
+running device tree), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
 hardware reset would boot stock Fire OS (the tether is needed only after a power cut). `reboot -f` takes the kexec
 path directly. If kexec cannot load, the ordinary reset follows.
 
