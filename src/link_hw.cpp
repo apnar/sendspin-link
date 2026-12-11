@@ -15,6 +15,10 @@
 
 namespace {
 
+int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 constexpr long AOUT_CAL = 249;  // Amazon's HAL: -3 dB of the DAC's full scale, our 100 %
 
 int open_input(const char* want) {
@@ -268,6 +272,24 @@ void LinkHw::leds_tick() {
             }
             break;
         }
+        case Anim::HOLD: {
+            // let go before the reset: back to dark; else the ring fills from 3 s to the reset, the button blinks amber
+            if (held_ms() < 3000) { leds_off(); return; }
+            int span = hold_full_ms_ - 3000 > 0 ? hold_full_ms_ - 3000 : 1;
+            int lit = (hold_ms_ - 3000) * 10 / span;
+            for (int i = 0; i < 10 && i <= lit; i++) b[3 + RING[i]] = 0x60;
+            if ((t / 250) % 2 == 0) { b[1] = 0xff; b[2] = 0x40; }
+            break;
+        }
+        case Anim::RESET: {
+            // three green flashes of the button and the ring, then dark
+            if (t >= 900) { leds_off(); return; }
+            if ((t / 150) % 2 == 0) {
+                b[2] = 0xff;
+                for (int i = 0; i < 10; i++) b[3 + i] = 0x40;
+            }
+            break;
+        }
         default:
             return;
     }
@@ -284,6 +306,25 @@ void LinkHw::leds_off() {
     last_valid_ = true;
     leds_write(nullptr, 0);
 }
+
+int LinkHw::held_ms() const {
+    int64_t at = down_at_ms_.load();
+    return at ? static_cast<int>(steady_ms() - at) : 0;
+}
+
+bool LinkHw::take_long_hold(int ms) {
+    if (held_ms() < ms || long_taken_.load()) return false;
+    long_taken_.store(true);
+    return true;
+}
+
+void LinkHw::leds_hold(int held_ms, int full_ms) {
+    hold_ms_ = held_ms;
+    hold_full_ms_ = full_ms > 0 ? full_ms : 1;
+    if (anim_ != Anim::HOLD) leds_play(Anim::HOLD);
+}
+
+void LinkHw::leds_reset_done() { leds_play(Anim::RESET); }
 
 bool LinkHw::start_controls() {
     knob_fd_ = open_input("volumectrl@0");
@@ -313,7 +354,14 @@ void LinkHw::controls_run() {
                 // REL_X, one event per step of a smooth knob (no detents); the driver's +1 is counter-clockwise, and
                 // clockwise is volume up (2026-12-09)
                 if (k == 0 && e.type == EV_REL && (e.code == REL_X || e.code == REL_Y)) knob_ -= e.value;
-                if (k == 1 && e.type == EV_KEY && e.value == 1) presses_++;
+                // the button: a press counts at release, if short; a hold goes to take_long_hold (the recovery)
+                if (k == 1 && e.type == EV_KEY && e.value == 1) {
+                    long_taken_.store(false);
+                    down_at_ms_.store(steady_ms());
+                } else if (k == 1 && e.type == EV_KEY && e.value == 0) {
+                    int64_t at = down_at_ms_.exchange(0);
+                    if (at && !long_taken_.load() && steady_ms() - at < 2000) presses_++;
+                }
             }
         }
     }

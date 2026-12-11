@@ -25,6 +25,7 @@ watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 # page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up
 link-net watch >> /run/link-net.log 2>&1 &
+link-alive < /dev/null > /dev/null 2>&1 &       # restarts sendspin-link if its main loop stops (heartbeat)
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to a file in /run, kept small (256 kB and one rotation)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 

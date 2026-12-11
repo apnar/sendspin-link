@@ -8,6 +8,8 @@
 #                            unless "link-net confirm" follows within $WAIT seconds (the settings page sends it
 #                            from the new address, so a mistake cannot strand the Link)
 #   link-net confirm
+#   link-net reset           the recovery (a long hold of the action button): DHCP and "automatic" again, at once
+#                            and with no trial; host name, time servers and the Wi-Fi network kept
 #   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
 #   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
 #   link-net wifi-test SSIDHEX PSK|-|@/run/link-net.wifitest [PASSHEX]   join that network beside the active
@@ -343,6 +345,19 @@ apply)
         fi
     ) < /dev/null >> /run/link-net.log 2>&1 &
     ;;
+reset)
+    # a trial running: confirmed first (its file is the one reset below; its revert must not bring a stale one back)
+    [ -f $PENDING ] && mv $PENDING $CONFIRMED 2> /dev/null
+    if [ -f $C ]; then
+        ( umask 077; sed -e '/^ADDRESS=/d' -e '/^GATEWAY=/d' -e '/^DNS=/d' -e '/^CONNECTION=/d' $C > $C.reset )
+    else
+        ( umask 077; : > $C.reset )
+    fi
+    echo "CONNECTION=auto" >> $C.reset
+    mv $C.reset $C && rm -f $C.prev && sync
+    echo "link-net: reset to DHCP, automatic (the action button)"
+    locked_up
+    ;;
 ntp)
     load
     ntp_start
@@ -428,7 +443,7 @@ wifi-test)
     ) 9> $LOCK
     ;;
 *)
-    echo "usage: link-net up | watch | apply NEWFILE | confirm | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | reset | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
     exit 2
     ;;
 esac

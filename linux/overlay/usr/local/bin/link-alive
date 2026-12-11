@@ -1,0 +1,22 @@
+#!/bin/sh
+# link-alive: restarts sendspin-link when its main loop stops (link-boot starts this in the background).
+# The daemon writes the uptime second to /run/sendspin-link.alive every 5 s; a heartbeat 60 s old while it runs
+# (a deadlock, a hung call) gets it killed, and init starts it again.  An exit is init's to see; the hardware
+# watchdog stays with busybox's watchdog (a reset there boots stock Fire OS until the next tethered boot), so a
+# hung daemon must not stop it: this only restarts the daemon.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+F=/run/sendspin-link.alive
+while true; do
+    sleep 15
+    [ -e /run/sendspin-link.hold ] && continue
+    pid=$(pidof sendspin-link) || continue
+    now=$(cut -d. -f1 /proc/uptime)
+    # a daemon younger than a minute (just started, still connecting) is left alone
+    started=$(( $(cut -d' ' -f22 /proc/$pid/stat 2>/dev/null || echo 0) / 100 ))
+    [ $((now - started)) -lt 60 ] && continue
+    beat=$(cat $F 2>/dev/null || echo 0)
+    if [ $((now - beat)) -gt 60 ]; then
+        echo "link-alive: sendspin-link $pid silent for $((now - beat)) s: restarted" | tee /dev/kmsg >> /data/local/sendspin-link/log
+        kill -9 $pid
+    fi
+done

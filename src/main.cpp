@@ -1333,6 +1333,12 @@ int main(int argc, char** argv) {
         // The host name changed (a network change confirmed, or reverted back): start again, for the mDNS name
         if (auto now = std::chrono::steady_clock::now(); now >= next_host_check) {
             next_host_check = now + std::chrono::seconds(5);
+            // the main loop's heartbeat for link-alive (the uptime second: the wall clock jumps when it is set)
+            if (FILE* f = fopen("/run/sendspin-link.alive.tmp", "w")) {
+                fprintf(f, "%ld\n", uptime_s());
+                fclose(f);
+                rename("/run/sendspin-link.alive.tmp", "/run/sendspin-link.alive");
+            }
             if (access("/run/link-net.pending", F_OK) != 0 && access("/run/link-net.reverting", F_OK) != 0) {
                 NetworkSettings n;
                 n.hostname = mdns_host;
@@ -1389,6 +1395,18 @@ int main(int argc, char** argv) {
                 next_cycle = now + std::chrono::seconds(GAP_S[cycles < 2 ? cycles : 2]);
                 cycles++;
             }
+        }
+        // The recovery: the action button held 10 s (the ring fills from 3 s) resets the network to DHCP and
+        // "automatic" and clears the settings page's password, for a Link stranded by its settings
+        if (int held = hw.held_ms(); held >= 3000) hw.leds_hold(held, 10000);
+        if (hw.take_long_hold(10000)) {
+            fprintf(stderr, "button: held 10 s: network reset to DHCP and automatic, settings page password cleared\n");
+            {
+                std::lock_guard<std::mutex> l(cfg_mu);
+                change_settings({{"web_password", ""}}, nullptr);
+            }
+            run_cmd({"/usr/local/bin/link-net", "reset"}, false);
+            hw.leds_reset_done();
         }
         for (int n = hw.take_presses(); n > 0; n--) {
             if (button_now == "mute") {

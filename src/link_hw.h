@@ -58,13 +58,19 @@ public:
     void leds_connected();
     void leds_tick();
     void leds_off();
+    // The recovery hold: from 3 s held, the ring fills toward the reset at full_ms and the button blinks amber; then
+    // leds_reset_done (three green flashes).  Ends by itself when the button is let go early.
+    void leds_hold(int held_ms, int full_ms);
+    void leds_reset_done();
     void set_led_brightness(int pct);          // the AW9120's global brightness, 0..100 % of its 255
     void set_led_volume(bool on) { led_volume_ = on; }   // off: no volume bar (the flourishes still play)
 
     // Knob and button, read by a thread of their own; the main loop takes what came
     bool start_controls();
     int take_knob() { return knob_.exchange(0); }
-    int take_presses() { return presses_.exchange(0); }
+    int take_presses() { return presses_.exchange(0); }   // short presses, counted at release (under 2 s)
+    int held_ms() const;                                   // how long the button has been down now, 0 if up
+    bool take_long_hold(int ms);                           // once per hold, when it reaches ms (no press at release)
 
 private:
     void apply_input(Input i);
@@ -87,11 +93,12 @@ private:
     bool input_set_ = false;
     std::chrono::steady_clock::time_point next_poll_{};
 
-    enum class Anim { NONE, VOLUME, READY, CONNECTED };
+    enum class Anim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET };
     void leds_play(Anim a);
     Anim anim_ = Anim::NONE;
     std::chrono::steady_clock::time_point anim_start_{}, last_frame_{};
     uint8_t anim_volume_ = 0;
+    int hold_ms_ = 0, hold_full_ms_ = 1;
     bool connected_pending_ = false;   // a "connected" that came during "ready": played after it
     uint8_t last_[13] = {};
     bool last_valid_ = false;
@@ -103,4 +110,6 @@ private:
     int hp_fd_ = -1;                    // the headphone jack's switch (mainline kernel)
     std::atomic<int> knob_{0};
     std::atomic<int> presses_{0};
+    std::atomic<int64_t> down_at_ms_{0};   // the button's press time (steady clock), 0 while up
+    std::atomic<bool> long_taken_{false};  // this hold reached the long-hold action: its release is no press
 };

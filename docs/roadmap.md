@@ -1,0 +1,81 @@
+# Roadmap and review log
+
+Open work, and the findings of the independent review of 2026-12-10 (commit e6c66e5), kept here so
+they can be worked through over time. Each item has a status: **open**, **fixed** (with the commit
+that fixed it), **declined** (with the reason), or **check** (needs a look on the hardware first).
+
+Items already known and documented elsewhere are not repeated: optical/coax untested with real gear,
+cold boots after a power cut need the tether (`boot-chain.md`), a WPA2-only saved network needs its
+password re-entered for WPA3 (`settings.md`), Music Assistant not redialling after an unclean close
+(`findings.md`).
+
+## Code findings (review 2026-12-10)
+
+| # | Sev. | Finding | Where | Status |
+|---|---|---|---|---|
+| 1 | high | mDNS and the status page use the first interface with an IPv4 address. On Wi-Fi that is `usb0` (192.168.7.2), so Music Assistant and Home Assistant are given an unreachable address. | `src/mdns_responder.cpp` `first_ipv4`, `src/main.cpp` `ipv4_address` | fixed a259a09 (checked on Ethernet; Wi-Fi run pending) |
+| 2 | med | A timezone rule from Home Assistant containing `/` (most of Europe: `CET-1CEST,M3.5.0,M10.5.0/3`) is rejected. | `src/main.cpp` `tz_rule_ok` | fixed a259a09 |
+| 3 | med | Kernel sound card: the `sapphire_put_codecs` devres action is registered before the codec arrays are allocated, so on probe failure or unbind it writes into freed memory. | patch 3001, `mt8516-amazon-sapphire.c` | fixed a259a09 |
+| 4 | med | An unconfirmed network trial survives a power cycle: the bad settings stay for good. | `link-net` trial/revert | fixed a259a09 |
+| 5 | med | A player name containing a dot breaks the Sendspin mDNS instance name. | `src/mdns_responder.cpp` `put_name` | fixed a259a09 |
+| 6 | med | Settings page: no `Host` check (DNS rebinding can change settings); `GET /api/wifi/scan` changes state without the header. | `src/web_ui.cpp` | fixed a259a09 |
+| 7 | low-med | "Keep these settings" can report success while the revert is already running. | `link-net` confirm vs revert | fixed a259a09 |
+| 8 | low-med | Kernel: audio DMA buffers are allocated at every open (order-4) with no compaction; could fail after long uptime. | patch 3001, `link.config` | fixed a259a09 |
+| 9 | low-med | Scanned Wi-Fi names with non-ASCII bytes (`\xNN` from `iw`) can't be picked. | `link-net` `scan_parse` | fixed a259a09 |
+| 10 | low | A host name change points the user at the new name before it is announced. | `src/main.cpp` network apply | fixed a259a09 |
+| 11 | low | Two quick network saves can copy the first trial's file to `.prev` and lose the original settings. | `src/main.cpp`, `link-net` | fixed a259a09 |
+| 12 | low | The 30 s boot health check always passes (`usb0`'s address counts). | `etc/init.d/link-boot` | fixed a259a09 |
+| 13 | low | Capture thread ends on any non-EPIPE error (line-in dead until restart); output logs every 10 ms on a persistent write error. | `src/alsa_capture.cpp`, `src/alsa_output.cpp` | fixed a259a09 |
+| 14 | low | Web server timeout is per `recv`, so a slow client can hold the only connection for hours. | `src/web_ui.cpp` | fixed a259a09 (scan/test still hold the server by design) |
+| 15 | low | Kernel: small unlocked window between the `dead` check in trigger and `stop_all` at shutdown. | patch 3001 | fixed a259a09 |
+| 16 | low | The preloader patcher checks the lk patch sites against one dump only. | `boot/patch_preloader.py` | fixed a259a09 (both slots; an in-hook check of the bytes would need a boot test) |
+| 17 | low | Docs don't say the web password is what protects the Sendspin pairing token (forget + zero-PSK adoption). | `docs/home-assistant.md`, `docs/settings.md` | fixed a259a09 |
+| n1 | nit | `parse` accepts odd addresses (`+1.-0.3.4/+24`) and `-q` as an NTP server. | `src/settings.cpp` | fixed a259a09 |
+| n2 | nit | `docs/settings.md` says Wi-Fi runs on Amazon's own driver. | docs | fixed a259a09 |
+| n3 | nit | `docs/install.md` copies the `from` marker into `firmware/`. | docs | fixed a259a09 |
+| n4 | nit | `on_key_changed` assigned after the API thread starts. | `src/main.cpp` | fixed a259a09 |
+| n5 | nit | Kernel: maximum period size can overflow the 18-bit IRQ counter. | patch 3001 | fixed a259a09 |
+| n6 | nit | Kernel: the mute around rate changes assumes codec index 0 is the CS42526. | patch 3001 | fixed a259a09 |
+| n7 | nit | The fuzz corpus' time zone has no `/`; add one that does (covers #2). | `fuzz/corpus/esphome/time` | fixed a259a09 |
+
+## Feature gaps (review 2026-12-10)
+
+### Must-have
+
+| Item | Why | Size | Status |
+|---|---|---|---|
+| Crash kernel (`kexec -p`) at boot | A kernel panic reboots into stock Alexa today; a crash kernel brings it back into Linux. A hard hang reset by the watchdog still lands in Alexa. | medium | parked: a crash kernel came back from a panic in 26 s, but the return to the normal image hung; the work (with a crash-log section for the settings page) is on the local branch `crash-kernel-wip`. A persistent bootloader patch makes it moot: a panic's reset then comes back into Linux by itself (crash logs could then come from pstore/ramoops). |
+| Daemon liveness tied to the watchdog | init only respawns on exit; a hung player is never noticed. | small | done: `link-alive` restarts a daemon whose heartbeat is 60 s old (not via the hardware watchdog, whose reset would boot Fire OS); tested with `SIGSTOP` |
+| Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | open |
+| Fresh install tested end to end; OTA warning | `install.md` step 4 never run start to finish. A stock boot could take an Amazon update that changes the preloader or lk the patcher is pinned to. | small–medium | open |
+
+### Should-have
+
+| Item | Why | Size | Status |
+|---|---|---|---|
+| Recovery gesture (long button hold) | Reset network to Ethernet DHCP and clear the web password without SSH. | small | built: 10 s hold → `link-net reset` (DHCP, automatic) + password cleared; check by hand pending |
+| Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
+| Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | open |
+| Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted, no network, no server. | small | open |
+| Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | open |
+| 24-bit line-in capture | Source fixed at 16-bit/48 kHz. | small | open |
+| Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | open |
+| 88.2/96 kHz output | Codecs can do it; card is single-speed. | medium–large | open |
+| Low-latency local monitor | Line-in reaches the Link's outputs only through MA, with buffer latency. | medium | open |
+| Subwoofer output | Reviewer's memory of the product; probably the Link Amp, not the Link. | — | check |
+
+### Nice-to-have
+
+Bluetooth sink (large); Wi-Fi onboarding without Ethernet (setup access point); IPv6 for mDNS, HTTP
+and the ESPHome API; Sendspin visualizer role on the LED ring and color role on the button LED;
+balance/EQ; muting line out while headphones are plugged; settings export/import. All **open**.
+
+### Suggested cuts
+
+| Item | Reviewer's view | Status |
+|---|---|---|
+| Clock hand-over (three modes, 10-min fallback, TZif writer) | Over-built for a log clock. | declined: asked for by the owner |
+| System panel | A bring-up dashboard; hide behind a diagnostics toggle. | declined: asked for by the owner |
+| Wi-Fi test join | Duplicates what trial-and-revert protects. | open |
+| In-daemon SHA-1/PBKDF2 | wpa_supplicant could derive the WPA2 key from the stored passphrase. | open |
+| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | open |

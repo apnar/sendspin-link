@@ -43,7 +43,7 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
   static `apk` (itself checked against Alpine's signing key), every package signature-checked; package scripts are
   skipped (they would run armv7 binaries on the build host; these packages need none);
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
-  `link-net`, `link-kexec-load` and the `reboot` wrapper;
+  `link-net`, `link-alive`, `link-kexec-load` and the `reboot` wrapper;
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - your SSH public key as root's `authorized_keys` (there is no password: root's is locked).
 
@@ -57,7 +57,7 @@ About 25 MB installed.
 3. the timezone Home Assistant last gave; `link-net up`: host name, loopback, **Ethernet or Wi-Fi** (below), DHCP
    with `udhcpc` (which stays running and renews) or a static address from `network.conf`, `ntpd` unless Home
    Assistant keeps the clock ([settings.md](settings.md#time)); then `link-net watch` in the background, which
-   switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes;
+   switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes; `link-alive` (below);
 4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
 5. `dropbear` on port 22, keys only;
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written into
@@ -67,6 +67,11 @@ The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it
 line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
 `/run/sendspin-link.hold` makes it wait (for `sendspin-link -L`, maintenance).
 
+**A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
+`link-alive` kills it (init starts it again) when that is 60 s old while it runs. The hardware watchdog stays with
+busybox's `watchdog`: a reset there would boot stock Fire OS, so a hung daemon must not stop it. Tested
+(2026-12-10): a daemon frozen with `SIGSTOP` was restarted after 68 s.
+
 ## Shutdown and reboot
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
@@ -74,6 +79,10 @@ line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -
 initramfs, the running device tree), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
 hardware reset would boot stock Fire OS (the tether is needed only after a power cut). `reboot -f` takes the kexec
 path directly. If kexec cannot load, the ordinary reset follows.
+
+**Recovery**: holding the action button for 10 s (the ring fills from 3 s, the button blinks amber; three green
+flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial; host name, time servers
+and the Wi-Fi network kept) and clears the settings page's password. For a Link its network settings stranded.
 
 ## Settings
 

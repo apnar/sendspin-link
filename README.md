@@ -125,7 +125,8 @@ Day to day, once installed:
   integration). Its line input appears as *Sendspin Source (Echo Link)*: Music Assistant starts it on the Link
   itself when it hears a signal; play it elsewhere by selecting it on another player or grouping.
 - **The knob** turns the Link's volume (clockwise is up) and shows it on the ring; **the button** plays and pauses
-  whatever the Link's group is playing.
+  whatever the Link's group is playing. **Held 10 s** (the ring fills from 3 s), it resets the network to DHCP and
+  automatic and clears the settings page's password: the way back for a Link its network settings stranded.
 - **Settings**: `http://echo-link.local/` (or its address): status, inputs, RCA outputs fixed or volume-controlled,
   maximum and start-up volume, knob, button and lights, the network (Ethernet or Wi-Fi; changes revert unless
   confirmed), a password.

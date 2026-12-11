@@ -37,7 +37,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   always follow the volume and are silent while nothing is plugged in; optical and coax always carry the stream
   unattenuated.
 - **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
-  brightness; whether a volume change shows on the ring.
+  brightness; whether a volume change shows on the ring. Whatever the button does, holding it 10 s is the
+  recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
 - **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
   scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
   or a static address, gateway, DNS, time servers. See *Wi-Fi* below.
