@@ -94,6 +94,28 @@ Home Assistant, pair it by hand ([daemon.md](daemon.md), "Pairing").
 Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's system partition, which stays on the
 Link, the first time Wi-Fi is used.
 
+### The Wi-Fi firmware from Amazon's update file instead
+
+Where the system partition cannot be read (erased, damaged, or you want the files ready beforehand), take them
+from Amazon's own update for the Link. Every full Fire OS update for it carries the same files; the one this
+project was built against is Fire OS 6.5.6.4 (`NS6564`, build 10705249156), on Amazon's download server as
+[FTVDB](https://ftvdb.com/echo/firmware/com.amazon.sapphire.android.os/) lists it:
+
+```sh
+curl -fLO https://d1s31zyz7dcc2d.cloudfront.net/2024/8/24/0b1471f8-0398-4f58-8ccc-599eccf00594/update-kindle-sapphire-NS6564_user_5411_0010705249156.bin
+md5sum update-kindle-sapphire-NS6564_user_5411_0010705249156.bin    # a1c2ae55fb83fd72c34b9eb3f7fe8f26 (341 MB)
+python3 tools/wifi-firmware.py update-kindle-sapphire-NS6564_user_5411_0010705249156.bin wifi-fw/   # needs debugfs
+ssh root@<link> mkdir -p /data/sendspin-linux/wifi/firmware
+scp -O wifi-fw/* root@<link>:/data/sendspin-linux/wifi/firmware/
+```
+
+`tools/wifi-firmware.py` rebuilds the system partition from the update's payload, checks it against the hashes the
+update carries (the payload's, each block's, the partition's), and copies out the six files link-net would have
+copied (`WIFI_RAM_CODE_MT7668.bin`, `WIFI_RAM_CODE2_SDIO_MT7668.bin`, `mt7668_patch_e2_hdr.bin`,
+`EEPROM_MT7668.bin`, `TxPwrLimit_MT76x8.dat`, `wifi.cfg`). They are byte for byte what a Link copies from its own
+system partition. With the files in place, link-net uses them and never looks for the system partition. They are
+Amazon's and MediaTek's: keep them to your own Link.
+
 ## Every boot after
 
 A software reboot (`reboot`, the settings page) restarts through kexec, straight back into Linux. After a power

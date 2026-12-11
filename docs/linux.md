@@ -100,7 +100,8 @@ The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](k
 - Its firmware (`WIFI_RAM_CODE_MT7668.bin`, `WIFI_RAM_CODE2_SDIO_MT7668.bin`, `mt7668_patch_e2_hdr.bin`,
   `EEPROM_MT7668.bin`, `TxPwrLimit_MT76x8.dat`, `wifi.cfg`) is Amazon's: copied once from Fire OS's system
   partition (the slot lk last booted, else the other) to `/data/sendspin-linux/wifi/firmware`, linked into
-  `/lib/firmware` at load.
+  `/lib/firmware` at load. Without a readable system partition: the same files from Amazon's update file
+  (`tools/wifi-firmware.py`, [install.md](install.md#the-wi-fi-firmware-from-amazons-update-file-instead)).
 - The module loads only when Wi-Fi is wanted or scanned for, never unloads. After loading, link-net sets the
   regulatory country (the firmware scans nothing until it hears one) and hands the driver the unit's own MAC
   (IDME `mac_addr`) through `wifi.cfg`.

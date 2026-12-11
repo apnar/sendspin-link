@@ -191,6 +191,7 @@ linux/overlay/          inittab, link-boot, link-down, link-net (network, trial 
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
+tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tests/                  esphome_api_test.py: the ESPHome API against aioesphomeapi
 fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms), seeds, run.sh
 docs/                   everything found

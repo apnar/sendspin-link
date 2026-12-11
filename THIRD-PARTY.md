@@ -17,6 +17,6 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 | [kexec-tools](https://kernel.org/pub/linux/utils/kernel/kexec/) | downloaded and built by `kernel/fetch.sh`, carried in the boot image | GPL-2.0 |
 | [Alpine Linux](https://alpinelinux.org/) minirootfs and packages (busybox, musl, dropbear, alsa-utils, wpa_supplicant, iw, wireless-regdb, e2fsprogs, …) | downloaded by `linux/build-rootfs.sh` and `kernel/fetch.sh` at build time, not stored here | each package's own (GPL-2.0, MIT, …) |
 | Amazon's preloader, lk and stock boot image header | read from your own Link's backup by the build tools, modified only in memory or in images you build; never in this repository | Amazon's |
-| Amazon's MT7668 Wi-Fi firmware | copied on the Link from its own Fire OS system partition; never in this repository | Amazon's / MediaTek's |
+| Amazon's MT7668 Wi-Fi firmware | copied on the Link from its own Fire OS system partition, or extracted from Amazon's update file by `tools/wifi-firmware.py`; never in this repository | Amazon's / MediaTek's |
 
 The BROM exploit the tethered boot needs is not part of this project, in any form.
