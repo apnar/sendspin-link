@@ -111,8 +111,7 @@ void LinkHw::apply_volume() {
     // The player's volume, scaled to the maximum setting; muted is 0 whatever the scale
     double v = muted_.load() ? 0.0 : volume_.load() * max_volume_.load() / 100.0;
     long player = aout_value(v);
-    // AOUT1 and AOUT3: the line outputs (the RCA jacks; which of the two pairs is which is not yet known, both
-    // follow), fixed at their own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
+    // AOUT1 and AOUT3: the line outputs (AOUT1 the RCA jacks, AOUT3's left channel the sub out), fixed at their own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
     long line = line_fixed_.load() ? aout_value(line_level_.load()) : player;
     ctl_.set_int("CS42526 Volume Control AOUT1", {line});
     ctl_.set_int("CS42526 Volume Control AOUT3", {line});

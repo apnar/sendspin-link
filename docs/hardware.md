@@ -47,7 +47,7 @@ The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot
 |---|---|---|
 | DO1 | 1–2 | CS42526 AOUT1: the RCA outputs |
 | DO2 | 3–4 | CS42526 AOUT2: the headphones, and the CS8406: optical and coax out |
-| DO3 | 5–6 | CS42526 AOUT3 (no jack found) |
+| DO3 | 5–6 | CS42526 AOUT3: the left channel (5) is the SUB OUT jack (mono); the right channel (6) reaches no jack |
 
 The TDM clocks run all the time: the CS42526's ADC (the RCA line input) needs them, playing or not.
 
