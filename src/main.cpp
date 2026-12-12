@@ -801,6 +801,9 @@ int main(int argc, char** argv) {
 #else
         false;
 #endif
+    // one network change at a time: the page's save, confirm and test, and a phone's whole setup (which holds it
+    // for its test, trial and confirmation, a minute or two)
+    std::mutex net_change_mu;
     int64_t last_net_apply_ms = -100000;   // when the page last started a network trial (link-net apply)
     const bool has_net =
 #ifdef SL_LINK_HW
@@ -1164,6 +1167,8 @@ int main(int argc, char** argv) {
     };
     wh.save_network = [&](const std::map<std::string, std::string>& form) -> std::string {
         if (!has_net) return "{\"ok\":false,\"errors\":\"no network settings in this build\"}";
+        std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
+        if (!nl.owns_lock()) return "{\"ok\":false,\"errors\":\"a phone is setting the network up: try again in a few minutes\"}";
         NetworkSettings n, before;
         network_load(n, netconf);
         before = n;
@@ -1190,6 +1195,8 @@ int main(int argc, char** argv) {
     };
     wh.confirm_network = [&]() -> std::string {
         if (!has_net) return "{\"ok\":false}";
+        std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
+        if (!nl.owns_lock()) return "{\"ok\":false}";
         int rc = run_cmd({"/usr/local/bin/link-net", "confirm"}, true);
         return std::string("{\"ok\":") + (rc == 0 ? "true" : "false") + "}";
     };
@@ -1215,6 +1222,8 @@ int main(int argc, char** argv) {
         std::string err;
         if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
         if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
+        std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
+        if (!nl.owns_lock()) return "{\"ok\":false,\"text\":\"a phone is setting the network up: try again in a few minutes\"}";
         std::string out = wifi_test_run(n);
         bool ok = out.rfind("ok ", 0) == 0;
         fprintf(stderr, "wifi: test of a network: %s\n", out.empty() ? "no answer" : out.c_str());
@@ -1236,10 +1245,22 @@ int main(int argc, char** argv) {
         ImprovHooks ih;
         ih.enabled = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.improv; };
         // (tests: /run/sendspin-link.improv-offline makes the Link look offline to the setup alone)
-        ih.online = [] { return access("/run/sendspin-link.improv-offline", F_OK) != 0 && sl::lan_online(); };
-        // set up: Home Assistant adopted the Link, or the settings page has a password (somebody owns it)
-        ih.set_up = [&] {
+        // set up: Home Assistant adopted the Link, the settings page has a password, or the Link has been on a
+        // network (it is somebody's, and its music may need nothing else).  Only a Link that never had one is open to
+        // any phone; a set-up Link takes a new network only with the action button.  The mark is kept on userdata:
+        // the 10 s hold, which clears the password, does not reopen it
+        const std::string been_online = state + "/been-online";
+        ih.online = [been_online] {
+            if (access("/run/sendspin-link.improv-offline", F_OK) == 0 || !sl::lan_online()) return false;
+            if (access(been_online.c_str(), F_OK) != 0) {
+                int fd = ::open(been_online.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+                if (fd >= 0) { ::close(fd); fprintf(stderr, "improv: on a network: set up from now on (a phone needs the button)\n"); }
+            }
+            return true;
+        };
+        ih.set_up = [&, been_online] {
             if (api && api->has_key()) return true;
+            if (access(been_online.c_str(), F_OK) == 0) return true;
             std::lock_guard<std::mutex> l(cfg_mu);
             return !cfg.web_password.empty();
         };
@@ -1249,9 +1270,13 @@ int main(int argc, char** argv) {
             for (const auto& l : wifi_scan_lines()) nets->push_back({l.ssid, l.signal, l.security != "open"});
             return true;
         };
-        // A phone's network: tested beside the active interface first (a wrong password costs nothing), then saved
-        // as the page saves one (link-net's trial), confirmed at once: the test has just shown that it works
+        // A phone's network, saved as the page saves one: link-net's trial, confirmed only once the interface in use
+        // has an address, else taken back at once.  Tested beside the active interface first when it can be (a wrong
+        // password then costs nothing and says so); with Wi-Fi the interface in use, it cannot (one network at a time
+        // on it): the trial alone tells.  DHCP: a static address belongs to the old network and could strand the Link
         ih.join = [&](const std::string& ssid, const std::string& pass, std::string* url, std::string* why) {
+            std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
+            if (!nl.owns_lock()) { *why = "the settings page is changing the network"; return false; }
             NetworkSettings n;
             network_load(n, netconf);
             std::map<std::string, std::string> f{{"wifi_ssid", ssid}};
@@ -1264,26 +1289,41 @@ int main(int argc, char** argv) {
                 return false;
             }
             if (n.connection == "ethernet") n.connection = "auto";   // a network sent for Wi-Fi is for Wi-Fi
-            std::string out = wifi_test_run(n);
-            fprintf(stderr, "wifi: test of the network a phone sent: %s\n", out.empty() ? "no answer" : out.c_str());
-            if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out; return false; }
+            n.address.clear();
+            n.gateway.clear();
+            n.dns.clear();
             if (access("/run/link-net.pending", F_OK) == 0 || access("/run/link-net.reverting", F_OK) == 0) {
                 *why = "a network change is on trial";
                 return false;
             }
-            const std::string tmp = netconf + ".new";
+            if (net_iface() != "wlan0") {
+                std::string out = wifi_test_run(n);
+                fprintf(stderr, "wifi: test of the network a phone sent: %s\n", out.empty() ? "no answer" : out.c_str());
+                if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out; return false; }
+            }
+            const std::string tmp = netconf + ".phone";
             if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600)) {
                 *why = "could not write the network settings";
                 return false;
             }
-            fprintf(stderr, "network: saving the Wi-Fi network a phone sent\n");
-            run_cmd({"/usr/local/bin/link-net", "apply", tmp}, true);
-            run_cmd({"/usr/local/bin/link-net", "confirm"}, true);
-            // where the settings page is now: the address of the interface in use, once it has one (Wi-Fi's DHCP)
-            std::string ip;
-            for (int i = 0; i < 60 && (ip = sl::lan_ipv4_str()).empty(); i++)
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            if (!ip.empty()) *url = "http://" + ip + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
+            fprintf(stderr, "network: trying the Wi-Fi network a phone sent\n");
+            if (run_cmd({"/usr/local/bin/link-net", "apply", tmp}, true) != 0) {
+                unlink(tmp.c_str());
+                *why = "a network change is on trial";
+                return false;
+            }
+            std::string out = run_capture({"/usr/local/bin/link-net", "online", "60"}, 75);
+            while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+            fprintf(stderr, "network: the phone's network: %s\n", out.empty() ? "no answer" : out.c_str());
+            if (out.rfind("ok ", 0) != 0 || run_cmd({"/usr/local/bin/link-net", "confirm"}, true) != 0) {
+                run_cmd({"/usr/local/bin/link-net", "revert"}, true);
+                fprintf(stderr, "network: back to the previous settings\n");
+                *why = out.rfind("fail ", 0) == 0 ? out.substr(5) : out.empty() ? "no answer" : "the trial ended before it was confirmed";
+                return false;
+            }
+            // "ok <iface> <ip>": where the settings page is now
+            const std::string ip = out.substr(out.rfind(' ') + 1);
+            *url = "http://" + ip + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
             return true;
         };
         improv = std::make_unique<Improv>(ih);
@@ -1291,6 +1331,7 @@ int main(int argc, char** argv) {
         ble->on_connection = [&improv](bool up) { improv->on_connection(up); };
         ble->on_heard = [&improv] { improv->on_heard(); };
         if (const char* t = getenv("SL_IMPROV_TIMES")) improv->set_times(t);
+        ble->off_if_left_on();
         improv->start(ble.get());
     }
 #endif
@@ -1580,10 +1621,10 @@ int main(int argc, char** argv) {
     }
 
     fprintf(stderr, "stopping\n");
+    web.reset();                  // first: its status handler reads the setup's state
     if (improv) improv->stop();   // the radio off, before the link it uses goes
     ble.reset();
     improv.reset();
-    web.reset();
     api.reset();
     if (cap) cap->stop();
     client.stop();

@@ -229,7 +229,8 @@ void GattServer::handle(const uint8_t* p, size_t n, std::string* rsp) {
             const Attr& a = attrs_[h - 1];
             if (a.kind == Kind::CCCD) {
                 if (v.size() != 2) { if (!cmd) error(op, h, E_INVALID_LENGTH, rsp); return; }
-                subscribed_[static_cast<size_t>(a.chr)] = (le16(p + 3) & 0x0003) != 0;
+                // notifications only (bit 0): no characteristic here indicates, so bit 1 alone subscribes to nothing
+                subscribed_[static_cast<size_t>(a.chr)] = (le16(p + 3) & 0x0001) != 0;
             } else {
                 if (v.size() > MAX_VALUE) { if (!cmd) error(op, h, E_INVALID_LENGTH, rsp); return; }
                 if (write) write(a.chr, v);
@@ -242,7 +243,8 @@ void GattServer::handle(const uint8_t* p, size_t n, std::string* rsp) {
             const uint16_t h = le16(p + 1), off = le16(p + 3);
             if (h == 0 || h > count) { error(op, h, E_INVALID_HANDLE, rsp); return; }
             if (!writable(h, false) || attrs_[h - 1].kind != Kind::VALUE) { error(op, h, E_WRITE_NOT_PERMITTED, rsp); return; }
-            if (queued_ + (n - 5) > MAX_QUEUED) { error(op, h, E_QUEUE_FULL, rsp); return; }
+            // bytes and parts both bounded: a part with no data costs an entry too
+            if (queued_ + (n - 5) > MAX_QUEUED || queue_.size() >= MAX_PARTS) { error(op, h, E_QUEUE_FULL, rsp); return; }
             queue_.push_back({h, off, std::string(reinterpret_cast<const char*>(p + 5), n - 5)});
             queued_ += n - 5;
             rsp->assign(reinterpret_cast<const char*>(p), n);

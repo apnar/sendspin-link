@@ -40,9 +40,11 @@ grep -E "error|warning:" "$O/build-image.log" || true
 # modules: the MT7668 Wi-Fi driver (its ~400 vendor warnings are not shown).  The old module goes first, so a
 # failed build can never leave it to be carried into the boot image with a kernel it was not built for.
 M="$O/drivers/net/wireless/mediatek/mt7668/wlan_mt76x8_sdio.ko"
-rm -f "$M" "$O/link-modules/wlan_mt76x8_sdio.ko"
+# and Bluetooth's (the core, MediaTek's helpers, the SDIO driver: link-bt loads them in this order)
+BT="$O/net/bluetooth/bluetooth.ko $O/drivers/bluetooth/btmtk.ko $O/drivers/bluetooth/btmtksdio.ko"
+rm -f "$M" $BT "$O/link-modules/"*.ko
 make -C "$K" O="$O" -j"$(nproc)" modules > "$O/build-modules.log" 2>&1 ||
     { grep -E "error:|Error " "$O/build-modules.log" | head -30; echo "build.sh: the module build failed" >&2; exit 1; }
-[ -s "$M" ] || { echo "build.sh: no $M" >&2; exit 1; }
-mkdir -p "$O/link-modules" && cp "$M" "$O/link-modules/"
+for m in "$M" $BT; do [ -s "$m" ] || { echo "build.sh: no $m" >&2; exit 1; }; done
+mkdir -p "$O/link-modules" && cp "$M" $BT "$O/link-modules/"
 ls -la "$O/arch/arm64/boot/Image" "$O/arch/arm64/boot/Image.gz" "$O/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb"

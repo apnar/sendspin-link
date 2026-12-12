@@ -88,6 +88,13 @@ Details in [kernel.md](kernel.md). What cost time:
 - The Wi-Fi driver had been running on the placeholder MAC every unit shares: link-net read the unit's own from
   the device tree as a file, but lk puts each IDME field there as a node (`idme/mac_addr/value`). Found while
   testing Bluetooth beside Wi-Fi (the test join got a different address than the one reserved); fixed.
+- Bluetooth and Wi-Fi share the MT7668's radio, and Wi-Fi wins: while wpa_supplicant keeps retrying a wrong
+  password (SAE attempts, scans), a phone's Bluetooth link times out after a minute or so. A good password switches
+  in seconds and the link stays. So a phone's network change on trial stops as soon as wpa_supplicant sets the
+  network aside (`TEMP-DISABLED`), which it does after a few failed attempts.
+- A shell loop on the Link takes much longer per pass than its `sleep` suggests (forks of `cat`, `ip`, `wpa_cli`):
+  a 60 s wait counted in half-second passes ran for nearly two minutes, past the trial it was meant to fit in.
+  Waits in link-net now go by `/proc/uptime`.
 
 ## Reboots
 

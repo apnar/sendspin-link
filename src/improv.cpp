@@ -82,8 +82,8 @@ void Improv::stop() {
 
 void Improv::set_times(const std::string& t) {
     std::lock_guard<std::mutex> l(mu_);
-    std::sscanf(t.c_str(), "%d %d %d %d %d %d %d", &OFFLINE_OOBE, &OFFLINE_LOST, &AUTH_SECS, &PROVISIONED_SECS,
-                &ONLINE_SECS, &WAIT_SECS, &IDENT_SECS);
+    std::sscanf(t.c_str(), "%d %d %d %d %d %d %d %d %d", &OFFLINE_OOBE, &OFFLINE_LOST, &AUTH_SECS, &PROVISIONED_SECS,
+                &ONLINE_SECS, &WAIT_SECS, &IDENT_SECS, &LINK_SECS, &HELD_SECS);
 }
 
 // ------------------------------------------------------------------ packets (mu_ held)
@@ -95,7 +95,7 @@ void Improv::set_state(int s) {
 }
 
 void Improv::set_error(int e) {
-    if (e == err_) return;
+    if (e == err_ && e == E_NONE) return;   // an error again is told again: a client waits for each answer
     err_ = e;
     if (ble_) ble_->notify(C_ERROR);
 }
@@ -138,6 +138,7 @@ bool Improv::stale() { return mode_ == M_OOBE && h_.set_up() && !joining_ && !pr
 void Improv::advertise() {
     if (!ble_) return;
     if (mode_ == M_OFF) { ble_->advertise("", ""); return; }
+    if (!radio_) return;
     // the controller cannot advertise while a phone holds the link (it refuses, "invalid parameters"): the data is
     // brought up to date as the link ends, when advertising resumes
     if (connected_) return;
@@ -156,8 +157,14 @@ void Improv::advertise() {
     std::string r(1, static_cast<char>(name.size() + 1));
     r.push_back(cut ? 0x08 : 0x09);
     r += name;
-    ble_->advertise(a, r);
     last_adv_st_ = st_;
+    // refused for good (the controller went away): the radio is to be brought up again, and advertised then
+    if (!ble_->advertise(a, r)) {
+        std::fprintf(stderr, "improv: Bluetooth stopped answering: bringing it up again\n");
+        radio_ = false;
+        radio_retry_ = mono() + 10;
+        last_adv_st_ = -1;
+    }
 }
 
 void Improv::end_link() {
@@ -183,6 +190,10 @@ std::string Improv::on_read(int chr) {
 void Improv::on_write(int chr, const std::string& v) {
     if (chr != C_RPC) return;
     std::lock_guard<std::mutex> l(mu_);
+    const int64_t t = mono_ms();
+    // a packet's pieces come back to back: a piece left alone for 2 s was a stray write, not the start of this one
+    if (!rx_.empty() && t - rx_at_ms_ > 2000) rx_.clear();
+    rx_at_ms_ = t;
     if (rx_.size() + v.size() > MAX_PACKET) rx_.clear();   // longer than any packet: what came before was garbage
     if (v.size() <= MAX_PACKET) rx_ += v;
     if (rx_.size() < 3 || rx_.size() < static_cast<uint8_t>(rx_[1]) + 3u) return;
@@ -207,6 +218,9 @@ void Improv::on_connection(bool up) {
     connected_ = up;
     rx_.clear();
     ended_ = false;
+    if (up) connected_at_ = now;
+    // a result is the phone's that asked for it: the next one does not read the last network list or address
+    if (up && !joining_ && !provisioned_) result_.clear();
     wait_since_ = 0;
     heard_at_ = now;
     if (up && !joining_) err_ = E_NONE;
@@ -248,7 +262,8 @@ void Improv::command(const std::string& p, int64_t now, Ask* a) {
             set_result(CMD_INFO, {"sendspin-link", h_.version, "Echo Link", h_.name});
             break;
         case CMD_SCAN:
-            if (!may(now)) { set_error(joining_ ? E_UNKNOWN : E_NOT_AUTHORIZED); return; }
+            // refused: the error, and an empty list (py-improv-ble-client waits for a result, not for an error)
+            if (!may(now)) { set_error(joining_ ? E_UNKNOWN : E_NOT_AUTHORIZED); set_result(CMD_SCAN, {}); return; }
             if (scanning_) break;
             a->kind = A_SCAN;
             a->paid = mode_ == M_LOST;
@@ -361,13 +376,15 @@ void Improv::worker() {
                     } else {
                         std::fprintf(stderr, "improv: the network switch failed (%s)\n", why.c_str());
                         set_error(E_UNABLE_TO_CONNECT);
+                        // another try needs no second press (Improv: the authorization timeout restarts)
+                        if (mode_ == M_LOST && auth_until_) auth_until_ = now + AUTH_SECS;
                         on_ms_ = 0;
                         settle_until_ = now + SETTLE_SECS;
                         show(now);
                     }
                 } else {
                     scanning_ = false;
-                    if (!ok) set_error(E_UNKNOWN);
+                    if (!ok) { set_error(E_UNKNOWN); set_result(CMD_SCAN, {}); }
                     else if (!(mode_ == M_OOBE && h_.set_up())) {   // set up meanwhile: the list is nobody's
                         answer_scan(nets);
                         if (a.paid) on_ms_ = 0;
@@ -378,7 +395,8 @@ void Improv::worker() {
         }
 
         // The network, as far as it is one: not the carrier of a switch that just failed until it was seen gone
-        bool on = h_.online();
+        const bool really_on = h_.online();
+        bool on = really_on;
         if (settle_until_) {
             if (!on || now >= settle_until_) settle_until_ = 0;
             else on = false;
@@ -389,7 +407,11 @@ void Improv::worker() {
         if (was_oobe && !oobe && offline_since) offline_since = now;   // OFFLINE_LOST counts as a Link that is set up
         was_oobe = oobe;
         const int64_t t = mono_ms();
-        if (on) on_ms_ += was_on || t - tick < 1000 ? t - tick : 1000;   // time on a network, all its returns together
+        const int64_t d = t - tick < 1000 ? t - tick : 1000;
+        if (on) on_ms_ += was_on ? t - tick : d;   // time on a network, all its returns together
+        // and all the time on one while something is held, settling or not: failed switches, each of which starts
+        // a settling, cannot keep it from counting
+        if (really_on && mode_ != M_OFF) held_on_ms_ += d;
         was_on = on;
         tick = t;
         if (provisioned_ && now - provisioned_at_ >= PROVISIONED_SECS) {
@@ -417,7 +439,12 @@ void Improv::worker() {
         else want = M_OFF;
         if (held && enabled) {
             want = mode_;
-            if (on && on_ms_ >= ONLINE_SECS * 1000LL) { want = M_OFF; let_go = here; }
+            // on a network: let go ONLINE_SECS after the last thing done, HELD_SECS in all (failed switches, which
+            // give another ONLINE_SECS each, cannot keep the radio on for good); never during a switch or a scan
+            if (!joining_ && !scanning_ && ((on && on_ms_ >= ONLINE_SECS * 1000LL) || held_on_ms_ >= HELD_SECS * 1000LL)) {
+                want = M_OFF;
+                let_go = here;
+            }
         }
         // the radio: on before anything is advertised (not ours: the driver's first load takes a moment)
         if (want != M_OFF && !radio_) {
@@ -428,6 +455,7 @@ void Improv::worker() {
                 l.lock();
                 radio_ = ok;
                 if (!ok) { radio_retry_ = now + 60; want = M_OFF; }
+                else last_adv_st_ = -1;   // (again after a failure: advertised below even if the mode is the same)
             }
         }
         if (want != mode_) {
@@ -436,7 +464,7 @@ void Improv::worker() {
                                                  : want == M_OFF ? "advertising stopped"
                                                                  : "no network for a while: advertising, a phone needs the action button");
             if (mode_ == M_OFF || want == M_OFF) err_ = E_NONE;
-            if (mode_ == M_OFF) on_ms_ = 0;
+            if (mode_ == M_OFF) on_ms_ = held_on_ms_ = 0;
             mode_ = want;
             if (mode_ != M_LOST) auth_until_ = 0;
             if (mode_ == M_OFF) provisioned_ = false;
@@ -455,6 +483,9 @@ void Improv::worker() {
             if (!wait_since_) wait_since_ = now;
             else if (now - std::max(heard_at_, wait_since_) >= WAIT_SECS) {
                 std::fprintf(stderr, "improv: nothing from the phone for %d s and no press for it: ended\n", WAIT_SECS);
+                end_link();
+            } else if (now - connected_at_ >= LINK_SECS) {
+                std::fprintf(stderr, "improv: a phone connected %d s without a press for it: ended\n", LINK_SECS);
                 end_link();
             }
         } else {

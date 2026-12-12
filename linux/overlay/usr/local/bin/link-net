@@ -8,6 +8,9 @@
 #                            unless "link-net confirm" follows within $WAIT seconds (the settings page sends it
 #                            from the new address, so a mistake cannot strand the Link)
 #   link-net confirm
+#   link-net online [SECS]   after an apply: whether the interface in use has an address within SECS (default 60):
+#                            "ok <iface> <ip>" or "fail <why>" (a phone's setup confirms on "ok")
+#   link-net revert          the trial running goes back now, not at its end; returns once it has
 #   link-net reset           the recovery (a long hold of the action button): DHCP and "automatic" again, at once
 #                            and with no trial; host name, time servers and the Wi-Fi network kept
 #   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
@@ -40,6 +43,7 @@ W=/data/sendspin-linux/wifi
 PENDING=/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
 CONFIRMED=/run/link-net.confirm    # "link-net confirm" renames PENDING to this; the trial's end time inside
 REVERTING=/run/link-net.reverting  # the trial renames PENDING to this when it goes back (confirm can no longer win)
+REVERT_NOW=/run/link-net.revert    # "link-net revert" puts the trial's end time here: it goes back at once
 IFACE=/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
 LOCK=/run/link-net.lock
 WIFI_FAILED=/run/link-net.wifi-failed  # the uptime second Wi-Fi last failed to load (the watcher backs off 5 min)
@@ -331,7 +335,8 @@ apply)
     echo "link-net: new settings on trial"         # (not the file: it holds the Wi-Fi key)
     locked_up
     (
-        while [ "$(uptime_s)" -lt "$end" ] && [ "$(cat $CONFIRMED 2>/dev/null)" != "$end" ]; do sleep 1; done
+        while [ "$(uptime_s)" -lt "$end" ] && [ "$(cat $CONFIRMED 2>/dev/null)" != "$end" ] &&
+              [ "$(cat $REVERT_NOW 2>/dev/null)" != "$end" ]; do sleep 1; done
         # confirm and the revert both rename PENDING: whichever does it first wins, never both
         if [ "$(cat $CONFIRMED 2>/dev/null)" != "$end" ] && [ "$(cat $PENDING 2>/dev/null)" = "$end" ] &&
            mv $PENDING $REVERTING 2> /dev/null; then
@@ -339,7 +344,7 @@ apply)
             sync
             echo "link-net: not confirmed, back to the previous settings"
             locked_up
-            rm -f $REVERTING
+            rm -f $REVERTING $REVERT_NOW
         else
             rm -f $C.prev
             [ "$(cat $CONFIRMED 2>/dev/null)" = "$end" ] && rm -f $CONFIRMED
@@ -366,6 +371,50 @@ ntp)
     ;;
 confirm)
     mv $PENDING $CONFIRMED 2> /dev/null || { echo "link-net: no trial running (or it is going back already)" >&2; exit 1; }
+    ;;
+revert)
+    end=$(cat $PENDING 2>/dev/null) || { echo "link-net: no trial running" >&2; exit 1; }
+    echo "$end" > $REVERT_NOW
+    # the trial looks once a second; then its up() under the lock: done once neither marker is left
+    i=0; while [ $i -lt 120 ] && { [ -e $PENDING ] || [ -e $REVERTING ]; }; do sleep 0.5; i=$((i + 1)); done
+    rm -f $REVERT_NOW
+    ;;
+online)
+    # The interface in use (apply has switched it before it returns) and its address: DHCP on Wi-Fi waits for the
+    # join.  What wpa_supplicant went through says why when none came.
+    # A deadline by the clock (each look takes a while here), and inside the trial: once it has gone back, an
+    # address is the old settings', not the new ones'
+    seen=""; IF=""
+    end=$(( $(uptime_s) + ${2:-60} ))
+    tend=$(cat $PENDING 2>/dev/null)
+    [ -n "$tend" ] && [ $((tend - 5)) -lt $end ] && end=$((tend - 5))
+    while [ "$(uptime_s)" -lt "$end" ]; do
+        [ -n "$tend" ] && [ "$(cat $PENDING 2>/dev/null)" != "$tend" ] && { echo "fail the trial ended first"; exit 0; }
+        IF=$(cat $IFACE 2>/dev/null)
+        if [ -n "$IF" ] && [ "$(cat /sys/class/net/$IF/carrier 2>/dev/null)" = 1 ]; then
+            ip=$(ip -4 -o addr show dev "$IF" 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4; exit }')
+            [ -n "$ip" ] && { echo "ok $IF $ip"; exit 0; }
+        fi
+        if [ "$IF" = wlan0 ]; then
+            st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
+            case "$st" in AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) seen="$seen $st" ;; esac
+            # wpa_supplicant sets a network aside after failed attempts (a wrong key, a refusal): that is the answer.
+            # At once, not at the deadline: its retries starve Bluetooth on the shared radio, and a phone setting
+            # the Link up would lose its link
+            wpa_cli -p /run/wpa_supplicant -i wlan0 list_networks 2>/dev/null | grep -q TEMP-DISABLED && break
+        fi
+        sleep 0.5
+    done
+    if [ "$IF" != wlan0 ]; then echo "fail the cable is in: the Link stays on Ethernet, and it has no address there"
+    else
+        case "$seen" in
+            *COMPLETED*) echo "fail joined, but no DHCP lease" ;;
+            *4WAY_HANDSHAKE*) echo "fail the password was not accepted" ;;
+            *ASSOC*) echo "fail the network did not let the Link join" ;;
+            *AUTHENTICATING*) echo "fail the password was not accepted, or the network refused the Link" ;;
+            *) echo "fail the network was not found" ;;
+        esac
+    fi
     ;;
 scan)
     # under the lock: not while up switches interfaces (it would read a stale interface and down wlan0 under it)
@@ -445,7 +494,7 @@ wifi-test)
     ) 9> $LOCK
     ;;
 *)
-    echo "usage: link-net up | watch | apply NEWFILE | confirm | reset | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | revert | online [SECS] | reset | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
     exit 2
     ;;
 esac

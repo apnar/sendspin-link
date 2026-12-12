@@ -130,6 +130,12 @@ Improv Wi-Fi over Bluetooth LE while the Link has no network: [setup-from-a-phon
 radio is on only while the setup is offered; the action button's press goes to a phone that waits for it before
 anything else; the ring shows the setup under everything else (`leds_setup`).
 
+Threads: the link's own (`BlePeripheral`: accepts one phone, answers it through the `GattServer`, sends the
+notifications), Improv's worker (the rules, and the blocking hooks: a scan, a network change, run with Improv's
+lock released), and the main loop (the button's press, the ring). A network change from a phone and the settings
+page's network handlers share one lock (`net_change_mu`): one change at a time. At shutdown the web server goes
+first (its status reads Improv), then Improv (the radio off), then the link.
+
 ## Latency: `sendspin-link -L`
 
 With the Link's RCA output wired to its RCA input, and the daemon not running (`touch /run/sendspin-link.hold;
@@ -165,8 +171,9 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 # libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt
+cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt improv_test
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
+build-fuzz/fuzz/improv_test        # Improv's rules with a stand-in radio (about a minute)
 
 # clang-tidy (.clang-tidy), from a native build of the Link target for its compile database
 cmake -S . -B build-tidy -DSL_TARGET=link -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \

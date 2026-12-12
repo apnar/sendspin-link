@@ -11,8 +11,11 @@
 //     switch;
 //   - on a network (again): "provisioned" for PROVISIONED_SECS after a switch, a phone let go after ONLINE_SECS on
 //     the network, then the radio is switched off;
-//   - a set-up Link's link without authorization ends after WAIT_SECS with nothing from the phone; identify at most
-//     once in IDENT_SECS for it.
+//   - a set-up Link's link without authorization ends after WAIT_SECS with nothing from the phone, and after
+//     LINK_SECS in any case (a phone that keeps talking cannot keep it); identify at most once in IDENT_SECS for it;
+//   - a failed switch gives a phone another ONLINE_SECS on a network (to try again), but HELD_SECS on one in all.
+// Set up: Home Assistant adopted the Link, the settings page has a password, or the Link has been on a network
+// before (main.cpp keeps that mark): only a Link that never had a network is open to any phone.
 // The press cannot tell whose phone waits: docs/setup-from-a-phone.md says to press only when your own app asks.
 #pragma once
 
@@ -68,7 +71,7 @@ public:
     bool take_authorized() { return authorized_.exchange(false); }
     std::string status();                    // for the settings page: what it is doing
 
-    // Tests: "<oobe> <lost> <auth> <provisioned> <online> <wait> <ident>" seconds
+    // Tests: "<oobe> <lost> <auth> <provisioned> <online> <wait> <ident> [<link> <held>]" seconds
     void set_times(const std::string& t);
 
     // A packet's strings (command, length, strings, checksum); -1 if they do not fill it exactly (and the fuzzer's)
@@ -109,11 +112,11 @@ private:
     bool connected_ = false, ended_ = false, provisioned_ = false, waits_ = false, joining_ = false, scanning_ = false;
     bool radio_ = false;
     int64_t auth_until_ = 0, provisioned_at_ = 0, wait_since_ = 0, heard_at_ = 0, settle_until_ = 0, ident_at_ = 0;
-    int64_t on_ms_ = 0, radio_retry_ = 0;
+    int64_t on_ms_ = 0, held_on_ms_ = 0, radio_retry_ = 0, connected_at_ = 0, rx_at_ms_ = 0;
     std::string rx_, cmd_, result_;
     std::vector<std::string> last_scan_;
     int last_adv_st_ = 0;
 
     int OFFLINE_OOBE = 20, OFFLINE_LOST = 600, AUTH_SECS = 60, PROVISIONED_SECS = 60, ONLINE_SECS = 60,
-        WAIT_SECS = 120, IDENT_SECS = 60;
+        WAIT_SECS = 120, IDENT_SECS = 60, LINK_SECS = 600, HELD_SECS = 300;
 };

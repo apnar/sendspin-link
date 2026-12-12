@@ -6,7 +6,7 @@ Edition use. Home Assistant's own Improv integration does the same from a Blueto
 Link.
 
 > **The short version.** In the Home Assistant app: **Settings › Devices & services › Add device**, pick the Link
-> (it may show as its Bluetooth address, `F0:…`), pick your Wi-Fi and type its password. On a Link that was set
+> (it may show as its Bluetooth address rather than its name), pick your Wi-Fi and type its password. On a Link that was set
 > up before and lost its network, the app then asks for the action button: press it then, and only then.
 
 A Link with an Ethernet cable needs none of this: it is on the network the moment it has an address.
@@ -15,9 +15,14 @@ A Link with an Ethernet cable needs none of this: it is on the network the momen
 
 | The Link | Offers the setup | Needs the action button |
 |---|---|---|
-| **Not set up** (Home Assistant has not adopted it, and the settings page has no password), no network | after 20 s without a network | no |
-| **Set up**, lost its network (a new router, you moved) | after 10 minutes without a network | yes, a press |
+| **Not set up**: it has never been on a network, Home Assistant has not adopted it, and the settings page has no password | after 20 s without a network | no |
+| **Set up**, lost its network (a new router, you moved, a new Wi-Fi password) | after 10 minutes without a network | yes, a press |
 | **On a network** (Ethernet or Wi-Fi) | no; Bluetooth is off | |
+
+"Set up" includes a Link that has once been on a network, with or without Home Assistant: a Link used only with
+Music Assistant is somebody's too, and a neighbour's phone must not move it onto their Wi-Fi after an outage. The
+mark is kept in the daemon's state folder (`been-online`); the 10-second hold, which clears the page's password,
+leaves it. So in practice only a Link that came up without a cable, with no network ever, is open to any phone.
 
 "No network" means no IPv4 address on Ethernet or Wi-Fi with a link up. The setting **Setup from a phone ›
 Offer the setup** on the settings page (`improv` in `settings.conf`) turns it off altogether; Bluetooth then
@@ -37,9 +42,9 @@ What the ring shows meanwhile:
 1. In the Home Assistant app: **Settings › Devices & services › Add device**. The Link shows up as "Improv via
    BLE"; Home Assistant also finds it by itself when one of its Bluetooth adapters or proxies is in range.
 2. Pick your Wi-Fi network (the app may offer the networks the Link sees) and type its password.
-3. The Link joins the network beside whatever it had, and only if that works (an address, the router answering)
-   saves it, as the settings page's *Test* and *Save* do. A wrong password is reported back and nothing is
-   saved. WPA2, WPA3 and open networks work.
+3. The Link joins the network beside whatever it had, and only if that works (it gets an address by DHCP) saves
+   it, as the settings page's *Test* and *Save* do. A wrong password is reported back and nothing is saved. WPA2,
+   WPA3 and open networks work.
 4. The app gets the settings page's address. Home Assistant then discovers the Link as an ESPHome device: add it.
 
 ## A Link that lost its network
@@ -52,8 +57,19 @@ can move it onto their network.
    is good for one change of network within a minute.
 3. The app goes on by itself: the Link joins the network, saves it and reports its address.
 
-Until the press, a connected phone gets the Link's name and can make it identify itself (once a minute), nothing
-else: not even the list of networks.
+On a Link whose Wi-Fi is the connection it uses (no cable), the new network cannot be tried beside the old one:
+the radio holds one network at a time. The Link then switches to the new network on trial, as the settings page
+does: it keeps it once it has an address there, and goes back to the old settings at once if it gets none (a
+wrong password stops the trial as soon as the network refuses it). This is also how a new password for the same
+network is taken. Either way the Link uses DHCP on the new network: a static address belonged to the old one, and
+can be set again on the settings page.
+
+A failed try keeps the press good for another minute, so a mistyped password can be typed again without a second
+press.
+
+Until the press, a connected phone gets the Link's name and device information (the software, its version, the
+model) and can make it identify itself (once a minute), nothing else: not even the list of networks. A phone
+never reads what an earlier phone was answered (the network list, the address).
 
 With no phone connected, the action button does what it always does (play and pause, or what *Button* is set to).
 
@@ -71,13 +87,19 @@ With no phone connected, the action button does what it always does (play and pa
 | What happened | What the Link does |
 |---|---|
 | Nothing came from the phone for 2 minutes and nobody pressed (a Link that is set up) | ends the connection and offers the setup again |
+| A phone stayed connected for 10 minutes without a press, however busy (a Link that is set up) | the same: nothing can hold the only connection for long |
 | The change of network worked | ends the connection a minute later; Bluetooth goes off |
 | The change failed (a wrong password, no address) | goes on offering the setup; try again from the app |
 | The network came back by itself | ends the connection after a minute on the network; Bluetooth goes off |
+| Failed changes go on while the Link is on a network | each gives another minute, but after 5 minutes on the network the connection ends and Bluetooth goes off |
 | Home Assistant adopted the Link during its first setup | ends the connection once the setup's own steps are done |
 
 Home Assistant's Improv client ends its own connection 90 s after it last heard anything, and connects again for
 its next step. Between those connections the ring stops showing the wait: a press then is the button's usual one.
+
+If the Bluetooth connection drops while the Link changes network, Home Assistant's flow can stay on
+"provisioning" (its client does not notice the drop). The Link still finishes on its own: on the new network if it
+worked, back on the old settings if not. Close the flow and start again from **Add device**.
 
 ## How it works
 
@@ -92,14 +114,27 @@ its next step. Between those connections the ring stops showing the wait: a pres
   channel. `gatt_server.cpp` is a small GATT server (Generic Access and the Improv service); `improv.cpp` is the
   protocol and the rules above, a port of [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist)'s
   `hassmic/improv.c`, whose header explains each rule and the review behind it. The network change goes through
-  `link-net` as the settings page's does: a test join, then a trial that is confirmed at once.
+  `link-net` as the settings page's does: a test join beside the active interface (skipped when that is Wi-Fi),
+  then a trial (`link-net apply`), confirmed only once `link-net online` sees an address on the interface in use,
+  else taken back at once (`link-net revert`). One network change runs at a time: the page's save, confirm and
+  test wait for a phone's setup, and the other way round.
+- **A Link that stops**: the daemon switches the radio off at its start if one before it left it on (a crash), and
+  brings the controller up again if it goes away while the setup is offered.
 - **Advertising**: flags, the Improv service UUID and its service data (state, capabilities) fill the 31 bytes;
   the name is in the scan response, which passive scanners (most Bluetooth proxies) do not ask for, hence the
   address in Home Assistant's list.
 - **Capabilities**: identify, device info (`sendspin-link`, its version, `Echo Link`, the name) and the Wi-Fi scan
   (the strongest networks that fit one notification). No host name: the settings page sets that.
+- **The MTU**: every phone and Bluetooth proxy tried so far asks for a large one (517). At the default 23 bytes the
+  device info and the address would not fit in one notification; the Improv apps on phones have not been tried
+  yet.
 
 Tests use two files on the Link, which only root can make: `/run/sendspin-link.improv-offline` makes the Link look
 offline to the setup alone, and `/run/sendspin-link.improv-press` stands for a press of the button;
 `/run/sendspin-link.improv-times` (read at the daemon's start) shortens the times: `"<oobe> <lost> <auth>
-<provisioned> <online> <wait> <identify>"` seconds, by default `20 600 60 60 60 120 60`.
+<provisioned> <online> <wait> <identify> [<link> <held>]"` seconds, by default `20 600 60 60 60 120 60 600 300`.
+To try the open setup on a Link that has been on a network, also remove `been-online` from the state folder.
+
+`tests/improv_test.cpp` runs the rules with a stand-in radio (built with the fuzzers: `build-fuzz/fuzz/improv_test`,
+about a minute): the open and button-gated setups, the press, the time limits, a failed switch, and the GATT
+server's limits.

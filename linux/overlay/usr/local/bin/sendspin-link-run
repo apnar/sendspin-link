@@ -14,8 +14,9 @@ echo "=== start (Linux) $(date)" >> $L
 # The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
 NAME="Echo Link" HOSTNAME=echo-link
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
-# The line-in's PCM device, by its name on the "echo-link" card
-# Tests of the setup from a phone: its times, shortened ("<oobe> <lost> <auth> <provisioned> <online> <wait> <ident>")
+# Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>
+# <wait> <ident> [<link> <held>]")
 [ -f /run/sendspin-link.improv-times ] && export SL_IMPROV_TIMES="$(cat /run/sendspin-link.improv-times)"
+# The line-in's PCM device, by its name on the "echo-link" card
 CAP=$(sed -n 's/^00-\([0-9]*\): Line In Capture.*/\1/p' /proc/asound/pcm | sed 's/^0*\([0-9]\)/\1/')
 exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S ${CAP:+-c $CAP} >> $L 2>&1

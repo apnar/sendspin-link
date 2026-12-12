@@ -25,7 +25,8 @@ public:
     virtual ~BleIface() = default;
     virtual bool up() = 0;                          // the radio on, configured; false: no Bluetooth here
     virtual void down() = 0;                        // advertising stopped, any link ended, the radio off
-    virtual void advertise(const std::string& adv, const std::string& rsp) = 0;   // adv empty: none
+    // adv empty: none.  false only when the controller is gone (it must be brought up again), not for a refusal
+    virtual bool advertise(const std::string& adv, const std::string& rsp) = 0;
     virtual void notify(int chr) = 0;
     virtual void drop() = 0;                        // end the link that is up, if any
 };
@@ -42,13 +43,16 @@ public:
 
     bool up() override;
     void down() override;
-    void advertise(const std::string& adv, const std::string& rsp) override;
+    bool advertise(const std::string& adv, const std::string& rsp) override;
+    // At start: a radio a daemon before this one left on (it crashed, or was killed) switched off; nothing loaded
+    void off_if_left_on();
     void notify(int chr) override;
     void drop() override;
 
 private:
     bool mgmt(uint16_t op, const void* param, size_t n, std::string* reply = nullptr);
     bool configure();
+    bool open_mgmt();
     void run();
     void close_link();
 
@@ -61,7 +65,7 @@ private:
     std::atomic<bool> run_{false};
     std::atomic<bool> powered_{false};
     std::atomic<uint32_t> pending_{0};   // characteristics to notify (bit per index)
-    std::atomic<bool> drop_{false};
+    std::atomic<int> drop_fd_{-1};       // the link drop() ended (only that one is closed, not one after it)
     // the link (the thread's own, but its address is read by drop() under link_mu_)
     std::mutex link_mu_;
     int conn_fd_ = -1;

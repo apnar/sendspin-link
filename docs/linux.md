@@ -106,7 +106,8 @@ through the page reverts after 90 s unless confirmed from the new address.
 ## Bluetooth
 
 `/usr/local/bin/link-bt up` loads the Bluetooth driver (`bluetooth.ko`, `btmtk.ko`, `btmtksdio.ko` from
-`mainline/wifi/`, copied there by the initramfs like the Wi-Fi module) and links Fire OS's chip patch as
+`mainline/wifi/`, copied there by the initramfs like the Wi-Fi module: `kernel/build.sh` puts all four in the
+boot image) and links Fire OS's chip patch as
 `/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it offers the setup from a phone,
 and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md)). The modules stay
 loaded (the kernel cannot unload them).
@@ -130,4 +131,6 @@ The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](k
   Every change takes one lock (scans and test joins wait for it at most a minute); every daemon it starts closes
   that lock's descriptor. A Wi-Fi driver that fails to load makes the watcher fall back to Ethernet and retry
   every 5 minutes.
-- Bluetooth is not done.
+- A phone's setup over Bluetooth uses two more commands: `link-net online [SECS]` waits, by the clock and inside
+  the trial's time, for an address on the interface in use (and stops early when wpa_supplicant sets the network
+  aside: its retries starve Bluetooth, which shares the radio), and `link-net revert` ends a trial at once.

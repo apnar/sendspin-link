@@ -2,9 +2,11 @@ Subject: Bluetooth: MT7668 on SDIO with MediaTek's two-part ROM patch
 
 The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer ROM patch and its firmware:
 - the patch's second, Bluetooth-only part (sysram3) is loaded as MediaTek's own driver does, also when the Wi-Fi
-  driver has loaded the first part; without it the firmware sends only core dumps (packet type 0x80)
+  driver has loaded the first part; without it the firmware sends only core dumps (packet type 0x80).  A file is
+  taken as two-part only when the second header starts with the first one's build time
 - the firmware lists none of its LE commands, so the kernel never enabled the LE advertising report and
-  connection events; an LE controller that lists none is taken to have the LE 4.0 set
+  connection events; a new quirk, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS, set by this driver for the MT7668 alone,
+  makes an LE controller that lists none count as having the LE 4.0 set (other controllers are unchanged)
 
 ---
 --- a/drivers/bluetooth/btmtksdio.c
@@ -26,7 +28,7 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
  };
  
  static int mtk_hci_wmt_sync(struct hci_dev *hdev,
-@@ -807,6 +810,99 @@
+@@ -807,6 +810,107 @@
  	return status;
  }
  
@@ -76,7 +78,11 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
 +	int err;
 +	u8 param = 1;
 +
-+	/* setup runs at every power-on; the patch outlives a function off */
++	/* setup runs at every power-on; the patch outlives a function off,
++	 * and sending sysram3 again then times out.  (A chip reset by the
++	 * Wi-Fi driver, which reloads only the first part, would leave it
++	 * out until the next power-up: not seen, the Link never does that.)
++	 */
 +	if (done && bdev->mt7668_sysram3)
 +		return 0;
 +	err = request_firmware(&fw, fwname, &hdev->dev);
@@ -84,7 +90,11 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
 +		bt_dev_err(hdev, "Failed to load firmware file (%d)", err);
 +		return err;
 +	}
-+	if (fw->size <= 2 * MT7668_PATCH_HDR + MT7668_PATCH_ILM) {
++	/* Two parts: each with a header that starts with the same build time
++	 * (16 bytes).  Anything else is the older one-part patch.
++	 */
++	if (fw->size <= 2 * MT7668_PATCH_HDR + MT7668_PATCH_ILM ||
++	    memcmp(fw->data, fw->data + MT7668_PATCH_HDR + MT7668_PATCH_ILM, 16)) {
 +		release_firmware(fw);
 +		return done ? 0 : btmtk_setup_firmware(hdev, fwname, mtk_hci_wmt_sync);
 +	}
@@ -126,11 +136,13 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
  static int mt76xx_setup(struct hci_dev *hdev, const char *fwname)
  {
  	struct btmtksdio_dev *bdev = hci_get_drvdata(hdev);
-@@ -829,6 +925,15 @@
+@@ -829,6 +933,17 @@
  		return err;
  	}
  
 +	if (bdev->data->chipid == 0x7668) {
++		/* its firmware lists no LE commands (hci_event.c) */
++		hci_set_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS);
 +		if (status == BTMTK_WMT_PATCH_DONE)
 +			bt_dev_info(hdev, "Firmware already downloaded");
 +		err = mt7668_setup_firmware(hdev, fwname, status == BTMTK_WMT_PATCH_DONE);
@@ -144,17 +156,16 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
  		goto ignore_setup_fw;
 --- a/net/bluetooth/hci_event.c
 +++ b/net/bluetooth/hci_event.c
-@@ -794,6 +794,19 @@
+@@ -794,6 +794,18 @@
  
  	memcpy(hdev->commands, rp->commands, sizeof(hdev->commands));
  
-+	/* MediaTek's MT7668 firmware lists none of its LE commands (octets 25-28 all zero), so the LE advertising
-+	 * report and connection events were never enabled: scans found nothing.  An LE controller that lists none
-+	 * is taken to have the commands every LE controller has had since 4.0.
-+	 */
-+	if (lmp_le_capable(hdev) && !hdev->commands[25] && !hdev->commands[26] &&
-+	    !hdev->commands[27] && !hdev->commands[28]) {
-+		bt_dev_warn(hdev, "no LE commands listed; assuming the LE 4.0 set");
++	/* Firmware that lists none of its LE commands: the LE 4.0 set */
++	if (hci_test_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS) &&
++	    lmp_le_capable(hdev) && !hdev->commands[25] &&
++	    !hdev->commands[26] && !hdev->commands[27] &&
++	    !hdev->commands[28]) {
++		bt_dev_dbg(hdev, "no LE commands listed; assuming the LE 4.0 set");
 +		hdev->commands[25] = 0xf7;
 +		hdev->commands[26] = 0xff;
 +		hdev->commands[27] = 0xff;
@@ -163,4 +174,24 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
 +
  	return rp->status;
  }
+ 
+--- a/include/net/bluetooth/hci.h
++++ b/include/net/bluetooth/hci.h
+@@ -378,6 +378,17 @@
+ 	 */
+ 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
+ 
++	/* When this quirk is set, an LE controller whose Read Local
++	 * Supported Commands reply lists no LE command at all (octets 25-28
++	 * zero) is taken to support the LE 4.0 command set.  This is
++	 * required for MediaTek's MT7668 firmware, without which the LE
++	 * advertising report and connection events are never enabled.
++	 *
++	 * This quirk can be set before hci_register_dev is called or
++	 * during the hdev->setup vendor callback.
++	 */
++	HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS,
++
+ 	__HCI_NUM_QUIRKS,
+ };
  

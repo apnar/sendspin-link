@@ -26,6 +26,7 @@ public:
     enum : uint8_t { READ = 0x02, WRITE_NR = 0x04, WRITE = 0x08, NOTIFY = 0x10 };
     static constexpr unsigned MAX_MTU = 517;          // the largest an attribute value ever needs, plus the opcode
     static constexpr size_t MAX_QUEUED = 1024;        // prepared writes held for one Execute Write
+    static constexpr size_t MAX_PARTS = 64;           // and parts (an Improv packet fits in a few)
 
     GattServer(const uint8_t service_uuid[16], std::vector<GattChar> chars);
 
