@@ -99,7 +99,9 @@ wifi_failed_age() {
 # A field of the unit's IDME record (Amazon's identity data at the start of boot1): the device tree's copy when
 # the bootloader passed one, else read from the partition (records: name[16], size, export, perm (u32 each), value)
 idme() {
-    if [ -r /proc/device-tree/idme/$1 ]; then tr -d '\0' < /proc/device-tree/idme/$1; return; fi
+    # lk puts each field in the device tree as a node: idme/<name>/value (it was read as a file: tr failed on the
+    # directory, the MAC came back empty and Wi-Fi ran on the driver's placeholder address, 2026-12-12)
+    if [ -f /proc/device-tree/idme/$1/value ]; then tr -d '\0' < /proc/device-tree/idme/$1/value; return; fi
     dev=/dev/mmcblk0boot1 off=16 n=0
     [ "$(head -c 8 $dev 2>/dev/null)" = beefdeed ] || return 1
     while [ $n -lt 64 ]; do
