@@ -20,6 +20,7 @@
 #include "settings.h"
 #include "web_ui.h"
 #include "net_iface.h"
+#include "improv.h"
 // Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for
 // protocol tests against a real server)
 #ifdef SL_LINK_HW
@@ -203,6 +204,50 @@ static std::string run_capture(const std::vector<std::string>& args, int secs) {
     int st;
     waitpid(pid, &st, 0);
     return out;
+}
+
+// link-net's test join of a network beside the active interface (the settings page's, and a phone's setup): its
+// last line, "ok signal=.. freq=.. ip=.." or "fail <why>"; "" for no answer
+static std::string wifi_test_run(const NetworkSettings& n) {
+    // the key and the passphrase go to link-net in a file only root can read, not on its command line (which any
+    // process can read in /proc for as long as the test runs); link-net reads and removes it
+    std::string keyarg = "-";
+    if (!n.wifi_psk.empty()) {
+        static const char* kf = "/run/link-net.wifitest";
+        unlink(kf);
+        int fd = ::open(kf, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0) return "fail cannot hand the key to link-net";
+        std::string body = n.wifi_psk + "\n" + (n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)) + "\n";
+        bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
+        ::close(fd);
+        if (!wrote) { unlink(kf); return "fail cannot hand the key to link-net"; }
+        keyarg = std::string("@") + kf;
+    }
+    std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 120);
+    unlink("/run/link-net.wifitest");    // (link-net removes it; this covers a link-net that never got to it)
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+    if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
+    return out;
+}
+
+// link-net scan: "signal<TAB>freq<TAB>security<TAB>ssid" a line, strongest first
+struct ScanLine { int signal, freq; std::string security, ssid; };
+static std::vector<ScanLine> wifi_scan_lines() {
+    std::vector<ScanLine> v;
+    std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 90);
+    size_t pos = 0;
+    while (pos < out.size()) {
+        size_t nl = out.find('\n', pos);
+        if (nl == std::string::npos) nl = out.size();
+        std::string line = out.substr(pos, nl - pos);
+        pos = nl + 1;
+        size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1),
+               c = b == std::string::npos ? b : line.find('\t', b + 1);
+        if (c == std::string::npos) continue;
+        v.push_back({atoi(line.substr(0, a).c_str()), atoi(line.substr(a + 1, b - a - 1).c_str()),
+                     line.substr(b + 1, c - b - 1), line.substr(c + 1)});
+    }
+    return v;
 }
 
 // The wall clock (Linux on the Link).  Sendspin keeps its own clock against the server, so this one is only for logs
@@ -407,6 +452,7 @@ static std::string iface_mac() {
 enum : uint32_t {
     HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
     HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
+    HK_SUB_OUT = 13, HK_SUB_XOVER, HK_SUB_LEVEL, HK_SUB_POLARITY, HK_MAINS_HP,
     HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
     HK_CONNECTION = 25, HK_WIFI_SIGNAL, HK_SOC_TEMP,
     HK_RESTART = 30,
@@ -415,6 +461,8 @@ struct Choice { const char* value; const char* label; };
 static const Choice INPUT_CHOICES[] = {{"auto", "Automatic"}, {"rca", "RCA"}, {"optical", "Optical"}, {"coax", "Coaxial"}};
 static const Choice PRIORITY_CHOICES[] = {{"optical", "Optical first"}, {"coax", "Coaxial first"}};
 static const Choice LINE_OUT_CHOICES[] = {{"variable", "Volume-controlled"}, {"fixed", "Fixed line level"}};
+static const Choice SUB_CHOICES[] = {{"lowpass", "Low-pass (Link crossover)"}, {"full", "Full range"}, {"off", "Off"}};
+static const Choice POLARITY_CHOICES[] = {{"normal", "Normal"}, {"inverted", "Inverted"}};
 static const Choice BUTTON_CHOICES[] = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}};
 
 template <size_t N> static std::string label_of(const Choice (&c)[N], const std::string& v) {
@@ -446,6 +494,17 @@ static std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net) {
         e.category = EsphomeApi::CONFIG; e.options = labels(LINE_OUT_CHOICES); add(e);
         e = {}; e.kind = K::NUMBER; e.key = HK_LINE_LEVEL; e.object_id = "rca_fixed_level"; e.name = "RCA fixed level";
         e.icon = "mdi:volume-equal"; e.category = EsphomeApi::CONFIG; e.min = 0; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
+        e = {}; e.kind = K::SELECT; e.key = HK_SUB_OUT; e.object_id = "sub_out"; e.name = "Sub out"; e.icon = "mdi:speaker";
+        e.category = EsphomeApi::CONFIG; e.options = labels(SUB_CHOICES); add(e);
+        e = {}; e.kind = K::NUMBER; e.key = HK_SUB_XOVER; e.object_id = "sub_crossover"; e.name = "Sub crossover";
+        e.icon = "mdi:sine-wave"; e.category = EsphomeApi::CONFIG; e.min = 40; e.max = 200; e.step = 5; e.unit = "Hz"; e.mode = 2;
+        e.device_class = "frequency"; add(e);
+        e = {}; e.kind = K::NUMBER; e.key = HK_SUB_LEVEL; e.object_id = "sub_level"; e.name = "Sub level";
+        e.icon = "mdi:tune-vertical"; e.category = EsphomeApi::CONFIG; e.min = -12; e.max = 12; e.step = 1; e.unit = "dB"; e.mode = 2; add(e);
+        e = {}; e.kind = K::SELECT; e.key = HK_SUB_POLARITY; e.object_id = "sub_polarity"; e.name = "Sub polarity";
+        e.icon = "mdi:swap-vertical"; e.category = EsphomeApi::CONFIG; e.options = labels(POLARITY_CHOICES); add(e);
+        e = {}; e.kind = K::SWITCH; e.key = HK_MAINS_HP; e.object_id = "rca_high_pass"; e.name = "RCA high-pass at the crossover";
+        e.icon = "mdi:filter"; e.category = EsphomeApi::CONFIG; add(e);
     }
     e = {}; e.kind = K::NUMBER; e.key = HK_MAX_VOLUME; e.object_id = "maximum_volume"; e.name = "Maximum volume";
     e.icon = "mdi:volume-high"; e.category = EsphomeApi::CONFIG; e.min = 10; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
@@ -764,6 +823,11 @@ int main(int argc, char** argv) {
             case HK_LINE_OUT: st.s = label_of(LINE_OUT_CHOICES, cfg.line_out); break;
             case HK_LINE_LEVEL: st.f = static_cast<float>(cfg.line_out_level); break;
             case HK_MAX_VOLUME: st.f = static_cast<float>(cfg.max_volume); break;
+            case HK_SUB_OUT: st.s = label_of(SUB_CHOICES, cfg.sub_out); break;
+            case HK_SUB_XOVER: st.f = static_cast<float>(cfg.sub_crossover); break;
+            case HK_SUB_LEVEL: st.f = static_cast<float>(cfg.sub_level); break;
+            case HK_SUB_POLARITY: st.s = label_of(POLARITY_CHOICES, cfg.sub_polarity); break;
+            case HK_MAINS_HP: st.b = cfg.mains_highpass; break;
             case HK_THRESHOLD: st.f = static_cast<float>(cfg.signal_threshold); break;
             case HK_HOLD: st.f = static_cast<float>(cfg.signal_hold); break;
             case HK_KNOB: st.f = static_cast<float>(cfg.knob_step); break;
@@ -815,6 +879,11 @@ int main(int argc, char** argv) {
             case HK_LINE_OUT: form["line_out"] = value_of(LINE_OUT_CHOICES, v.s); break;
             case HK_LINE_LEVEL: form["line_out_level"] = num(v.f); break;
             case HK_MAX_VOLUME: form["max_volume"] = num(v.f); break;
+            case HK_SUB_OUT: form["sub_out"] = value_of(SUB_CHOICES, v.s); break;
+            case HK_SUB_XOVER: form["sub_crossover"] = num(v.f); break;
+            case HK_SUB_LEVEL: form["sub_level"] = num(v.f); break;
+            case HK_SUB_POLARITY: form["sub_polarity"] = value_of(POLARITY_CHOICES, v.s); break;
+            case HK_MAINS_HP: form["mains_highpass"] = v.b ? "on" : "off"; break;
             case HK_THRESHOLD: form["signal_threshold"] = num(v.f); break;
             case HK_HOLD: form["signal_hold"] = num(v.f); break;
             case HK_KNOB: form["knob_step"] = num(v.f); break;
@@ -963,6 +1032,10 @@ int main(int argc, char** argv) {
     }
 #endif
 
+    // Setting the Link up from a phone over Bluetooth (Improv): made below, after the page's handlers
+    std::unique_ptr<Improv> improv;
+    std::unique_ptr<BlePeripheral> ble;
+
     WebUi::Handlers wh;
     wh.password = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.web_password; };
     // The names the page may be opened by: the announced one, and during a trial the one on trial
@@ -994,6 +1067,7 @@ int main(int argc, char** argv) {
         j += "\"version\":" + json_str(SENDSPIN_LINK_VERSION);
         j += ",\"name\":" + json_str(nm);
         j += ",\"hostname\":" + json_str(mdns_host);
+        j += ",\"improv\":" + json_str(improv ? improv->status() : "off");
         j += ",\"ip\":" + json_str(sl::lan_ipv4_str());
         j += ",\"uptime\":" + std::to_string(uptime_s());
         j += std::string(",\"connected\":") + (st.connected ? "true" : "false");
@@ -1123,19 +1197,11 @@ int main(int argc, char** argv) {
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [&]() -> std::string {
         if (!has_net) return "{\"ok\":false,\"errors\":\"no Wi-Fi in this build\"}";
-        std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 90), j = "{\"ok\":true,\"networks\":[";
-        size_t pos = 0;
+        std::string j = "{\"ok\":true,\"networks\":[";
         bool first = true;
-        while (pos < out.size()) {
-            size_t nl = out.find('\n', pos);
-            if (nl == std::string::npos) nl = out.size();
-            std::string line = out.substr(pos, nl - pos);
-            pos = nl + 1;
-            size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1), c = b == std::string::npos ? b : line.find('\t', b + 1);
-            if (c == std::string::npos) continue;
-            j += std::string(first ? "" : ",") + "{\"signal\":" + std::to_string(atoi(line.substr(0, a).c_str())) +
-                 ",\"freq\":" + std::to_string(atoi(line.substr(a + 1, b - a - 1).c_str())) +
-                 ",\"security\":" + json_str(line.substr(b + 1, c - b - 1)) + ",\"ssid\":" + json_str(line.substr(c + 1)) + "}";
+        for (const auto& l : wifi_scan_lines()) {
+            j += std::string(first ? "" : ",") + "{\"signal\":" + std::to_string(l.signal) + ",\"freq\":" + std::to_string(l.freq) +
+                 ",\"security\":" + json_str(l.security) + ",\"ssid\":" + json_str(l.ssid) + "}";
             first = false;
         }
         return j + "]}";
@@ -1149,24 +1215,7 @@ int main(int argc, char** argv) {
         std::string err;
         if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
         if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
-        // the key and the passphrase go to link-net in a file only root can read, not on its command line (which
-        // any process can read in /proc for as long as the test runs); link-net reads and removes it
-        std::string keyarg = "-";
-        if (!n.wifi_psk.empty()) {
-            static const char* kf = "/run/link-net.wifitest";
-            unlink(kf);
-            int fd = ::open(kf, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-            if (fd < 0) return "{\"ok\":false,\"text\":\"cannot hand the key to link-net\"}";
-            std::string body = n.wifi_psk + "\n" + (n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)) + "\n";
-            bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
-            ::close(fd);
-            if (!wrote) { unlink(kf); return "{\"ok\":false,\"text\":\"cannot hand the key to link-net\"}"; }
-            keyarg = std::string("@") + kf;
-        }
-        std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 120);
-        unlink("/run/link-net.wifitest");    // (link-net removes it; this covers a link-net that never got to it)
-        while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
-        if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
+        std::string out = wifi_test_run(n);
         bool ok = out.rfind("ok ", 0) == 0;
         fprintf(stderr, "wifi: test of a network: %s\n", out.empty() ? "no answer" : out.c_str());
         return std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"text\":" + json_str(out.empty() ? "no answer" : out.substr(ok ? 3 : 5)) + "}";
@@ -1182,6 +1231,69 @@ int main(int argc, char** argv) {
         web = std::make_unique<WebUi>(static_cast<uint16_t>(web_port), wh);
         if (!web->start()) web.reset();
     }
+#ifdef SL_LINK_HW
+    if (has_net) {
+        ImprovHooks ih;
+        ih.enabled = [&] { std::lock_guard<std::mutex> l(cfg_mu); return cfg.improv; };
+        // (tests: /run/sendspin-link.improv-offline makes the Link look offline to the setup alone)
+        ih.online = [] { return access("/run/sendspin-link.improv-offline", F_OK) != 0 && sl::lan_online(); };
+        // set up: Home Assistant adopted the Link, or the settings page has a password (somebody owns it)
+        ih.set_up = [&] {
+            if (api && api->has_key()) return true;
+            std::lock_guard<std::mutex> l(cfg_mu);
+            return !cfg.web_password.empty();
+        };
+        { std::lock_guard<std::mutex> l(cfg_mu); ih.name = cfg.name; }
+        ih.version = SENDSPIN_LINK_VERSION;
+        ih.scan = [](std::vector<WifiNet>* nets) {
+            for (const auto& l : wifi_scan_lines()) nets->push_back({l.ssid, l.signal, l.security != "open"});
+            return true;
+        };
+        // A phone's network: tested beside the active interface first (a wrong password costs nothing), then saved
+        // as the page saves one (link-net's trial), confirmed at once: the test has just shown that it works
+        ih.join = [&](const std::string& ssid, const std::string& pass, std::string* url, std::string* why) {
+            NetworkSettings n;
+            network_load(n, netconf);
+            std::map<std::string, std::string> f{{"wifi_ssid", ssid}};
+            if (pass.empty()) f["wifi_open"] = "on";
+            else f["wifi_password"] = pass;
+            std::string err;
+            if (!network_apply(n, f, &err)) {
+                while (!err.empty() && err.back() == '\n') err.pop_back();
+                *why = err;
+                return false;
+            }
+            if (n.connection == "ethernet") n.connection = "auto";   // a network sent for Wi-Fi is for Wi-Fi
+            std::string out = wifi_test_run(n);
+            fprintf(stderr, "wifi: test of the network a phone sent: %s\n", out.empty() ? "no answer" : out.c_str());
+            if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out; return false; }
+            if (access("/run/link-net.pending", F_OK) == 0 || access("/run/link-net.reverting", F_OK) == 0) {
+                *why = "a network change is on trial";
+                return false;
+            }
+            const std::string tmp = netconf + ".new";
+            if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600)) {
+                *why = "could not write the network settings";
+                return false;
+            }
+            fprintf(stderr, "network: saving the Wi-Fi network a phone sent\n");
+            run_cmd({"/usr/local/bin/link-net", "apply", tmp}, true);
+            run_cmd({"/usr/local/bin/link-net", "confirm"}, true);
+            // where the settings page is now: the address of the interface in use, once it has one (Wi-Fi's DHCP)
+            std::string ip;
+            for (int i = 0; i < 60 && (ip = sl::lan_ipv4_str()).empty(); i++)
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            if (!ip.empty()) *url = "http://" + ip + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
+            return true;
+        };
+        improv = std::make_unique<Improv>(ih);
+        ble = std::make_unique<BlePeripheral>(improv->gatt());
+        ble->on_connection = [&improv](bool up) { improv->on_connection(up); };
+        ble->on_heard = [&improv] { improv->on_heard(); };
+        if (const char* t = getenv("SL_IMPROV_TIMES")) improv->set_times(t);
+        improv->start(ble.get());
+    }
+#endif
     auto next_status = std::chrono::steady_clock::time_point{};
     auto next_clock_check = std::chrono::steady_clock::time_point{};
     auto ha_seen = std::chrono::steady_clock::now();        // (a restart with the clock Home Assistant's: grace first)
@@ -1234,6 +1346,13 @@ int main(int argc, char** argv) {
             if (cfg_changed.exchange(false)) {
 #ifdef SL_LINK_HW
                 apply_hw(cfg);
+                BassConfig bc;
+                bc.sub = cfg.sub_out == "off" ? BassConfig::OFF : cfg.sub_out == "full" ? BassConfig::FULL : BassConfig::LOWPASS;
+                bc.crossover_hz = cfg.sub_crossover;
+                bc.level_db = cfg.sub_level;
+                bc.invert = cfg.sub_polarity == "inverted";
+                bc.mains_highpass = cfg.mains_highpass;
+                alsa->set_bass(bc);
 #endif
                 if (cap) { cap->set_threshold(cfg.signal_threshold); cap->set_absent_hold_ms(cfg.signal_hold * 1000u); }
             }
@@ -1408,7 +1527,14 @@ int main(int argc, char** argv) {
             run_cmd({"/usr/local/bin/link-net", "reset"}, false);
             hw.leds_reset_done();
         }
+        // (tests: /run/sendspin-link.improv-press stands for a press while a phone waits; only root can make it)
+        if (improv && access("/run/sendspin-link.improv-press", F_OK) == 0) {
+            unlink("/run/sendspin-link.improv-press");
+            fprintf(stderr, "button: a test press for the phone's setup: %s\n", improv->authorize() ? "taken" : "no phone waits");
+        }
         for (int n = hw.take_presses(); n > 0; n--) {
+            // a phone that waits for the button (setting up a Link that lost its network) takes the press
+            if (improv && improv->authorize()) { fprintf(stderr, "button: taken for the phone's setup\n"); continue; }
             if (button_now == "mute") {
                 bool m = !player_listener.muted.load();
                 player_listener.muted.store(m);
@@ -1420,6 +1546,11 @@ int main(int argc, char** argv) {
                 controller.send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
                 fprintf(stderr, "button: %s\n", pause ? "pause" : "play");
             }
+        }
+        if (improv) {
+            hw.leds_setup(improv->ring());
+            if (improv->take_identify()) hw.leds_identify();
+            if (improv->take_authorized()) hw.leds_authorized();
         }
         hw.leds_tick();
 #else
@@ -1449,12 +1580,16 @@ int main(int argc, char** argv) {
     }
 
     fprintf(stderr, "stopping\n");
+    if (improv) improv->stop();   // the radio off, before the link it uses goes
+    ble.reset();
+    improv.reset();
     web.reset();
     api.reset();
     if (cap) cap->stop();
     client.stop();
 #ifdef SL_LINK_HW
     if (alsa) alsa->close();
+    hw.leds_setup(0);
     hw.leds_off();
 #else
     host_out.close();

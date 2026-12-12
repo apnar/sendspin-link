@@ -48,6 +48,11 @@ from either side shows on the other at once.
 | RCA outputs | select: Volume-controlled, Fixed line level | `line_out` |
 | RCA fixed level | number 0-100 % | `line_out_level` |
 | Maximum volume | number 10-100 % | `max_volume` |
+| Sub out | select: Low-pass (Link crossover), Full range, Off | `sub_out` |
+| Sub crossover | number 40-200 Hz | `sub_crossover` |
+| Sub level | number -12 to 12 dB | `sub_level` |
+| Sub polarity | select: Normal, Inverted | `sub_polarity` |
+| RCA high-pass at the crossover | switch | `mains_highpass` |
 | Line-in streaming | switch (restarts the player) | `line_in` |
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | Silence before stopped | number 1-600 s | `signal_hold` |

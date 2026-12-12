@@ -26,6 +26,12 @@ struct Settings {
     std::string line_out = "variable";     // the RCA outputs: variable (the player's volume) | fixed
     int line_out_level = 100;              // % for fixed (100 = the DAC's calibrated level)
     int max_volume = 100;                  // %: the player's 100 % plays at this
+    std::string sub_out = "lowpass";       // the SUB OUT jack: lowpass (the Link's crossover) | full (full range,
+                                           // mono: the sub filters) | off
+    int sub_crossover = 80;                // Hz, 40..200: the low-pass, and the mains' high-pass
+    int sub_level = 0;                     // dB, -12..+12, the sub against the mains
+    std::string sub_polarity = "normal";   // normal | inverted
+    bool mains_highpass = false;           // the RCA outputs through the matching high-pass (sub on)
     std::string startup_volume = "last";   // last | 0..100
     int knob_step = 2;                     // volume points per knob step
     std::string button = "play_pause";     // play_pause | mute | none
@@ -33,6 +39,7 @@ struct Settings {
     bool led_volume = true;                // show the volume on the ring when it changes
     std::string web_password;              // empty: no password
     std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
+    bool improv = true;                    // offer the setup over Bluetooth (Improv) while there is no network
 
     // Fields that need the daemon restarted to take effect
     static bool needs_restart(const std::string& key) { return key == "name" || key == "line_in"; }

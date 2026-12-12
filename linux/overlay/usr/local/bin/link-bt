@@ -1,0 +1,29 @@
+#!/bin/sh
+# link-bt up: the Bluetooth driver, for setting the Link up from a phone (sendspin-link's Improv, improv.cpp).  The
+# MT7668's chip patch under the name btmtksdio asks for, then the modules (once: the kernel cannot unload them).
+# Exit 0 once the controller (hci0) is there.  The radio itself is switched on and off by sendspin-link.
+set -u
+W=/data/sendspin-linux/wifi/firmware
+M=/data/sendspin-linux/mainline/wifi
+case "${1:-}" in
+up)
+    [ -e /sys/class/bluetooth/hci0 ] && exit 0
+    # Fire OS's patch, the one the Wi-Fi driver loads (link-net copies it from Fire OS's system partition as Wi-Fi
+    # first loads: a scan does that).  linux-firmware's older mt7668pr2h.bin leaves the radio deaf to LE
+    [ -s $W/mt7668_patch_e2_hdr.bin ] || /usr/local/bin/link-net scan > /dev/null 2>&1
+    [ -s $W/mt7668_patch_e2_hdr.bin ] || { echo "link-bt: no MT7668 patch in $W" >&2; exit 1; }
+    mkdir -p /lib/firmware/mediatek
+    ln -sf $W/mt7668_patch_e2_hdr.bin /lib/firmware/mediatek/mt7668pr2h.bin
+    for m in bluetooth btmtk btmtksdio; do
+        grep -q "^$m " /proc/modules || insmod $M/$m.ko || { echo "link-bt: $m would not load" >&2; exit 1; }
+    done
+    i=0
+    while [ $i -lt 20 ] && [ ! -e /sys/class/bluetooth/hci0 ]; do sleep 0.5; i=$((i + 1)); done
+    [ -e /sys/class/bluetooth/hci0 ] || { echo "link-bt: no controller" >&2; exit 1; }
+    echo "link-bt: Bluetooth driver loaded"
+    ;;
+*)
+    echo "usage: link-bt up" >&2
+    exit 2
+    ;;
+esac

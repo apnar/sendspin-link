@@ -75,6 +75,20 @@ Details in [kernel.md](kernel.md). What cost time:
 - userdata had never been checked (Fire OS never had to): the first e2fsck forced a full check after 29 mounts and
   fixed inode-bitmap padding.
 
+## Bluetooth
+
+- Mainline's `btmtksdio` binds the MT7668's function 2 as is, but two things stood between it and a working LE
+  radio. Fire OS's chip patch has a second, Bluetooth-only part (sysram3) that MediaTek's driver always loads, also
+  after the Wi-Fi driver has loaded the first; mainline sent the file as one, and the firmware answered with core
+  dumps (packet type 0x80) only. And the firmware lists no LE command in Read Local Supported Commands, so the
+  kernel never enabled the advertising report event: scans ran and found nothing, while classic inquiry, LE
+  advertising and every command worked. Both are patch 7001.
+- linux-firmware's `mt7668pr2h.bin` (2018) loads cleanly but showed the same deafness; the calibration Fire OS's
+  driver sends from the EEPROM file (radio power, crystal trim) made no difference.
+- The Wi-Fi driver had been running on the placeholder MAC every unit shares: link-net read the unit's own from
+  the device tree as a file, but lk puts each IDME field there as a node (`idme/mac_addr/value`). Found while
+  testing Bluetooth beside Wi-Fi (the test join got a different address than the one reserved); fixed.
+
 ## Reboots
 
 A hardware reset after a tethered boot comes back as stock Fire OS: the boot ROM's download flag (0x10209050) is in

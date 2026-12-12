@@ -111,7 +111,8 @@ void LinkHw::apply_volume() {
     // The player's volume, scaled to the maximum setting; muted is 0 whatever the scale
     double v = muted_.load() ? 0.0 : volume_.load() * max_volume_.load() / 100.0;
     long player = aout_value(v);
-    // AOUT1 and AOUT3: the line outputs (AOUT1 the RCA jacks, AOUT3's left channel the sub out), fixed at their own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
+    // AOUT1 and AOUT3: the line outputs (AOUT1 the RCA jacks, AOUT3's left channel the sub out), fixed at their
+    // own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
     long line = line_fixed_.load() ? aout_value(line_level_.load()) : player;
     ctl_.set_int("CS42526 Volume Control AOUT1", {line});
     ctl_.set_int("CS42526 Volume Control AOUT3", {line});
@@ -280,6 +281,35 @@ void LinkHw::leds_tick() {
             if ((t / 250) % 2 == 0) { b[1] = 0xff; b[2] = 0x40; }
             break;
         }
+        case Anim::SETUP: {
+            // the resting state while the Link offers its setup over Bluetooth; a slower frame rate will do
+            if (now - last_frame_ < std::chrono::milliseconds(60)) return;
+            if (setup_ == 2) {
+                long ph = t % 1000;                                   // the button pulses once a second
+                b[0] = static_cast<uint8_t>(ph < 500 ? ph * 0xc0 / 500 : (1000 - ph) * 0xc0 / 500);
+                int head = static_cast<int>((t / 120) % 10);          // a light runs round, clockwise, with a tail
+                b[3 + RING[head]] = 0x60;
+                b[3 + RING[(head + 9) % 10]] = 0x20;
+            } else {
+                long ph = t % 3000;                                   // the button breathes, slowly
+                b[0] = static_cast<uint8_t>(ph < 1500 ? ph * 0x50 / 1500 : (3000 - ph) * 0x50 / 1500);
+            }
+            break;
+        }
+        case Anim::IDENTIFY: {
+            // 3 s: a bright light spins round the ring, the button white
+            if (t >= 3000) { leds_off(); return; }
+            int head = static_cast<int>((t / 50) % 10);
+            for (int k = 0; k < 4; k++) b[3 + RING[(head + 10 - k) % 10]] = static_cast<uint8_t>(0xff >> (k * 2));
+            b[0] = b[1] = b[2] = 0x80;
+            break;
+        }
+        case Anim::AUTHORIZED: {
+            // two green flashes of the button
+            if (t >= 700) { leds_off(); return; }
+            if ((t / 175) % 2 == 0) b[2] = 0xff;
+            break;
+        }
         case Anim::RESET: {
             // three green flashes of the button and the ring, then dark
             if (t >= 900) { leds_off(); return; }
@@ -300,6 +330,10 @@ void LinkHw::leds_tick() {
 }
 
 void LinkHw::leds_off() {
+    if (setup_) {                       // the setup's resting state instead of dark
+        if (anim_ != Anim::SETUP) leds_play(Anim::SETUP);
+        return;
+    }
     anim_ = Anim::NONE;
     std::memset(last_, 0, sizeof last_);
     last_valid_ = true;
@@ -324,6 +358,17 @@ void LinkHw::leds_hold(int held_ms, int full_ms) {
 }
 
 void LinkHw::leds_reset_done() { leds_play(Anim::RESET); }
+
+void LinkHw::leds_setup(int mode) {
+    if (mode == setup_) return;
+    setup_ = mode;
+    if (anim_ == Anim::NONE || anim_ == Anim::SETUP) {
+        if (mode) leds_play(Anim::SETUP);
+        else { anim_ = Anim::SETUP; leds_off(); }
+    }
+}
+void LinkHw::leds_identify() { leds_play(Anim::IDENTIFY); }
+void LinkHw::leds_authorized() { leds_play(Anim::AUTHORIZED); }
 
 bool LinkHw::start_controls() {
     knob_fd_ = open_input("volumectrl@0");

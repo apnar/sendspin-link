@@ -62,11 +62,12 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | open |
 | 88.2/96 kHz output | Codecs can do it; card is single-speed. | medium–large | open |
 | Low-latency local monitor | Line-in reaches the Link's outputs only through MA, with buffer latency. | medium | open |
-| Subwoofer output | Reviewer's memory of the product; probably the Link Amp, not the Link. | — | check |
+| Subwoofer output | The Link has a SUB OUT jack after all (AOUT3's left channel, found by test tones 2026-12-11). Bass management: mono low-pass crossover, level, polarity, optional RCA high-pass, on the page and in Home Assistant. | medium | done (listening check pending) |
+| Wi-Fi setup without Ethernet | Improv over Bluetooth LE from the Home Assistant app (echo-dot-assist's design and rules); Bluetooth on mainline needed kernel patch 7001. End-to-end tested through Home Assistant's improv_ble flow and a Bluetooth proxy (2026-12-12). | large | done |
 
 ### Nice-to-have
 
-Bluetooth sink (large); Wi-Fi onboarding without Ethernet (setup access point); IPv6 for mDNS, HTTP
+Bluetooth sink (large); a setup access point for phones without the Home Assistant app; IPv6 for mDNS, HTTP
 and the ESPHome API; Sendspin visualizer role on the LED ring and color role on the button LED;
 balance/EQ; muting line out while headphones are plugged; settings export/import. All **open**.
 

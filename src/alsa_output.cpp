@@ -139,7 +139,10 @@ void AlsaOutput::run() {
     while (run_.load()) {
         size_t got = take(in.data(), in.size());
         uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
-        // To S24_LE (low 24 bits of a 32-bit word), the pair on each of the three DAC pairs
+        // To S24_LE (low 24 bits of a 32-bit word): the RCA pair through the crossover, the headphone / S/PDIF pair
+        // as it is, the sub out's channel from the crossover (the filters also run through the silence, so they
+        // settle as an analog filter would)
+        xover_.prepare(rate_);
         for (uint32_t f = 0; f < period_; f++) {
             int32_t s[2] = {0, 0};
             if (f < frames) {
@@ -153,10 +156,12 @@ void AlsaOutput::run() {
                 }
                 if (channels_ == 1) s[1] = s[0];
             }
-            for (int pair = 0; pair < OUT_CHANNELS / 2; pair++) {
-                out[f * OUT_CHANNELS + pair * 2] = s[0];
-                out[f * OUT_CHANNELS + pair * 2 + 1] = s[1];
-            }
+            int32_t ml = s[0], mr = s[1], sub = 0;
+            xover_.run(ml, mr, sub);
+            int32_t* o = &out[f * OUT_CHANNELS];
+            o[0] = ml; o[1] = mr;       // AOUT1: RCA
+            o[2] = s[0]; o[3] = s[1];   // AOUT2: headphones, S/PDIF
+            o[4] = sub; o[5] = 0;       // AOUT3: the sub out, and a channel with no jack
         }
         snd_xferi x{};
         x.buf = out.data();

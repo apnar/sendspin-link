@@ -103,6 +103,14 @@ through the page reverts after 90 s unless confirmed from the new address.
 - Logs: `/data/local/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
   `/run/link-net.log`, `dmesg`.
 
+## Bluetooth
+
+`/usr/local/bin/link-bt up` loads the Bluetooth driver (`bluetooth.ko`, `btmtk.ko`, `btmtksdio.ko` from
+`mainline/wifi/`, copied there by the initramfs like the Wi-Fi module) and links Fire OS's chip patch as
+`/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it offers the setup from a phone,
+and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md)). The modules stay
+loaded (the kernel cannot unload them).
+
 ## Wi-Fi
 
 The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](kernel.md#wi-fi)):

@@ -59,6 +59,19 @@ inline uint32_t lan_ipv4(unsigned* ifindex = nullptr, std::string* name = nullpt
     return a;
 }
 
+// A network to be on, for the setup from a phone (improv.cpp): an IPv4 address on Ethernet or Wi-Fi whose link has
+// a carrier (the USB gadget's is no network)
+inline bool lan_online() {
+    ifaddrs* ifs = nullptr;
+    if (getifaddrs(&ifs)) return false;
+    bool on = false;
+    for (ifaddrs* i = ifs; i && !on; i = i->ifa_next)
+        on = i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) && (i->ifa_flags & IFF_RUNNING) &&
+             (std::strncmp(i->ifa_name, "eth", 3) == 0 || std::strncmp(i->ifa_name, "wlan", 4) == 0);
+    freeifaddrs(ifs);
+    return on;
+}
+
 inline std::string lan_ipv4_str() {
     uint32_t a = lan_ipv4();
     if (!a) return {};

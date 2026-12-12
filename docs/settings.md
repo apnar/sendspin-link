@@ -35,7 +35,10 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 - **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
   volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
   always follow the volume and are silent while nothing is plugged in; optical and coax always carry the stream
-  unattenuated.
+  unattenuated. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
+  4th-order Linkwitz-Riley, Amazon's choice too), full range (mono), or off; its level (±12 dB against the RCA
+  outputs) and polarity; and optionally a matching high-pass on the RCA outputs, for small speakers with a sub.
+  The sub follows the RCA outputs' volume (fixed or variable); headphones and S/PDIF stay full range.
 - **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
   brightness; whether a volume change shows on the ring. Whatever the button does, holding it 10 s is the
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
@@ -43,6 +46,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
   or a static address, gateway, DNS, time servers. See *Wi-Fi* below.
   Changes are tried first; see below.
+- **Setup from a phone** (Linux only): what the Bluetooth setup is doing, and whether the Link offers it at all
+  ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
 - **Password**: optional, see *Security*.
@@ -91,6 +96,12 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `button` | `play_pause` | `play_pause`, `mute`, `none` |
 | `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
 | `led_volume` | `on` | `on`, `off` |
+| `sub_out` | `lowpass` | `lowpass` (the Link's crossover), `full` (full range, mono), `off` |
+| `sub_crossover` | `80` | 40 to 200 (Hz) |
+| `sub_level` | `0` | -12 to 12 (dB, against the RCA outputs) |
+| `sub_polarity` | `normal` | `normal`, `inverted` |
+| `mains_highpass` | `off` | `on` (the RCA outputs high-passed at the crossover), `off` |
+| `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
 

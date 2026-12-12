@@ -83,6 +83,13 @@ Measured with the line out wired to the line in (`sendspin-link -L`): **1.745 ms
 drivers report, for the DAC, the ADC and the CS8422's SRC together (six bursts within one sample). The split is
 estimated: 0.3 ms for the DAC (a delta-sigma DAC's digital filter), 1.445 ms for the ADC and the SRC.
 
+## Bluetooth
+
+The MT7668's Bluetooth is SDIO function 2 (`037a:7668`) beside Wi-Fi's function 1 (`037a:7608`), sharing the
+antenna. Fire OS's driver (`btmtksdio.ko`, MediaTek's own; source in Amazon's GPL release) also sends calibration
+from `EEPROM_MT7668.bin` (radio power, power offsets, crystal trim, BD address); none of it turned out to be needed
+for LE, which receives and transmits normally on mainline once patch 7001 is in ([kernel.md](kernel.md#bluetooth)).
+
 ## LEDs
 
 `/sys/class/leds/aw9120_led/echoux` takes `solid` followed by up to 13 bytes in hex (`solid ff00ff…`; fewer bytes

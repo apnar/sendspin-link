@@ -3,12 +3,16 @@
 // Card 0 PCM 0 ("Playback", the HDMI memory interface into the TDM output): 6 channels on three data lines, into
 // the CS42526's three stereo DACs (the second line also into the CS8406, the S/PDIF outputs):
 //   - at the stream's own rate (44.1 or 48 kHz: the card runs the codecs in single-speed mode), never resampled;
-//     16 or 24 bits in, S24_LE out, the stereo pair on every DAC pair;
+//     16 or 24 bits in, S24_LE out: AOUT1 (RCA) the pair, through the crossover's optional high-pass; AOUT2
+//     (headphones, S/PDIF) the pair as it is; AOUT3 left (the sub out) the crossover's sub, AOUT3 right nothing
+//     (no jack) -- crossover.h;
 //   - timed by the driver: after each period written, what ALSA still holds ahead of its last frame
 //     (SNDRV_PCM_IOCTL_DELAY) is when that frame leaves, plus latency_us below the DMA (the DAC's own delay;
 //     not measured yet);
 //   - silence between streams keeps the clock running; a format change reopens it.
 #pragma once
+
+#include "crossover.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -32,6 +36,7 @@ public:
     void clear();
     void set_volume(uint8_t) {}      // the CS42526's own volume (link_hw.h): nothing done to the samples
     void set_muted(bool) {}
+    void set_bass(const BassConfig& c) { xover_.set(c); }   // any thread
     void close();
 
     static constexpr int CARD = 0, DEVICE = 0, OUT_CHANNELS = 6;
@@ -54,6 +59,7 @@ private:
     std::mutex mu_;
     std::condition_variable room_;
 
+    Crossover xover_;
     std::thread thread_;
     std::atomic<bool> run_{false};
 };

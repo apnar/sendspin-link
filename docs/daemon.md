@@ -44,7 +44,10 @@ Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs an
 - **at the stream's own rate**: the player advertises FLAC at 48 and 44.1 kHz, 24 and 16 bit (and PCM 48 kHz/16):
   the card runs the codecs in single-speed mode (32–48 kHz). Music Assistant sends the source's own format when it
   can (a CD-quality library arrives as 44.1 kHz, and plays at 44.1 kHz) and resamples hi-res sources to 48 kHz;
-- 16, 24 (packed) or 32-bit in, S24_LE out, the stereo pair on all three data lines (RCA, headphones and S/PDIF);
+- 16, 24 (packed) or 32-bit in, S24_LE out: the stereo pair to the RCA outputs and to the headphones and S/PDIF,
+  and the sub out (AOUT3's left channel) from the bass management in `crossover.h`: L+R through a 4th-order
+  Linkwitz-Riley low-pass (two cascaded Butterworth biquads, double precision), its level and polarity, and the
+  matching high-pass on the RCA pair when asked; sample by sample, so no added delay;
 - 10 ms periods, 40 ms in the DMA buffer; silence between streams keeps the clock
   running; a format change plays out what was taken, then reopens;
 - **timed by the driver**: after each period, what ALSA still holds ahead of its last real frame
@@ -121,6 +124,12 @@ Notes on Music Assistant 2.10's Sendspin Source plugin, as seen:
 - The knob: clockwise is up, `-k` points per step, reported to the server as this player's volume.
 - The button: play/pause (pause while audio arrived in the last 1.5 s, else play), through the controller role.
 
+## Setting up from a phone (`improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp`)
+
+Improv Wi-Fi over Bluetooth LE while the Link has no network: [setup-from-a-phone.md](setup-from-a-phone.md). The
+radio is on only while the setup is offered; the action button's press goes to a phone that waits for it before
+anything else; the ring shows the setup under everything else (`leds_setup`).
+
 ## Latency: `sendspin-link -L`
 
 With the Link's RCA output wired to its RCA input, and the daemon not running (`touch /run/sendspin-link.hold;
@@ -156,7 +165,7 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 # libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings
+cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
 
 # clang-tidy (.clang-tidy), from a native build of the Link target for its compile database

@@ -3,7 +3,7 @@
 # corpus grows in build-fuzz/corpus-TARGET (seeded from fuzz/corpus/TARGET), crashes land in build-fuzz/crash-TARGET/.
 set -e
 T=$1 S=${2:-300} J=${3:-1}
-[ -n "$T" ] || { echo "usage: $0 http|esphome|mdns|settings [seconds [jobs]]" >&2; exit 2; }
+[ -n "$T" ] || { echo "usage: $0 http|esphome|mdns|settings|gatt [seconds [jobs]]" >&2; exit 2; }
 B=$(cd "$(dirname "$0")/../build-fuzz" && pwd)
 mkdir -p $B/corpus-$T $B/crash-$T $B/work-$T
 cp -n "$(dirname "$0")"/corpus/$T/* $B/corpus-$T/ 2>/dev/null || true

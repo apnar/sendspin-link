@@ -42,6 +42,7 @@ the hardware was found on a running Link, in its firmware and in Amazon's GPL so
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
 | Optical/coax outputs | **work** (verified by loopback), unattenuated |
+| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
 | Volume knob, action button, LED ring | **work** |
@@ -51,7 +52,8 @@ the hardware was found on a running Link, in its firmware and in Amazon's GPL so
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
-| Bluetooth | not done |
+| Setup from a phone | **works**: a Link without a network offers Improv Wi-Fi over Bluetooth LE; the Home Assistant app (or Home Assistant through a Bluetooth proxy) puts it on your Wi-Fi ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)) |
+| Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
 ## The catch: a tethered boot
@@ -118,6 +120,8 @@ Day to day, once installed:
   BROM step. The action button pulses blue while the kernel starts, then the knob ring shows "ready" (it fills,
   flashes and fades), then two pulses when Music Assistant connects. Reboots (from SSH or the settings page) need
   none of this.
+- **No Ethernet?** A Link with no network offers its setup over Bluetooth: in the Home Assistant app, Settings,
+  Devices & services, Add device ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)).
 - **In Home Assistant** add the discovered "Echo Link" (Settings, Devices & services). Music Assistant then pairs
   with the player by itself, and the Link's settings and status are entities. See
   [docs/home-assistant.md](docs/home-assistant.md).
@@ -181,14 +185,15 @@ harnesses in `fuzz/`, and the daemon has a clang-tidy configuration: [docs/daemo
 src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
                         volume, inputs, LEDs, knob/button/plugs), settings (the settings files), web_ui +
                         web_page.h (the settings page), esphome_api (Home Assistant), mdns_responder,
-                        latency_probe (-L), host_audio.h (PC stand-ins)
+                        crossover.h (the sub out's bass management), improv + gatt_server + ble_peripheral
+                        (the setup from a phone over Bluetooth), latency_probe (-L), host_audio.h (PC stand-ins)
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
                         mkboot.py (the swdl image), kexec-into.sh (test a kernel without rebooting), tools/
 linux/build-rootfs.sh   builds the Alpine root
-linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-kexec-load, the
-                        reboot wrapper, the daemon's run script
+linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-bt (the
+                        Bluetooth driver), link-kexec-load, the reboot wrapper, the daemon's run script
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
@@ -216,7 +221,8 @@ partition, and the drivers ported from Amazon's GPL kernel source are GPL-2.0. U
 - [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) and [pinna](https://github.com/elsbrock/pinna),
   for the MT8516 audio front end, clock and Wi-Fi ports to mainline that the kernel builds on.
 - [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist), for the Echo reverse-engineering groundwork;
-  its hassmic's ESPHome API code, which `src/esphome_api.cpp` ports.
+  its hassmic's ESPHome API code, which `src/esphome_api.cpp` ports, and its Improv setup over Bluetooth, whose
+  rules `src/improv.cpp` ports.
 - [Alpine Linux](https://alpinelinux.org/), [Dropbear](https://matt.ucc.asn.au/dropbear/dropbear.html),
   [zig](https://ziglang.org/), [Ghidra](https://ghidra-sre.org/), [Capstone](https://www.capstone-engine.org/) and
   [Keystone](https://www.keystone-engine.org/).

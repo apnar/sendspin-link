@@ -62,6 +62,12 @@ public:
     // leds_reset_done (three green flashes).  Ends by itself when the button is let go early.
     void leds_hold(int held_ms, int full_ms);
     void leds_reset_done();
+    // Setting up from a phone (improv.cpp), under everything else as the ring's resting state: 1 offering the setup
+    // (the button breathes blue, slowly), 2 a phone waits for the action button (the button pulses, a light runs
+    // round the ring); 0 none.  Identify: the ring spins for 3 s.  Authorized: two green flashes of the button
+    void leds_setup(int mode);
+    void leds_identify();
+    void leds_authorized();
     void set_led_brightness(int pct);          // the AW9120's global brightness, 0..100 % of its 255
     void set_led_volume(bool on) { led_volume_ = on; }   // off: no volume bar (the flourishes still play)
 
@@ -93,13 +99,14 @@ private:
     bool input_set_ = false;
     std::chrono::steady_clock::time_point next_poll_{};
 
-    enum class Anim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET };
+    enum class Anim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIFY, AUTHORIZED };
     void leds_play(Anim a);
     Anim anim_ = Anim::NONE;
     std::chrono::steady_clock::time_point anim_start_{}, last_frame_{};
     uint8_t anim_volume_ = 0;
     int hold_ms_ = 0, hold_full_ms_ = 1;
     bool connected_pending_ = false;   // a "connected" that came during "ready": played after it
+    int setup_ = 0;                    // leds_setup's mode: the resting state instead of dark
     uint8_t last_[13] = {};
     bool last_valid_ = false;
 

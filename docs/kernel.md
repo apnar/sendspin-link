@@ -37,6 +37,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | 5004 | the Wi-Fi driver's WPA3 (SAE) path, switched on and ported to 6.18 |
 | 6001 | the RT5738 CPU regulator as an RT5739 (from pinna) |
 | 6002 | thermal: MT8516/MT8167 data for `auxadc_thermal` |
+| 7001 | Bluetooth (`btmtksdio`) on the MT7668 with Fire OS's chip patch: its Bluetooth-only second part (sysram3) loaded as MediaTek's driver does, and LE events enabled although the firmware lists no LE commands |
 
 ## Building
 
@@ -108,6 +109,20 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
   Amazon. Two vendor bugs were fixed on the way: `NL80211_WPA_VERSION_3` was unknown (an association request
   without an AKM), and the station rebuilt the RSN element differently from wpa_supplicant's, which hostapd-based
   access points reject after EAPOL-Key 2/4. The station now sends wpa_supplicant's element as it is.
+
+### Bluetooth
+
+- SDIO function 2 of the MT7668 (`037a:7668`), mainline's `btmtksdio`; LE only (`CONFIG_BT_BREDR` off), as
+  modules loaded by `link-bt` the first time the setup from a phone is offered ([setup-from-a-phone.md](setup-from-a-phone.md)).
+- The chip patch is shared with Wi-Fi: whichever driver comes first loads it. Fire OS's (`mt7668_patch_e2_hdr.bin`,
+  2023) has a second part only Bluetooth loads (sysram3, 8 KB); without it the firmware sends nothing but core
+  dumps (packet type 0x80). linux-firmware's `mt7668pr2h.bin` (2018) has no such part but leaves LE deaf, so
+  `link-bt` links Fire OS's file under that name.
+- The firmware's supported-commands table lists no LE command at all, so the kernel never enabled the LE
+  advertising report and connection events: scans found nothing. Patch 7001 takes an LE controller that lists none
+  to have the LE 4.0 set (in `hci_event.c`, generic).
+- The controller's public address comes from the EEPROM file, which may be the same on every unit: the daemon uses
+  a static random address made from the Ethernet MAC instead.
 
 ## Known limitations
 

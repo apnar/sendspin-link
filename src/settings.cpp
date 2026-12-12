@@ -268,6 +268,21 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
         } else if (k == "max_volume") {
             if (!parse_int(v, 10, 100, &n)) { bad(k, "10 to 100 %"); continue; }
             s.max_volume = n;
+        } else if (k == "sub_out") {
+            if (!one_of(v, {"lowpass", "full", "off"})) { bad(k, "lowpass, full or off"); continue; }
+            s.sub_out = v;
+        } else if (k == "sub_crossover") {
+            if (!parse_int(v, 40, 200, &n)) { bad(k, "40 to 200 Hz"); continue; }
+            s.sub_crossover = n;
+        } else if (k == "sub_level") {
+            if (!parse_int(v, -12, 12, &n)) { bad(k, "-12 to +12 dB"); continue; }
+            s.sub_level = n;
+        } else if (k == "sub_polarity") {
+            if (!one_of(v, {"normal", "inverted"})) { bad(k, "normal or inverted"); continue; }
+            s.sub_polarity = v;
+        } else if (k == "mains_highpass") {
+            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
+            s.mains_highpass = b;
         } else if (k == "startup_volume") {
             if (v != "last" && !parse_int(v, 0, 100, &n)) { bad(k, "last, or 0 to 100 %"); continue; }
             s.startup_volume = v;
@@ -283,6 +298,9 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
         } else if (k == "led_volume") {
             if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
             s.led_volume = b;
+        } else if (k == "improv") {
+            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
+            s.improv = b;
         } else if (k == "time_source") {
             if (!one_of(v, {"auto", "ntp", "ha"})) { bad(k, "auto, ntp or ha"); continue; }
             s.time_source = v;
@@ -309,12 +327,18 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings& 
         {"line_out", s.line_out},
         {"line_out_level", std::to_string(s.line_out_level)},
         {"max_volume", std::to_string(s.max_volume)},
+        {"sub_out", s.sub_out},
+        {"sub_crossover", std::to_string(s.sub_crossover)},
+        {"sub_level", std::to_string(s.sub_level)},
+        {"sub_polarity", s.sub_polarity},
+        {"mains_highpass", s.mains_highpass ? "on" : "off"},
         {"startup_volume", s.startup_volume},
         {"knob_step", std::to_string(s.knob_step)},
         {"button", s.button},
         {"led_brightness", std::to_string(s.led_brightness)},
         {"led_volume", s.led_volume ? "on" : "off"},
         {"time_source", s.time_source},
+        {"improv", s.improv ? "on" : "off"},
         {"web_password", s.web_password},
     };
 }

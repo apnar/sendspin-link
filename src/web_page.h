@@ -127,6 +127,24 @@ a { color:var(--accent); }
     <div class="row" id="level-row"><label for="line_out_level">Fixed level</label>
       <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <span data-show="line_out_level"></span>%
       <div class="help">100 % is the level Amazon's own software used (3 dB below the DAC's full scale).</div></div></div>
+    <div class="row"><label for="sub_out">Sub out</label>
+      <div><select id="sub_out" name="sub_out"><option value="lowpass">Low-pass (the Link's crossover)</option>
+        <option value="full">Full range (the sub filters)</option><option value="off">Off</option></select>
+      <div class="help">The SUB OUT jack: left and right mixed to mono. Its volume follows the RCA outputs.</div></div></div>
+    <div class="row sub-row"><label for="sub_crossover">Crossover</label>
+      <div><input type="range" id="sub_crossover" name="sub_crossover" min="40" max="200" step="5"> <span data-show="sub_crossover"></span> Hz
+      <div class="help">4th-order Linkwitz-Riley. Below it goes to the sub; with the high-pass on, above it to the RCA
+      outputs. 80 Hz suits most speakers; small speakers want a higher one.</div></div></div>
+    <div class="row sub-row"><label for="sub_level">Sub level</label>
+      <div><input type="range" id="sub_level" name="sub_level" min="-12" max="12" step="1"> <span data-show="sub_level"></span> dB
+      <div class="help">Against the RCA outputs. Above 0 dB, loud bass can clip: prefer the sub's own gain.</div></div></div>
+    <div class="row sub-row"><label for="sub_polarity">Sub polarity</label>
+      <div><select id="sub_polarity" name="sub_polarity"><option value="normal">Normal</option><option value="inverted">Inverted</option></select>
+      <div class="help">Try both from the listening spot: keep the one with more bass around the crossover.</div></div></div>
+    <div class="row sub-row"><label for="mains_highpass">RCA high-pass</label>
+      <div><select id="mains_highpass" name="mains_highpass"><option value="off">Off (full range)</option><option value="on">On, at the crossover</option></select>
+      <div class="help">Takes the deep bass off the RCA outputs, so small speakers play louder and cleaner. The
+      headphones and the optical / coaxial outputs stay full range.</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
@@ -212,6 +230,24 @@ a { color:var(--accent); }
   </form>
 </section>
 
+<section class="net">
+  <h2>Setup from a phone</h2>
+  <p class="note">A Link without a network offers its setup over Bluetooth (Improv Wi-Fi): in the Home Assistant app,
+  Settings, Devices &amp; services, Add device, pick the Link, then your Wi-Fi and its password. A Link that Home
+  Assistant has adopted, or that has a password here, waits 10 minutes without a network first, and then takes a
+  new network only after a press of its action button, made while the app asks for it. Bluetooth is off at all
+  other times.</p>
+  <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="improv-now">?</div></div></div>
+  <form data-api="/api/settings">
+    <div class="row"><label for="improv">Offer the setup</label>
+      <div><select id="improv" name="improv"><option value="on">When there is no network</option>
+        <option value="off">Never (Bluetooth stays off)</option></select>
+      <div class="help">Off, a Link that loses its network can only be reached again with an Ethernet cable (the
+      action button held 10 s resets the network to automatic).</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
 <section id="ha-card" class="hidden">
   <h2>Home Assistant</h2>
   <p class="note">The Link appears in Home Assistant as an ESPHome device (<span id="ha-node"></span>): open Settings,
@@ -266,6 +302,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<":
 function syncShown() {
   $$("[data-show]").forEach(s => { const i = $("#" + s.dataset.show); if (i) s.textContent = i.value; });
   $("#level-row").classList.toggle("hidden", $("#line_out").value !== "fixed");
+  $$(".sub-row").forEach(r => r.classList.toggle("hidden", $("#sub_out").value === "off"));
   $("#prio-row").classList.toggle("hidden", $("#input").value !== "auto");
   $$(".static-only").forEach(e => e.classList.toggle("hidden", $("#mode").value !== "static"));
   $("#wifi-pw-row").classList.toggle("hidden", $("#wifi_open").value === "on");
@@ -348,6 +385,7 @@ async function loadStatus() {
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
     $("#clock-now").textContent = d.clock_text;
+    if ($("#improv-now")) $("#improv-now").textContent = d.improv ? d.improv[0].toUpperCase() + d.improv.slice(1) : "?";
     $("#clock-src").textContent = d.clock_source === "Home Assistant" && d.clock_set ?
       "Home Assistant (" + Math.max(0, Math.round((d.clock - d.clock_set) / 60)) + " min ago)" : (d.clock_source || "?");
   }
