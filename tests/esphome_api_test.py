@@ -11,7 +11,7 @@ the pairing token only over the keyed link, the key cleared.
 import asyncio, base64, os, shutil, signal, subprocess, sys, tempfile, time
 
 from aioesphomeapi import (APIClient, ZERO_NOISE_PSK, RequiresEncryptionAPIError, InvalidEncryptionKeyAPIError,
-                           SelectInfo, NumberInfo, SwitchInfo, ButtonInfo, BinarySensorInfo, SensorInfo)
+                           NumberInfo, SwitchInfo, ButtonInfo, BinarySensorInfo, SensorInfo)
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "build-host", "sendspin-link")
 PORT, WEB, SS = 16053, 18081, 18929
@@ -83,8 +83,8 @@ async def main(state):
     await asyncio.wait_for(prov.connect(login=True), 5)
     check(await asyncio.wait_for(prov.noise_encryption_set_key(key), 5) is True, "key accepted over the zero-PSK link")
     await prov.disconnect()
-    check(os.path.exists(os.path.join(state, "esphome-key")) and oct(os.stat(os.path.join(state, "esphome-key")).st_mode & 0o777) == "0o600",
-          "key stored 0600")
+    kf = os.path.join(state, "esphome-key")
+    check(os.path.exists(kf) and oct(os.stat(kf).st_mode & 0o777) == "0o600", "key stored 0600")
 
     # 3. only the key gets in now
     for psk, err, what in ((None, RequiresEncryptionAPIError, "plaintext"), (ZERO_NOISE_PSK, InvalidEncryptionKeyAPIError, "zero PSK"),

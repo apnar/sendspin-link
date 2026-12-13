@@ -1,0 +1,73 @@
+# Builds, tests and lints every push and pull request: the daemon for the Link (zig, static armv7 musl) and the PC,
+# the unit tests, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
+# settings page see, a minute of each fuzzer, clang-tidy, shellcheck and ruff.  (The kernel and the Alpine root
+# are not built here: both download hundreds of MB.)
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: zig 0.13.0
+        run: |
+          curl -sSfL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" >> "$GITHUB_ENV"
+      - name: build
+        run: |
+          cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-link -j"$(nproc)"
+          file build-link/sendspin-link.stripped
+      - uses: actions/upload-artifact@v4
+        with: { name: sendspin-link-armv7, path: build-link/sendspin-link.stripped }
+
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: build
+        run: |
+          cmake -S . -B build-host -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-host -j"$(nproc)"
+      - name: ESPHome API and snapshots (aioesphomeapi)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aioesphomeapi
+          "$RUNNER_TEMP/venv/bin/python" tests/esphome_api_test.py build-host/sendspin-link
+          PY="$RUNNER_TEMP/venv/bin/python" tests/host-snapshots.sh
+
+  tests-fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: build (clang, sanitizers)
+        run: |
+          cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-fuzz -j"$(nproc)"
+      - name: unit tests
+        run: ctest --test-dir build-fuzz --output-on-failure
+      - name: fuzz, a minute each
+        run: for t in http esphome mdns settings gatt; do fuzz/run.sh $t 60 2; done
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: clang-tidy
+        run: |
+          cmake -S . -B build-tidy -DSL_TARGET=link -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-tidy -j"$(nproc)"
+          clang-tidy -p build-tidy --warnings-as-errors='*' src/*.cpp
+      - name: shellcheck
+        run: tools/shellcheck.sh
+      - name: ruff
+        run: pipx run ruff check .

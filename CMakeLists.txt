@@ -47,3 +47,10 @@ option(SL_FUZZ "build the fuzz harnesses" OFF)
 if(SL_FUZZ)
     add_subdirectory(fuzz)
 endif()
+
+# unit tests (tests/CMakeLists.txt); the fuzz build has them too
+option(SL_TESTS "build the unit tests" OFF)
+if(SL_TESTS OR SL_FUZZ)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

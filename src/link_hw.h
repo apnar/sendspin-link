@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <chrono>
 #include <cstdint>
 #include <thread>
@@ -98,7 +99,8 @@ private:
     std::atomic<bool> muted_{false};
     std::atomic<bool> line_fixed_{false};
     std::atomic<int> line_level_{100}, max_volume_{100};
-    std::atomic<uint32_t> bass_{0};      // sub mode | (level + 64) << 2 | high-pass on << 9
+    std::mutex bass_mu_;
+    BassConfig bass_;                    // (bass_mu_)
     std::atomic<int> sub_trim_{-1};      // the last trim told
     bool headphones_ = false;
     bool coax_first_ = false;

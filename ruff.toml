@@ -1,0 +1,8 @@
+# ruff check . (CI): errors and likely bugs; the compact style (several imports or statements on a line) is the
+# project's own
+line-length = 140
+extend-exclude = ["build*", "ref", "sendspin-cpp", "kernel/linux-*", "kernel/dl", "kernel/out", "linux/dl", "linux/rootfs"]
+
+[lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E401", "E701", "E702", "E731", "E741"]

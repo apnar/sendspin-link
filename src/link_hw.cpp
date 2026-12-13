@@ -1,6 +1,8 @@
 // sendspin-link: the Echo Link's own hardware (link_hw.h says what each part is and how it was found)
 #include "link_hw.h"
 
+#include "dac_volume.h"
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -19,8 +21,6 @@ namespace {
 int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-
-constexpr long AOUT_CAL = 249;  // Amazon's HAL: -3 dB of the DAC's full scale, our 100 %
 
 int open_input(const char* want) {
     DIR* d = opendir("/dev/input");
@@ -92,8 +92,10 @@ void LinkHw::set_output_options(bool line_fixed, int line_level_pct, int max_pct
 }
 
 void LinkHw::set_bass(const BassConfig& c) {
-    bass_.store(static_cast<uint32_t>(c.sub) | static_cast<uint32_t>((c.level_db + 64) & 0x7f) << 2 |
-                (c.highpass_on() ? 1u << 9 : 0));
+    {
+        std::lock_guard<std::mutex> l(bass_mu_);
+        bass_ = c;
+    }
     apply_volume();
 }
 
@@ -103,41 +105,21 @@ void LinkHw::set_volume(uint8_t volume, bool muted) {
     apply_volume();
 }
 
-namespace {
-// A volume in percent as the DAC's attenuator setting.  40 log10: 50 % = -12 dB, 25 % = -24 dB, 10 % = -40 dB,
-// 1 % = -80 dB (a line output's usual taper; refine with a measured curve).  0 % is the DAC's mute (0)
-long aout_value(double pct) {
-    if (pct <= 0) return 0;
-    double db = 40.0 * std::log10(pct / 100.0);
-    long value = AOUT_CAL - std::lround(-db * 2.0);
-    return value < 1 ? 1 : value;
-}
-}  // namespace
-
 void LinkHw::apply_volume() {
-    // The player's volume, scaled to the maximum setting; muted is 0 whatever the scale
-    double v = muted_.load() ? 0.0 : volume_.load() * max_volume_.load() / 100.0;
-    long player = aout_value(v);
-    // AOUT1 and AOUT3: the line outputs (AOUT1 the RCA jacks, AOUT3's left channel the sub out), fixed at their
-    // own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
-    long line = line_fixed_.load() ? aout_value(line_level_.load()) : player;
-    // the sub out (crossover.h): the pad of the filtered paths made up here, and the sub's level, in 0.5 dB steps up
-    // to the DAC's full scale (255); what AOUT3 cannot give goes to the crossover as a digital gain
-    const uint32_t b = bass_.load();
-    const int sub = static_cast<int>(b & 3), level = static_cast<int>(b >> 2 & 0x7f) - 64;
-    const bool hp = b >> 9 & 1;
-    constexpr long PAD = 2 * BassConfig::PAD_DB, FULL = 255;
-    long aout1 = line > 0 && hp ? std::min(FULL, line + PAD) : line;
-    long aout3 = line, trim = 0;
-    if (sub != BassConfig::OFF && line > 0) {
-        const long want = line + PAD + 2 * level;
-        aout3 = want > FULL ? FULL : want < 1 ? 1 : want;
-        trim = want > FULL ? want - FULL : 0;
+    dac::Inputs in;
+    in.player_pct = muted_.load() ? 0.0 : volume_.load() * max_volume_.load() / 100.0;
+    in.line_fixed = line_fixed_.load();
+    in.line_pct = line_level_.load();
+    in.headphones = headphones_;
+    {
+        std::lock_guard<std::mutex> l(bass_mu_);
+        in.bass = bass_;
     }
-    ctl_.set_int("CS42526 Volume Control AOUT1", {aout1});
-    ctl_.set_int("CS42526 Volume Control AOUT3", {aout3});
-    if (on_sub_trim && sub_trim_.exchange(static_cast<int>(trim)) != trim) on_sub_trim(static_cast<int>(trim));
-    ctl_.set_int("CS42526 Volume Control AOUT2", {headphones_ ? player : 0L});
+    const dac::Levels o = dac::levels(in);
+    ctl_.set_int("CS42526 Volume Control AOUT1", {o.aout1});
+    ctl_.set_int("CS42526 Volume Control AOUT3", {o.aout3});
+    if (on_sub_trim && sub_trim_.exchange(o.sub_trim) != o.sub_trim) on_sub_trim(o.sub_trim);
+    ctl_.set_int("CS42526 Volume Control AOUT2", {o.aout2});
 }
 
 const char* LinkHw::name(Input i) {

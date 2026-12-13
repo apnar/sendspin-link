@@ -1,0 +1,294 @@
+[
+ {
+  "kind": "SelectInfo",
+  "key": 1,
+  "object_id": "input",
+  "name": "Input",
+  "icon": "mdi:import",
+  "category": 1,
+  "options": [
+   "Automatic",
+   "RCA",
+   "Optical",
+   "Coaxial"
+  ]
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 2,
+  "object_id": "digital_input_priority",
+  "name": "Digital input priority",
+  "icon": "mdi:sort",
+  "category": 1,
+  "options": [
+   "Optical first",
+   "Coaxial first"
+  ]
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 3,
+  "object_id": "rca_outputs",
+  "name": "RCA outputs",
+  "icon": "mdi:export",
+  "category": 1,
+  "options": [
+   "Volume-controlled",
+   "Fixed line level"
+  ]
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 4,
+  "object_id": "rca_fixed_level",
+  "name": "RCA fixed level",
+  "icon": "mdi:volume-equal",
+  "category": 1,
+  "min_value": 0.0,
+  "max_value": 100.0,
+  "step": 1.0,
+  "unit_of_measurement": "%",
+  "mode": 2
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 5,
+  "object_id": "maximum_volume",
+  "name": "Maximum volume",
+  "icon": "mdi:volume-high",
+  "category": 1,
+  "min_value": 10.0,
+  "max_value": 100.0,
+  "step": 1.0,
+  "unit_of_measurement": "%",
+  "mode": 2
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 6,
+  "object_id": "signal_threshold",
+  "name": "Signal threshold",
+  "icon": "mdi:waveform",
+  "category": 1,
+  "min_value": -90.0,
+  "max_value": -10.0,
+  "step": 1.0,
+  "unit_of_measurement": "dBFS",
+  "mode": 2
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 7,
+  "object_id": "silence_before_stopped",
+  "name": "Silence before stopped",
+  "icon": "mdi:timer-sand",
+  "category": 1,
+  "min_value": 1.0,
+  "max_value": 600.0,
+  "step": 1.0,
+  "unit_of_measurement": "s",
+  "device_class": "duration",
+  "mode": 1
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 8,
+  "object_id": "knob_sensitivity",
+  "name": "Knob sensitivity",
+  "icon": "mdi:knob",
+  "category": 1,
+  "min_value": 1.0,
+  "max_value": 10.0,
+  "step": 1.0,
+  "mode": 2
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 9,
+  "object_id": "action_button",
+  "name": "Action button",
+  "icon": "mdi:gesture-tap-button",
+  "category": 1,
+  "options": [
+   "Play / pause",
+   "Mute / unmute",
+   "Nothing"
+  ]
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 10,
+  "object_id": "light_brightness",
+  "name": "Light brightness",
+  "icon": "mdi:brightness-6",
+  "category": 1,
+  "min_value": 0.0,
+  "max_value": 100.0,
+  "step": 1.0,
+  "unit_of_measurement": "%",
+  "mode": 2
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 11,
+  "object_id": "show_volume_on_ring",
+  "name": "Show volume on the ring",
+  "icon": "mdi:circle-slice-5",
+  "category": 1
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 12,
+  "object_id": "line_in_streaming",
+  "name": "Line-in streaming",
+  "icon": "mdi:record-player",
+  "category": 1
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 13,
+  "object_id": "sub_out",
+  "name": "Sub out",
+  "icon": "mdi:speaker",
+  "category": 1,
+  "options": [
+   "Low-pass (Link crossover)",
+   "Full range",
+   "Off"
+  ]
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 14,
+  "object_id": "sub_crossover",
+  "name": "Sub crossover",
+  "icon": "mdi:sine-wave",
+  "category": 1,
+  "min_value": 40.0,
+  "max_value": 200.0,
+  "step": 5.0,
+  "unit_of_measurement": "Hz",
+  "device_class": "frequency",
+  "mode": 2
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 15,
+  "object_id": "sub_level",
+  "name": "Sub level",
+  "icon": "mdi:tune-vertical",
+  "category": 1,
+  "min_value": -12.0,
+  "max_value": 12.0,
+  "step": 1.0,
+  "unit_of_measurement": "dB",
+  "mode": 2
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 16,
+  "object_id": "sub_polarity",
+  "name": "Sub polarity",
+  "icon": "mdi:swap-vertical",
+  "category": 1,
+  "options": [
+   "Normal",
+   "Inverted"
+  ]
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 17,
+  "object_id": "rca_high_pass",
+  "name": "RCA high-pass at the crossover",
+  "icon": "mdi:filter",
+  "category": 1
+ },
+ {
+  "kind": "BinarySensorInfo",
+  "key": 20,
+  "object_id": "input_signal",
+  "name": "Input signal",
+  "icon": "",
+  "category": 0,
+  "device_class": "sound"
+ },
+ {
+  "kind": "SensorInfo",
+  "key": 21,
+  "object_id": "input_level",
+  "name": "Input level",
+  "icon": "mdi:waveform",
+  "category": 2,
+  "unit_of_measurement": "dBFS",
+  "accuracy_decimals": 0,
+  "state_class": 1
+ },
+ {
+  "kind": "TextSensorInfo",
+  "key": 22,
+  "object_id": "current_input",
+  "name": "Current input",
+  "icon": "mdi:import",
+  "category": 0
+ },
+ {
+  "kind": "BinarySensorInfo",
+  "key": 23,
+  "object_id": "headphones",
+  "name": "Headphones",
+  "icon": "",
+  "category": 2,
+  "device_class": "plug"
+ },
+ {
+  "kind": "BinarySensorInfo",
+  "key": 24,
+  "object_id": "line_in_streaming_now",
+  "name": "Line-in streaming now",
+  "icon": "mdi:access-point",
+  "category": 0,
+  "device_class": "running"
+ },
+ {
+  "kind": "TextSensorInfo",
+  "key": 25,
+  "object_id": "connection",
+  "name": "Connection",
+  "icon": "mdi:lan-connect",
+  "category": 2
+ },
+ {
+  "kind": "SensorInfo",
+  "key": 26,
+  "object_id": "wifi_signal",
+  "name": "Wi-Fi signal",
+  "icon": "mdi:wifi",
+  "category": 2,
+  "unit_of_measurement": "dBm",
+  "device_class": "signal_strength",
+  "accuracy_decimals": 0,
+  "state_class": 1
+ },
+ {
+  "kind": "SensorInfo",
+  "key": 27,
+  "object_id": "soc_temperature",
+  "name": "SoC temperature",
+  "icon": "mdi:thermometer",
+  "category": 2,
+  "unit_of_measurement": "°C",
+  "device_class": "temperature",
+  "accuracy_decimals": 0,
+  "state_class": 1
+ },
+ {
+  "kind": "ButtonInfo",
+  "key": 30,
+  "object_id": "restart",
+  "name": "Restart",
+  "icon": "",
+  "category": 1,
+  "device_class": "restart"
+ }
+]

@@ -199,7 +199,7 @@ def main():
             f.write(f"ota {os.path.basename(ota)}\n")
     for n in pick:
         print(f"  {n}  {os.path.getsize(os.path.join(outdir, n))} bytes")
-    print(f"Copy them to the Link's /data/sendspin-linux/wifi/firmware/ (see this script's head).")
+    print("Copy them to the Link's /data/sendspin-linux/wifi/firmware/ (see this script's head).")
 
 
 if __name__ == "__main__":
