@@ -1,0 +1,27 @@
+// sendspin-link: the command line (usage() lists it)
+#pragma once
+
+#include <string>
+
+struct Options {
+    std::string name = "Echo Link";
+    std::string state = "/data/local/sendspin-link";
+    std::string server;                                   // also dial this server
+    std::string input = "auto";
+    std::string mdns_host = "echo-link";
+    std::string netconf = "/data/sendspin-linux/network.conf";
+    unsigned port;                                         // our WebSocket's (sendspin-cpp's default)
+    unsigned web_port;                                     // 80 on the Link, 8080 on a PC
+    unsigned esphome_port = 6053;
+    double latency_ms = 0.3;
+    int capdev = 1;
+    int knob_step = 2;
+    double threshold = -50.0;
+    int verbose = 0;
+    bool mdns = true;
+    bool probe = false;
+    Options();
+};
+
+// Parses argv into *o; false with *exit_code set when the program should end (-h, a bad option)
+bool parse_options(int argc, char** argv, Options* o, int* exit_code);

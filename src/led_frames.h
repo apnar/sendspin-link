@@ -1,0 +1,31 @@
+// sendspin-link: the LED animations as frames (link_leds.cpp plays them; tests/led_frames_test.cpp checks them
+// against the README's table of the lights).  A frame is 13 bytes: the action button's three colours (blue, red,
+// green), then the ten white LEDs around the knob by the driver's numbers
+#pragma once
+
+#include <cstdint>
+
+enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIFY, AUTHORIZED };
+
+// The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its maximum;
+// there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4
+// o'clock (seen on the Link, 2026-12-09: slot 9 is the odd one, at 4 o'clock)
+inline constexpr int RING[10] = {8, 7, 6, 5, 4, 3, 2, 1, 9, 0};
+enum { LED_BLUE = 0, LED_RED = 1, LED_GREEN = 2, LED_WHITE = 3 };   // byte offsets
+
+struct LedInputs {
+    uint8_t volume = 0;         // the volume bar's
+    int held_ms = 0;            // the button held now (HOLD)
+    int hold_full_ms = 1;       // ... and when the reset comes
+    int setup = 0;              // SETUP: 1 offering the setup, 2 a phone waits for the button
+    bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
+};
+
+// What to do after a frame: draw it, or the animation ended and what comes next
+enum class LedNext { DRAW, OFF, VOLUME, CONNECTED };
+
+// The frame of animation a at t ms since it started, into b (zeroed first)
+LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]);
+
+// The ring as a bar for a volume, filling clockwise: whole LEDs full, the last one dimmed by what is left over
+void led_volume_bar(uint8_t volume, uint8_t b[13]);

@@ -1,0 +1,41 @@
+// sendspin-link: the Echo Link's LEDs (the AW9120 driver: /sys/class/leds/aw9120_led/echoux, "solid" and up to 13
+// bytes in hex; brightness scales the white ones).  The main loop plays animations (led_frames.h draws them),
+// never blocking: tick() draws the frame due, every call.  Before this runs, the LED driver pulses the button blue
+// while the kernel starts
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+
+#include "led_frames.h"
+
+class LinkLeds {
+public:
+    // How long the button has been held now (the HOLD animation follows it)
+    std::function<int()> held_ms;
+
+    void volume(uint8_t v, bool now = true);   // the volume bar for 2 s; now false: not over a running flourish
+    void ready(uint8_t v);                     // at start: the ring fills, flashes, fades, then the volume
+    void connected();                          // a server's clock first synced: two quick pulses
+    void hold(int held_ms, int full_ms);       // the recovery hold: from 3 s the ring fills toward the reset
+    void reset_done();                         // three green flashes
+    void setup(int mode);                      // the resting state: 1 offering the setup, 2 a phone waits; 0 none
+    void identify();                           // the ring spins for 3 s
+    void authorized();                         // two green flashes of the button
+    void tick();
+    void off();                                // dark (or the setup's resting state)
+    void set_brightness(int pct);              // the AW9120's global brightness, 0..100 % of its 255
+    void set_show_volume(bool on) { show_volume_ = on; }   // off: no volume bar (the flourishes still play)
+
+private:
+    void play(LedAnim a);
+    bool write(const uint8_t* bytes, int n);
+
+    LedAnim anim_ = LedAnim::NONE;
+    std::chrono::steady_clock::time_point start_{}, last_frame_{};
+    LedInputs in_;
+    bool show_volume_ = true;
+    uint8_t last_[13] = {};
+    bool last_valid_ = false;
+};

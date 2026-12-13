@@ -1,12 +1,14 @@
-#include "util/log.h"
-// sendspin-link: host (PC) stand-ins for the Link's audio classes, for protocol tests against a real server
-// from a Linux box.  Same interface as alsa_output.h / alsa_capture.h.  The output plays nothing: a thread
+// sendspin-link: host (PC) stand-ins for the Link's audio and hardware classes, for protocol tests against a real server
+// from a Linux box.  Same interface as alsa_output.h, alsa_capture.h and link_hw.h.  The output plays nothing: a thread
 // takes 10 ms of audio every 10 ms of steady clock and reports it played, so the library's sync runs as on a
 // device.  The capture is a 440 Hz tone at -20 dBFS (the signal reads present), or silence with
 // SENDSPIN_LINK_SILENT=1.
 #pragma once
 
+#include "util/log.h"
+
 #include "sendspin/client.h"
+#include "crossover.h"
 
 #include <algorithm>
 #include <atomic>
@@ -48,8 +50,8 @@ public:
         return n;
     }
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
-    void set_volume(uint8_t v) { LOGI("host", "output: volume %u", v); }
-    void set_muted(bool m) { LOGI("host", "output: %s", m ? "muted" : "unmuted"); }
+    void set_bass(const BassConfig&) {}
+    void set_sub_trim(int) {}
     void close() {
         if (!running_) return;
         running_ = false;
@@ -126,4 +128,50 @@ private:
     bool silent_;
     std::atomic<bool> running_{false}, streaming_{false};
     std::thread thr_;
+};
+
+// The Link's controls, LEDs and mixer: none.  The volume and mute go to the log
+class HostHw {
+public:
+    enum class Input { RCA, OPTICAL, COAX };
+    enum class InputMode { AUTO, RCA, OPTICAL, COAX };
+    explicit HostHw(int) {}
+    std::function<void(int)> on_sub_trim;
+    void route_init() {}
+    void set_volume(uint8_t v, bool m) {
+        if (v != volume_) LOGI("host", "output: volume %u", v);
+        if (m != muted_ || first_) LOGI("host", "output: %s", m ? "muted" : "unmuted");
+        volume_ = v;
+        muted_ = m;
+        first_ = false;
+    }
+    void set_output_options(bool, int, int) {}
+    void set_bass(const BassConfig&) {}
+    void set_input_mode(InputMode) {}
+    void set_coax_first(bool) {}
+    bool poll_input() { return false; }
+    Input input() const { return Input::RCA; }
+    bool headphones() const { return false; }
+    static const char* name(Input) { return "-"; }
+    void leds_volume(uint8_t, bool = true) {}
+    void leds_ready(uint8_t) {}
+    void leds_connected() {}
+    void leds_tick() {}
+    void leds_off() {}
+    void leds_hold(int, int) {}
+    void leds_reset_done() {}
+    void leds_setup(int) {}
+    void leds_identify() {}
+    void leds_authorized() {}
+    void set_led_brightness(int) {}
+    void set_led_volume(bool) {}
+    bool start_controls() { return true; }
+    int take_knob() { return 0; }
+    int take_presses() { return 0; }
+    int held_ms() const { return 0; }
+    bool take_long_hold(int) { return false; }
+
+private:
+    uint8_t volume_ = 255;
+    bool muted_ = false, first_ = true;
 };

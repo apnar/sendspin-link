@@ -98,9 +98,6 @@ struct NetworkSettings {
     std::string wifi_country = "US";       // regulatory country, ISO 3166 alpha-2: the channels and power allowed
 };
 
-// WPA2's key from a passphrase (IEEE 802.11i: PBKDF2-HMAC-SHA1, the SSID as salt, 4096 rounds, 256 bits), as
-// wpa_passphrase makes it (WPA3 takes the passphrase itself, which is stored too)
-std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid);
 
 // KEY=value files.  Values may be "double-quoted" (no escapes inside); blank lines and # comments are skipped.
 std::map<std::string, std::string> conf_read(const std::string& path, bool* found = nullptr);

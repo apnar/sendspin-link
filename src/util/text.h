@@ -54,4 +54,8 @@ private:
     std::string s_ = "{";
 };
 
+// The settings page's answers: {"ok":..} and {"ok":false,"errors":".."}
+inline std::string json_ok(bool ok) { return Json().add("ok", ok).str(); }
+inline std::string json_fail(const std::string& errors) { return Json().add("ok", false).add("errors", errors).str(); }
+
 }  // namespace sl

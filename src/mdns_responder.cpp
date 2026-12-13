@@ -86,6 +86,7 @@ bool read_name(const uint8_t* p, size_t n, size_t& off, std::string& out) {
 
 MdnsResponder::~MdnsResponder() {
     run_.store(false);
+    wake_.wake();
     if (thread_.joinable()) thread_.join();
     if (fd_ >= 0) ::close(fd_);
 }
@@ -94,6 +95,7 @@ int MdnsResponder::add(Service s) {
     std::lock_guard<std::mutex> l(mu_);
     services_.push_back(std::move(s));
     reannounce_.store(true);
+    wake_.wake();
     return static_cast<int>(services_.size()) - 1;
 }
 
@@ -102,13 +104,17 @@ void MdnsResponder::set_txt(int index, std::vector<std::string> txt) {
     if (index < 0 || index >= static_cast<int>(services_.size()) || services_[index].txt == txt) return;
     services_[index].txt = std::move(txt);
     reannounce_.store(true);
+    wake_.wake();
 }
 
-void MdnsResponder::cycle(int index) { cycle_req_.store(index); }
+void MdnsResponder::cycle(int index) {
+    cycle_req_.store(index);
+    wake_.wake();
+}
 
 bool MdnsResponder::start() {
     fd_ = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (fd_ < 0) { perror("mdns: socket"); return false; }
+    if (fd_ < 0) { LOGW("mdns", "socket: %s", sl::log::err().c_str()); return false; }
     int one = 1, ttl = 255;
     unsigned char loop = 0, mttl = 255;
     setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -119,7 +125,7 @@ bool MdnsResponder::start() {
     sa.sin_family = AF_INET;
     sa.sin_port = htons(5353);
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa)) { perror("mdns: bind 5353"); return false; }
+    if (bind(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa)) { LOGW("mdns", "bind 5353: %s", sl::log::err().c_str()); return false; }
     setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_TTL, &mttl, sizeof mttl);
     setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof loop);
     setsockopt(fd_, IPPROTO_IP, IP_TTL, &ttl, sizeof ttl);
@@ -264,8 +270,15 @@ void MdnsResponder::run() {
             announces_left--;
             next_announce = now + std::chrono::seconds(1);
         }
-        pollfd p = {fd_, POLLIN, 0};
-        if (poll(&p, 1, 250) <= 0) continue;
+        // asleep until the next timer (the address check, an announcement, a withdrawal's end) or a request (wake_)
+        auto due = next_check;
+        if (announces_left > 0 && next_announce < due) due = next_announce;
+        if (withdrawn_ >= 0 && back_at < due) due = back_at;
+        long ms = std::chrono::duration_cast<std::chrono::milliseconds>(due - clock::now()).count();
+        pollfd p[2] = {{fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
+        int r = poll(p, 2, static_cast<int>(ms < 0 ? 0 : ms > 5000 ? 5000 : ms));
+        if (r > 0 && (p[1].revents & POLLIN)) wake_.drain();
+        if (r <= 0 || !(p[0].revents & POLLIN)) continue;
         uint8_t buf[1500];
         sockaddr_in from{};
         socklen_t flen = sizeof from;

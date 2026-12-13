@@ -1,0 +1,60 @@
+// sendspin-link: sendspin-cpp's listeners for the player and the source roles, and the network provider
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <span>
+
+#include "sendspin/client.h"
+#include "sendspin/player_role.h"
+#include "sendspin/source_role.h"
+#include "util/clock.h"
+#include "util/log.h"
+
+// The output as the player listener drives it, whichever backend it is
+struct OutputFns {
+    std::function<bool(uint32_t, uint8_t, uint8_t)> configure;
+    std::function<size_t(const uint8_t*, size_t, uint32_t)> write;
+    std::function<void()> clear;
+};
+
+struct Player : sendspin::PlayerRoleListener {
+    OutputFns out;
+    std::function<void(uint8_t, bool)> volume;      // the volume and mute as they now are
+    sendspin::AudioFormat fmt{};
+    bool open = false;
+    std::atomic<uint32_t> rate{0};                  // the stream's format, for the status page
+    std::atomic<uint8_t> bits{0};
+    std::atomic<int64_t> last_audio_ms{0};
+    std::atomic<uint8_t> vol{100};
+    std::atomic<bool> muted{false};
+    std::atomic<bool> shown{false};                 // a change to show on the LEDs (main loop)
+
+    size_t on_audio_output(std::span<const uint8_t> pcm, const sendspin::AudioFormat& format, uint32_t timeout_ms) override {
+        if (!open || format != fmt) {
+            open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
+            fmt = format;
+            rate.store(format.sample_rate);
+            bits.store(format.bits_per_sample);
+            if (!open) return pcm.size();   // unplayable: drop rather than stall the sync task
+        }
+        if (!pcm.empty()) last_audio_ms.store(sl::mono_ms());
+        return out.write(pcm.data(), pcm.size(), timeout_ms);
+    }
+    void on_stream_end() override { out.clear(); }
+    void on_volume_changed(uint8_t v) override { vol.store(v); volume(v, muted.load()); shown.store(true); }
+    void on_mute_changed(bool m) override { muted.store(m); volume(vol.load(), m); }
+    bool playing() const { return sl::mono_ms() - last_audio_ms.load() < 1500; }
+};
+
+template <typename Capture>
+struct Source : sendspin::SourceRoleListener {
+    Capture* cap = nullptr;
+    void on_streaming_started() override { LOGI("source", "streaming"); cap->set_streaming(true); }
+    void on_streaming_stopped() override { LOGI("source", "stopped"); cap->set_streaming(false); }
+};
+
+struct Net : sendspin::SendspinNetworkProvider {
+    bool is_network_ready() override { return true; }
+};

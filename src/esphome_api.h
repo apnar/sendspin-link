@@ -23,6 +23,8 @@
 // are never called with that lock held, so they may take their own locks and call publish() from elsewhere.
 #pragma once
 
+#include "util/waker.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -108,6 +110,7 @@ private:
     struct Client;
     void accept_run();
     void serve(const std::shared_ptr<Client>& c);
+    bool await_message(Client& c);   // false: the client went quiet (a ping unanswered)
     bool handshake(Client& c);
     bool handle(Client& c, unsigned type, const uint8_t* p, size_t len);
     void send(Client& c, unsigned type, const std::string& body);
@@ -124,7 +127,14 @@ private:
     int listen_fd_ = -1;
     std::thread accept_;
     std::atomic<bool> run_{false};
+    sl::Waker wake_;                // the accept thread's stop
 
+    struct Worker {                 // a client's thread
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex workers_mu_;         // workers_ (the accept thread and the destructor)
+    std::vector<Worker> workers_;
     std::mutex mu_;                 // clients_, the key, every send
     std::vector<std::shared_ptr<Client>> clients_;
     uint8_t key_[32] = {};

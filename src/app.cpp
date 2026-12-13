@@ -1,0 +1,443 @@
+// sendspin-link: the daemon's start, main loop and stop (app.h)
+#include "app.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <csignal>
+#include <thread>
+
+#include "system_info.h"
+#include "util/clock.h"
+#include "util/fs.h"
+#include "util/log.h"
+#include "util/netinfo.h"
+#include "util/proc.h"
+#include "util/text.h"
+
+#ifndef SENDSPIN_LINK_VERSION
+#define SENDSPIN_LINK_VERSION "dev"
+#endif
+
+using namespace sendspin;
+using sl::mono_ms;
+
+namespace {
+std::atomic<bool> g_quit{false};
+
+// The player's volume over restarts (the library starts every run at 0 and reports that to the server, which takes
+// it): state/volume, written a moment after it last changed
+uint8_t volume_load(const std::string& path, uint8_t dflt) {
+    long v = sl::fs::read_long(path, dflt);
+    return static_cast<uint8_t>(v < 0 || v > 100 ? dflt : v);
+}
+}  // namespace
+
+void App::quit() { g_quit.store(true); }
+
+App::App(Options o)
+    : opt_(std::move(o)), settings_path_(opt_.state + "/settings.conf"), vol_path_(opt_.state + "/volume"),
+      net_(ON_LINK, opt_.netconf, opt_.mdns_host, opt_.web_port), hw_(opt_.verbose) {}
+
+App::~App() = default;
+
+// Settings: the command line's as defaults, then settings.conf (the page's).  The mDNS host from network.conf
+void App::load_settings() {
+    std::map<std::string, std::string> d = {{"name", opt_.name}, {"input", opt_.input},
+                                            {"signal_threshold", std::to_string(static_cast<int>(opt_.threshold))},
+                                            {"knob_step", std::to_string(opt_.knob_step)}};
+    std::string err;
+    settings_apply(cfg_, d, &err);
+    if (!err.empty()) LOGW("options", "%s", one_line(err).c_str());
+    settings_load(cfg_, settings_path_);
+    opt_.name = cfg_.name;
+    if (!cfg_.line_in) opt_.capdev = -1;
+    if (net_.enabled()) opt_.mdns_host = net_.load().hostname;
+    net_.set_host(opt_.mdns_host);
+}
+
+// The player's formats and output, the controller, the source and its capture
+void App::make_player() {
+    PlayerRoleConfig pc;
+    if (ON_LINK) {
+        // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  The sound card runs the
+        // codecs in single-speed mode (32-48 kHz: the CS8406's and CS8422's rates), so nothing above 48 kHz is
+        // offered; Music Assistant resamples hi-res sources
+        for (uint32_t rate : {48000u, 44100u})
+            for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, rate, bits});
+        pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
+    } else {
+        pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 48000, 16});
+#ifdef SENDSPIN_ENABLE_OPUS
+        pc.audio_formats.push_back({SendspinCodecFormat::OPUS, 2, 48000, 16});
+#endif
+        pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
+    }
+    player_ = &client_->add_player(std::move(pc));
+    PlayerRole* player = player_;
+    auto played = [player](uint32_t frames, int64_t finish_us) { player->notify_audio_played(frames, finish_us); };
+
+    hw_.route_init();
+    apply_hw(cfg_);
+    hw_.poll_input();
+    out_ = std::make_unique<Output>(static_cast<int64_t>(opt_.latency_ms * 1000), played);
+    Output* out = out_.get();
+    player_listener_.out = {[out](uint32_t r, uint8_t c, uint8_t b) { return out->configure(r, c, b); },
+                            [out](const uint8_t* d, size_t n, uint32_t t) { return out->write(d, n, t); },
+                            [out] { out->clear(); }};
+    player_listener_.volume = [this](uint8_t v, bool m) { hw_.set_volume(v, m); };
+    hw_.on_sub_trim = [out](int t) { out->set_sub_trim(t); };
+    player_->set_listener(&player_listener_);
+    controller_ = &client_->add_controller();
+
+    if (opt_.capdev >= 0) {
+        SourceRoleConfig sc;
+        sc.sample_rate = AlsaCapture::RATE;
+        sc.channels = AlsaCapture::CHANNELS;
+        sc.bit_depth = 16;
+        sc.codec = SendspinCodecFormat::FLAC;
+        source_ = &client_->add_source(sc);
+        SourceRole* source = source_;
+        cap_ = std::make_unique<AlsaCapture>(opt_.capdev, cfg_.signal_threshold,
+                                             [source](const uint8_t* pcm, size_t len, int64_t t) {
+                                                 source->write_audio(pcm, len, t);
+                                             });
+        source_listener_.cap = cap_.get();
+        source_->set_listener(&source_listener_);
+    }
+}
+
+bool App::start_client() {
+    client_->set_network_provider(&net_provider_);
+    persist_ = std::make_unique<sendspin::FilePersistenceProvider>(opt_.state + "/sendspin.state");
+    client_->set_persistence_provider(persist_.get());
+    if (!client_->start()) {
+        LOGW("main", "client start failed");
+        return false;
+    }
+    client_id_ = std::string(client_->client_id());
+    LOGI("main", "client id %s", client_id_.c_str());
+    // The pairing token (client id + Pairing PSK) is a secret: a 0600 file in the state folder, never the log.  Music
+    // Assistant pairs with it (tools/ma-pair.py reads it on stdin)
+    if (auto tok = client_->client_pairing_token()) {
+        pairing_token_.assign(tok->data(), tok->size());
+        std::string path = opt_.state + "/pairing-token";
+        int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            (void)!::write(fd, tok->data(), tok->size());
+            (void)!::write(fd, "\n", 1);
+            ::close(fd);
+        }
+        LOGI("main", "pairing token in %s", path.c_str());
+    }
+    return true;
+}
+
+int App::run() {
+    mkdir(opt_.state.c_str(), 0700);
+    load_settings();
+    // Warnings only by default: at INFO the library logs the Pairing PSK it provisions on first boot
+    SendspinClient::set_log_level(opt_.verbose >= 2 ? LogLevel::DEBUG : opt_.verbose ? LogLevel::INFO : LogLevel::WARN);
+    sl::log::set_level(opt_.verbose ? sl::log::DEBUG : sl::log::INFO);
+    LOGI("main", "sendspin-link %s: \"%s\", state %s, port %u", SENDSPIN_LINK_VERSION, opt_.name.c_str(),
+         opt_.state.c_str(), opt_.port);
+
+    SendspinClientConfig config;
+    config.name = opt_.name;
+    config.product_name = "Echo Link (sendspin-link)";
+    config.manufacturer = "Amazon";
+    config.software_version = SENDSPIN_LINK_VERSION;
+    config.server_port = static_cast<uint16_t>(opt_.port);
+    client_ = std::make_unique<SendspinClient>(std::move(config));
+    make_player();
+    if (!start_client()) return 1;
+    if (ON_LINK && opt_.mdns) {
+        announce_ = std::make_unique<MdnsResponder>(opt_.name, opt_.mdns_host, static_cast<uint16_t>(opt_.port), "/sendspin");
+        announce_->start();
+    }
+    if (!hw_.start_controls()) LOGI("controls", "none found");
+
+    saved_volume_ = volume_load(vol_path_, 30);
+    if (cfg_.startup_volume != "last") saved_volume_ = static_cast<uint8_t>(sl::to_long(cfg_.startup_volume, saved_volume_));
+    player_listener_.vol.store(saved_volume_);
+    player_listener_.volume(saved_volume_, false);
+    player_->update_volume(saved_volume_);
+    hw_.leds_ready(saved_volume_);
+
+    // Home Assistant (esphome_api.h): the node name is a host name that never changes (Home Assistant matches the
+    // device by it and by the MAC): "echo-link-" and the MAC's last three bytes, as ESPHome's name_add_mac_suffix
+    mac_ = sl::net::device_mac();
+    node_ = "echo-link-";
+    for (size_t i = mac_.size() >= 8 ? mac_.size() - 8 : 0; i < mac_.size(); i++)
+        if (mac_[i] != ':') node_ += static_cast<char>(tolower(static_cast<unsigned char>(mac_[i])));
+    clock_.start();
+    start_api();
+    start_web();
+    start_setup();
+
+    next_host_check_ms_ = mono_ms() + 5000;
+    if (!opt_.server.empty()) client_->connect_to(opt_.server);
+    if (cap_ && !cap_->start()) LOGI("capture", "not available, the source role reports no signal");
+    last_level_log_ms_ = mono_ms();
+    while (!g_quit.load() && loop_once()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    stop();
+    return 0;
+}
+
+bool App::loop_once() {
+    client_->loop();
+    if (int64_t at = restart_at_.load(); at && mono_ms() >= at) {
+        LOGI("main", "restarting for new settings");
+        return false;
+    }
+    apply_settings();
+    refresh_status();
+    std::string time_source;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        time_source = cfg_.time_source;
+    }
+    clock_.tick(time_source, api_ && api_->keyed_connected() > 0);
+    publish_status();
+    if (!host_name_same()) return false;
+    controls();
+    announce_cycle();
+    persist_volume();
+    source_signal();
+    return true;
+}
+
+// A changed cfg_ to the hardware, the crossover and the capture
+void App::apply_settings() {
+    if (!cfg_changed_.exchange(false)) return;
+    std::lock_guard<std::mutex> l(cfg_mu_);
+    const Settings& c = cfg_;
+    apply_hw(c);
+    BassConfig bc;
+    bc.sub = c.sub_out == "off" ? BassConfig::OFF : c.sub_out == "full" ? BassConfig::FULL : BassConfig::LOWPASS;
+    bc.crossover_hz = c.sub_crossover;
+    bc.level_db = c.sub_level;
+    bc.invert = c.sub_polarity == "inverted";
+    bc.mains_highpass = c.mains_highpass;
+    out_->set_bass(bc);
+    hw_.set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
+    if (cap_) {
+        cap_->set_threshold(c.signal_threshold);
+        cap_->set_absent_hold_ms(static_cast<uint32_t>(c.signal_hold) * 1000u);
+    }
+}
+
+// The inputs, the outputs' options and the LEDs (also at start, before the first look at the inputs)
+void App::apply_hw(const Settings& c) {
+    hw_.set_input_mode(c.input == "rca" ? Hw::InputMode::RCA : c.input == "optical" ? Hw::InputMode::OPTICAL
+                       : c.input == "coax" ? Hw::InputMode::COAX : Hw::InputMode::AUTO);
+    hw_.set_coax_first(c.auto_priority == "coax");
+    hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
+    hw_.set_led_brightness(c.led_brightness);
+    hw_.set_led_volume(c.led_volume);
+}
+
+// The status for the page and Home Assistant, every 250 ms.  The network's state is read first, outside the settings
+// lock (iw and wpa_cli: a slow one must not hold up the page)
+void App::refresh_status() {
+    const int64_t now = mono_ms();
+    if (now < next_status_ms_) return;
+    next_status_ms_ = now + 250;
+    net_.poll();
+    std::lock_guard<std::mutex> l(cfg_mu_);
+    Status& s = status_;
+    s.connected = client_->is_connected();
+    s.synced = client_->is_time_synced();
+    s.playing = player_listener_.playing();
+    s.rate = s.playing ? player_listener_.rate.load() : 0;
+    s.bits = player_listener_.bits.load();
+    s.volume = player_listener_.vol.load();
+    s.muted = player_listener_.muted.load();
+    s.delay_ms = player_->get_output_delay_ms();
+    if (cap_) {
+        s.signal = cap_->signal_present();
+        s.level = cap_->level_dbfs();
+        s.streaming = cap_->streaming();
+    }
+    s.input = cap_ ? Hw::name(hw_.input()) : "off";
+    s.headphones = hw_.headphones();
+    s.iface = net_.iface();
+    s.wifi_signal = net_.wifi_signal();
+    s.wifi_security = net_.wifi_security();
+    if (ON_LINK) s.soc_temp = soc_temp();
+}
+
+// A new host name (a network change confirmed, or reverted back): start again, for the mDNS name.  And the main
+// loop's heartbeat for link-alive (the uptime second: the wall clock jumps when it is set)
+bool App::host_name_same() {
+    if (!ON_LINK) return true;
+    const int64_t now = mono_ms();
+    if (now < next_host_check_ms_) return true;
+    next_host_check_ms_ = now + 5000;
+    sl::fs::write_atomic("/run/sendspin-link.alive", std::to_string(sl::net::uptime_s()) + "\n", 0644);
+    if (std::string h = net_.hostname_changed(); !h.empty()) {
+        LOGI("network", "host name now %s, restarting", h.c_str());
+        return false;
+    }
+    return true;
+}
+
+// The knob, the button, the input and the LEDs
+void App::controls() {
+    int knob_step;
+    std::string button;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        knob_step = cfg_.knob_step;
+        button = cfg_.button;
+    }
+    if (hw_.poll_input()) LOGD("input", "now %s", Hw::name(hw_.input()));
+    if (int d = hw_.take_knob()) {
+        int v = std::clamp(static_cast<int>(player_listener_.vol.load()) + d * knob_step, 0, 100);
+        player_listener_.vol.store(static_cast<uint8_t>(v));
+        player_listener_.volume(static_cast<uint8_t>(v), player_listener_.muted.load());
+        player_->update_volume(static_cast<uint8_t>(v));     // the server's view of this player follows
+        hw_.leds_volume(static_cast<uint8_t>(v));
+    }
+    if (player_listener_.shown.exchange(false)) hw_.leds_volume(player_listener_.vol.load(), false);   // after a flourish
+    // "connected" once a server session is up and its clock synced (the rising edge: once a connection; a first try
+    // keyed to the time bursts fired again with every burst a minute apart)
+    if (bool linked = client_->is_connected() && client_->is_time_synced(); linked != was_linked_) {
+        was_linked_ = linked;
+        if (linked) hw_.leds_connected();
+    }
+    // The recovery: the action button held 10 s (the ring fills from 3 s) resets the network to DHCP and "automatic"
+    // and clears the settings page's password, for a Link stranded by its settings
+    if (int held = hw_.held_ms(); held >= 3000) hw_.leds_hold(held, 10000);
+    if (hw_.take_long_hold(10000)) {
+        LOGI("button", "held 10 s: network reset to DHCP and automatic, settings page password cleared");
+        {
+            std::lock_guard<std::mutex> l(cfg_mu_);
+            change_settings({{"web_password", ""}}, nullptr);
+        }
+        net_.reset();
+        hw_.leds_reset_done();
+    }
+    // (tests: /run/sendspin-link.improv-press stands for a press while a phone waits; only root can make it)
+    if (improv_ && sl::fs::exists("/run/sendspin-link.improv-press")) {
+        unlink("/run/sendspin-link.improv-press");
+        LOGI("button", "a test press for the phone's setup: %s", improv_->authorize() ? "taken" : "no phone waits");
+    }
+    for (int n = hw_.take_presses(); n > 0; n--) {
+        // a phone that waits for the button (setting up a Link that lost its network) takes the press
+        if (improv_ && improv_->authorize()) {
+            LOGI("button", "taken for the phone's setup");
+            continue;
+        }
+        if (button == "mute") {
+            bool m = !player_listener_.muted.load();
+            player_listener_.muted.store(m);
+            player_listener_.volume(player_listener_.vol.load(), m);
+            player_->update_muted(m);
+            LOGI("button", "%s", m ? "mute" : "unmute");
+        } else if (button == "play_pause") {
+            bool pause = player_listener_.playing();
+            controller_->send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
+            LOGI("button", "%s", pause ? "pause" : "play");
+        }
+    }
+    if (improv_) {
+        hw_.leds_setup(improv_->ring());
+        if (improv_->take_identify()) hw_.leds_identify();
+        if (improv_->take_authorized()) hw_.leds_authorized();
+    }
+    hw_.leds_tick();
+}
+
+// Music Assistant dials the Link.  A connection that dropped without a goodbye (the network, not either end) and
+// carried no playback is a finished session to aiosendspin: it does not redial, and mDNS updates for the same service
+// stay blocked until the service is removed and added again.  So while no server is connected the Sendspin service is
+// withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and every 5 min after that.  An unpair
+// in Music Assistant stays: its block outlives a removal.  (2026-12-10: with the Link cut off from MA for 15 min, MA
+// never came back until this.)  The same holds across a restart of the daemon or the Link (a crash, a power cut, a
+// kexec reboot: MA saw the old connection drop with code 1006 and ignored the new announcement), so a start with no
+// server after 20 s runs the same cycle.  On a normal start MA dials within seconds of the first announcement.
+// (Workarounds for aiosendspin and sendspin-cpp: docs/upstream.md)
+void App::announce_cycle() {
+    if (!announce_) return;
+    const int64_t now = mono_ms();
+    if (client_->is_connected()) {
+        ever_connected_ = true;
+        lost_since_ms_ = -1;
+        cycles_ = 0;
+    } else if (lost_since_ms_ < 0) {
+        lost_since_ms_ = now;
+        next_cycle_ms_ = now + (ever_connected_ ? 5000 : 20000);
+    } else if (now >= next_cycle_ms_) {
+        static constexpr int GAP_S[] = {60, 120, 300};
+        announce_->cycle(0);
+        next_cycle_ms_ = now + GAP_S[cycles_ < 2 ? cycles_ : 2] * 1000LL;
+        cycles_++;
+    }
+}
+
+// The volume to state/volume 2 s after it last changed
+void App::persist_volume() {
+    const uint8_t v = player_listener_.vol.load();
+    if (v == saved_volume_ && !volume_dirty_) return;
+    if (v != saved_volume_) {
+        saved_volume_ = v;
+        volume_dirty_ = true;
+        volume_changed_ms_ = mono_ms();
+    } else if (mono_ms() - volume_changed_ms_ > 2000) {
+        sl::fs::write_atomic(vol_path_, std::to_string(v) + "\n", 0644);
+        volume_dirty_ = false;
+    }
+}
+
+// The input's signal to the source role (present or absent), and with -v its level every 10 s
+void App::source_signal() {
+    if (!cap_ || !source_) return;
+    bool p = cap_->signal_present();
+    if (p != signal_present_) {
+        signal_present_ = p;
+        source_->set_signal(p ? SourceSignal::PRESENT : SourceSignal::ABSENT);
+        LOGI("source", "signal %s (%.1f dBFS)", p ? "present" : "absent", cap_->level_dbfs());
+    }
+    if (const int64_t now = mono_ms(); opt_.verbose && now - last_level_log_ms_ > 10000) {
+        LOGI("source", "level %.1f dBFS", cap_->level_dbfs());
+        last_level_log_ms_ = now;
+    }
+}
+
+std::string App::change_settings(const std::map<std::string, std::string>& form, bool* restart_out) {
+    Settings t = cfg_;
+    std::string err;
+    auto changed = settings_apply(t, form, &err);
+    if (!err.empty()) return err;
+    bool restart = false;
+    for (const auto& k : changed) restart |= Settings::needs_restart(k);
+    if (!changed.empty()) {
+        if (!settings_save(t, settings_path_)) return "could not write settings.conf";
+        cfg_ = t;
+        cfg_changed_.store(true);
+        std::string list;
+        for (const auto& k : changed) list += " " + k;
+        LOGI("settings", "changed%s", list.c_str());
+        if (restart) restart_at_.store(mono_ms() + 500);
+    }
+    if (restart_out) *restart_out = restart;
+    return "";
+}
+
+void App::stop() {
+    LOGI("main", "stopping");
+    web_.reset();                   // first: its status handler reads the setup's state
+    if (improv_) improv_->stop();   // the radio off, before the link it uses goes
+    ble_.reset();
+    improv_.reset();
+    api_.reset();
+    if (cap_) cap_->stop();
+    client_->stop();
+    out_->close();
+    hw_.leds_setup(0);
+    hw_.leds_off();
+}

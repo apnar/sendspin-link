@@ -1,0 +1,118 @@
+// sendspin-link: the Echo Link's LEDs (link_leds.h)
+#include "link_leds.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstring>
+
+bool LinkLeds::write(const uint8_t* bytes, int n) {
+    int fd = ::open("/sys/class/leds/aw9120_led/echoux", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[8 + 2 * 13] = "solid ";
+    size_t len = 6;
+    for (int i = 0; i < n; i++) len += static_cast<size_t>(std::snprintf(buf + len, sizeof buf - len, "%02x", bytes[i]));
+    if (n == 0) buf[len++] = '0';
+    bool ok = ::write(fd, buf, len) == static_cast<ssize_t>(len);
+    ::close(fd);
+    return ok;
+}
+
+// The white LEDs are scaled by the AW9120's global brightness (0..255); the driver starts at 0 (the settings' default
+// 40 % is the 100 Amazon's own software used)
+void LinkLeds::set_brightness(int pct) {
+    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    int fd = ::open("/sys/class/leds/aw9120_led/brightness", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    char b[8];
+    int n = std::snprintf(b, sizeof b, "%d", (pct * 255 + 50) / 100);
+    (void)!::write(fd, b, static_cast<size_t>(n));
+    ::close(fd);
+}
+
+void LinkLeds::play(LedAnim a) {
+    anim_ = a;
+    start_ = std::chrono::steady_clock::now();
+    tick();
+}
+
+void LinkLeds::volume(uint8_t v, bool now) {
+    in_.volume = v;
+    const bool flourish = anim_ == LedAnim::READY || anim_ == LedAnim::CONNECTED;
+    if (!show_volume_) {   // no bar: dark instead, but not over a running flourish
+        if (now || !flourish) off();
+        return;
+    }
+    if (!now && flourish) return;   // "ready" ends on the volume anyway
+    play(LedAnim::VOLUME);
+}
+
+void LinkLeds::ready(uint8_t v) {
+    in_.volume = v;
+    play(LedAnim::READY);
+}
+
+void LinkLeds::connected() {
+    if (anim_ == LedAnim::READY) in_.connected_pending = true;
+    else play(LedAnim::CONNECTED);
+}
+
+void LinkLeds::hold(int held, int full_ms) {
+    in_.hold_full_ms = full_ms > 0 ? full_ms : 1;
+    in_.held_ms = held;
+    if (anim_ != LedAnim::HOLD) play(LedAnim::HOLD);
+}
+
+void LinkLeds::reset_done() { play(LedAnim::RESET); }
+void LinkLeds::identify() { play(LedAnim::IDENTIFY); }
+void LinkLeds::authorized() { play(LedAnim::AUTHORIZED); }
+
+void LinkLeds::setup(int mode) {
+    if (mode == in_.setup) return;
+    in_.setup = mode;
+    if (anim_ == LedAnim::NONE || anim_ == LedAnim::SETUP) {
+        if (mode) {
+            play(LedAnim::SETUP);
+        } else {
+            anim_ = LedAnim::SETUP;
+            off();
+        }
+    }
+}
+
+void LinkLeds::tick() {
+    if (anim_ == LedAnim::NONE) return;
+    const auto now = std::chrono::steady_clock::now();
+    // ~30 frames a second at most; the setup's slow resting state ~16
+    const auto gap = std::chrono::milliseconds(anim_ == LedAnim::SETUP ? 60 : 30);
+    if (now - last_frame_ < gap) return;
+    const long t = std::chrono::duration_cast<std::chrono::milliseconds>(now - start_).count();
+    if (anim_ == LedAnim::HOLD && held_ms) in_.held_ms = held_ms();
+    uint8_t b[13];
+    switch (led_frame(anim_, t, in_, b)) {
+        case LedNext::DRAW: break;
+        case LedNext::OFF: off(); return;
+        case LedNext::VOLUME: volume(in_.volume); return;
+        case LedNext::CONNECTED:
+            in_.connected_pending = false;
+            play(LedAnim::CONNECTED);
+            return;
+    }
+    last_frame_ = now;
+    if (last_valid_ && std::memcmp(b, last_, sizeof b) == 0) return;
+    std::memcpy(last_, b, sizeof b);
+    last_valid_ = true;
+    write(b, 13);
+}
+
+void LinkLeds::off() {
+    if (in_.setup) {                    // the setup's resting state instead of dark
+        if (anim_ != LedAnim::SETUP) play(LedAnim::SETUP);
+        return;
+    }
+    anim_ = LedAnim::NONE;
+    std::memset(last_, 0, sizeof last_);
+    last_valid_ = true;
+    write(nullptr, 0);
+}

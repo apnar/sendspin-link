@@ -85,13 +85,14 @@ void respond(int fd, int code, const char* type, const std::string& body, const 
 
 WebUi::~WebUi() {
     run_.store(false);
+    wake_.wake();
     if (thread_.joinable()) thread_.join();
     if (listen_fd_ >= 0) ::close(listen_fd_);
 }
 
 bool WebUi::start() {
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) { perror("web: socket"); return false; }
+    if (listen_fd_ < 0) { LOGW("web", "socket: %s", sl::log::err().c_str()); return false; }
     int one = 1;
     setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     sockaddr_in sa{};
@@ -112,8 +113,8 @@ bool WebUi::start() {
 
 void WebUi::run() {
     while (run_.load()) {
-        pollfd p{listen_fd_, POLLIN, 0};
-        if (poll(&p, 1, 250) <= 0) continue;
+        pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
+        if (poll(p, 2, -1) <= 0 || !(p[0].revents & POLLIN)) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)

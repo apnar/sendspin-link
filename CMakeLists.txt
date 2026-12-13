@@ -22,10 +22,11 @@ message(STATUS "sendspin-link target: ${SL_TARGET}")
 # shared helpers (src/util): the clock, the log, files, commands, text and JSON, network facts
 set(SL_UTIL_SOURCES ${CMAKE_SOURCE_DIR}/src/util/fs.cpp ${CMAKE_SOURCE_DIR}/src/util/log.cpp
     ${CMAKE_SOURCE_DIR}/src/util/netinfo.cpp ${CMAKE_SOURCE_DIR}/src/util/proc.cpp ${CMAKE_SOURCE_DIR}/src/util/text.cpp)
-set(SL_SOURCES ${SL_UTIL_SOURCES} src/main.cpp src/settings.cpp src/settings_schema.cpp src/ha_bridge.cpp src/web_ui.cpp src/esphome_api.cpp src/gatt_server.cpp src/improv.cpp src/ble_peripheral.cpp src/third_party/file_persistence_provider.cpp)
-set(SL_HW_SOURCES src/alsa_capture.cpp src/alsa_output.cpp src/alsa_ctl.cpp src/link_hw.cpp src/latency_probe.cpp)
+set(SL_SOURCES ${SL_UTIL_SOURCES} src/main.cpp src/app.cpp src/app_ha.cpp src/app_web.cpp src/app_setup.cpp src/options.cpp src/clock_sync.cpp
+    src/net_control.cpp src/system_info.cpp src/mdns_responder.cpp src/settings.cpp src/settings_schema.cpp src/wpa_psk.cpp src/ha_bridge.cpp src/web_ui.cpp src/esphome_api.cpp src/gatt_server.cpp src/improv.cpp src/ble_peripheral.cpp src/third_party/file_persistence_provider.cpp)
+set(SL_HW_SOURCES src/alsa_capture.cpp src/alsa_output.cpp src/alsa_ctl.cpp src/link_hw.cpp src/link_leds.cpp src/led_frames.cpp src/link_controls.cpp src/latency_probe.cpp)
 if(SL_TARGET STREQUAL "link")
-    list(APPEND SL_SOURCES ${SL_HW_SOURCES} src/mdns_responder.cpp)
+    list(APPEND SL_SOURCES ${SL_HW_SOURCES})
 endif()
 add_executable(sendspin-link ${SL_SOURCES})
 target_include_directories(sendspin-link PRIVATE src src/third_party)

@@ -20,6 +20,8 @@
 // Plain HTTP on the LAN: the password keeps out casual hands, not someone reading the network.
 #pragma once
 
+#include "util/waker.h"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -65,4 +67,5 @@ private:
     int listen_fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};
+    sl::Waker wake_;                 // the stop
 };

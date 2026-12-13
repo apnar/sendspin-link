@@ -9,6 +9,8 @@
 // owner's to keep unique.  One thread; IPv4 only.
 #pragma once
 
+#include "util/waker.h"
+
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -67,4 +69,5 @@ private:
     int fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};
+    sl::Waker wake_;                 // a stop, or a request for the thread (add, set_txt, cycle)
 };

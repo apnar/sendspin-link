@@ -116,10 +116,12 @@ bool read_full(int fd, void* buf, size_t n) {
     return true;
 }
 
-bool write_full(int fd, const void* buf, size_t n) {
+// nonblock: what does not fit the socket's buffer now is a failure (a client that stopped reading; its connection
+// is closed and Home Assistant reconnects), so a stalled client never holds up the caller (the main loop publishes)
+bool write_full(int fd, const void* buf, size_t n, bool nonblock = false) {
     const uint8_t* p = static_cast<const uint8_t*>(buf);
     while (n) {
-        ssize_t w = ::send(fd, p, n, MSG_NOSIGNAL);
+        ssize_t w = ::send(fd, p, n, MSG_NOSIGNAL | (nonblock ? MSG_DONTWAIT : 0));
         if (w <= 0) { if (w < 0 && errno == EINTR) continue; return false; }
         p += w;
         n -= static_cast<size_t>(w);
@@ -128,14 +130,14 @@ bool write_full(int fd, const void* buf, size_t n) {
 }
 
 // A Noise frame: 0x01, the length big-endian, the bytes (a handshake message or a ciphertext)
-bool write_frame(int fd, const uint8_t* d, size_t n) {
+bool write_frame(int fd, const uint8_t* d, size_t n, bool nonblock = false) {
     if (n > 0xffff) return false;
     std::string f;
     f += '\x01';
     f += static_cast<char>(n >> 8);
     f += static_cast<char>(n & 0xff);
     f.append(reinterpret_cast<const char*>(d), n);
-    return write_full(fd, f.data(), f.size());
+    return write_full(fd, f.data(), f.size(), nonblock);
 }
 
 // The body of a Noise frame whose 0x01 was read
@@ -169,15 +171,17 @@ EsphomeApi::EsphomeApi(uint16_t port, std::string key_path, Handlers h)
 
 EsphomeApi::~EsphomeApi() {
     run_.store(false);
+    wake_.wake();
     if (accept_.joinable()) accept_.join();
     if (listen_fd_ >= 0) ::close(listen_fd_);
     {
         std::lock_guard<std::mutex> l(mu_);
         for (auto& c : clients_) ::shutdown(c->fd, SHUT_RDWR);
     }
-    for (int i = 0; i < 40; i++) {      // the readers end and remove themselves
-        { std::lock_guard<std::mutex> l(mu_); if (clients_.empty()) break; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {   // the readers see their sockets shut, end and remove themselves
+        std::lock_guard<std::mutex> l(workers_mu_);
+        for (auto& w : workers_) w.thread.join();
+        workers_.clear();
     }
     wipe(key_, sizeof key_);
 }
@@ -202,7 +206,7 @@ bool EsphomeApi::start() {
     std::string k = key_read();
     { std::lock_guard<std::mutex> l(mu_); key_apply(k); }
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) { perror("esphome: socket"); return false; }
+    if (listen_fd_ < 0) { LOGW("esphome", "socket: %s", sl::log::err().c_str()); return false; }
     int one = 1;
     setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     sockaddr_in sa{};
@@ -284,18 +288,20 @@ void EsphomeApi::relist() {
 
 void EsphomeApi::accept_run() {
     while (run_.load()) {
-        pollfd p{listen_fd_, POLLIN, 0};
-        if (poll(&p, 1, 250) <= 0) continue;
+        pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
+        if (poll(p, 2, -1) <= 0 || !(p[0].revents & POLLIN)) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        // until the handshake (or a first plaintext message) a client has 10 s; then 90 s (Home Assistant pings
-        // every 20 s or so: a link silent for 90 s is gone).  See serve()
+        // until the handshake (or a first plaintext message) a client has 10 s; then 90 s for the rest of a message
+        // once it has begun, and between messages the device pings a quiet link (await_message).  See serve()
         timeval tv{10, 0};
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         timeval stv{10, 0};
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+        int sndbuf = 128 * 1024;   // the entity list and every state at once, with room to spare (send() never waits)
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof sndbuf);
         auto c = std::make_shared<Client>();
         c->fd = fd;
         c->since = sl::mono_ms();
@@ -317,7 +323,17 @@ void EsphomeApi::accept_run() {
             }
             clients_.push_back(c);
         }
-        std::thread([this, c] { serve(c); }).detach();
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        std::lock_guard<std::mutex> l(workers_mu_);
+        for (auto it = workers_.begin(); it != workers_.end();) {   // the ones that ended: joined
+            if (it->done->load()) {
+                it->thread.join();
+                it = workers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        workers_.push_back({std::thread([this, c, done] { serve(c); done->store(true); }), done});
     }
 }
 
@@ -418,16 +434,19 @@ void EsphomeApi::send(Client& c, unsigned type, const std::string& body) {
         NoiseBuffer b;
         noise_buffer_set_inout(b, reinterpret_cast<uint8_t*>(&ct[0]), pt.size(), ct.size());
         ok = noise_cipherstate_encrypt(c.tx, &b) == NOISE_ERROR_NONE &&
-             write_frame(c.fd, reinterpret_cast<const uint8_t*>(ct.data()), b.size);
+             write_frame(c.fd, reinterpret_cast<const uint8_t*>(ct.data()), b.size, true);
     } else {
         Pb h;
         h.b += '\0';
         h.varint(body.size());
         h.varint(type);
         h.b += body;
-        ok = write_full(c.fd, h.b.data(), h.b.size());
+        ok = write_full(c.fd, h.b.data(), h.b.size(), true);
     }
-    if (!ok) ::shutdown(c.fd, SHUT_RDWR);   // its reader cleans up
+    if (!ok) {
+        LOGW("esphome", "a client stopped reading: closing it");
+        ::shutdown(c.fd, SHUT_RDWR);   // its reader cleans up
+    }
 }
 
 std::string EsphomeApi::state_msg(const Entity& e, const State& s, unsigned* type) {
@@ -680,6 +699,24 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
     return true;
 }
 
+// Between messages: Home Assistant's client sends nothing on a quiet connection and counts on the device to ping it,
+// as ESPHome devices do.  So 60 s of silence gets a ping, and 30 s more without a byte (the answer, or anything) ends
+// the connection.  (Without the ping every connection was dropped after 90 s and Home Assistant reconnected: 2026-12-13)
+bool EsphomeApi::await_message(Client& c) {
+    for (int wait_ms : {60000, 30000}) {
+        pollfd p{c.fd, POLLIN, 0};
+        int r;
+        do r = poll(&p, 1, wait_ms);
+        while (r < 0 && errno == EINTR);
+        if (r != 0) return r > 0;
+        if (wait_ms == 60000) {
+            std::lock_guard<std::mutex> l(mu_);
+            send(c, PING_REQ, "");
+        }
+    }
+    return false;
+}
+
 void EsphomeApi::serve(const std::shared_ptr<Client>& cp) {
     Client& c = *cp;
     std::vector<uint8_t> buf(65536), pt(65536);
@@ -698,6 +735,7 @@ void EsphomeApi::serve(const std::shared_ptr<Client>& cp) {
     }
     if (ok) LOGI("esphome", "client connected (%s)", c.enc ? (c.keyed ? "encrypted" : "zero PSK, to set the key") : "plaintext");
     for (bool first = true; ok; first = false) {
+        if (!first && !await_message(c)) break;
         unsigned type;
         size_t len;
         const uint8_t* msg;
