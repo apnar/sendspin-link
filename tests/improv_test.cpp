@@ -40,7 +40,7 @@ struct Fake : BleIface {
 };
 
 // GATT handles (gatt_server.cpp: GAP 1-5, the service at 6): state 8 (CCCD 9), error 11 (12), RPC 14, result 16 (17)
-constexpr uint16_t H_ERROR = 11, H_RPC = 14, H_RESULT = 16, CCCD_ERROR = 12;
+constexpr uint16_t H_STATE = 8, H_ERROR = 11, H_RPC = 14, H_RESULT = 16, CCCD_ERROR = 12;
 
 std::string pdu(std::initializer_list<int> b) { std::string s; for (int v : b) s.push_back(static_cast<char>(v)); return s; }
 std::string req(GattServer& g, const std::string& p) {
@@ -62,8 +62,16 @@ std::string packet(int cmd, const std::vector<std::string>& strings) {
     p.push_back(static_cast<char>(sum));
     return p;
 }
+// Waits return as soon as the condition holds: generous limits cost a fast machine nothing, and a loaded one (CI's
+// two cores, the sanitizers) needs them
 void wait_for(const std::function<bool()>& f, int secs) {
-    for (int i = 0; i < secs * 10 && !f(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    for (int i = 0; i < secs * 30 && !f(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+// A switch asked (the join hook has been called): until Improv has finished it.  The state leaves "provisioning"
+// only once the worker has the result, and reading it takes Improv's lock, which the worker holds until it has let
+// go of the command: the next one is then not refused as "busy"
+void settled(GattServer& g) {
+    wait_for([&] { return req(g, read_req(H_STATE)) != pdu({0x0b, 0x03}); }, 5);
 }
 
 }  // namespace
@@ -117,7 +125,7 @@ int main() {
     im.on_connection(true);
     req(g, write_req(H_RPC, packet(4, {})));                                              // a scan, no press needed
     wait_for([&] { return scans.load() == 1; }, 5);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    wait_for([&] { return req(g, read_req(H_RESULT)).size() > 4; }, 5);
     CHECK(scans.load() == 1);
     CHECK(req(g, read_req(H_RESULT)).size() > 4);
     std::printf("-- an error told again each time\n");
@@ -164,8 +172,9 @@ int main() {
     im.on_connection(true);
     wait_for([&] { return im.ring() == 2; }, 3);
     CHECK(im.ring() == 2);                                                                // waits for the button
+    CHECK(req(g, read_req(H_STATE)) == pdu({0x0b, 0x01}));                                 // authorization required
     req(g, write_req(H_RPC, packet(4, {})));                                              // not authorized
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    wait_for([&] { return req(g, read_req(H_ERROR)) == pdu({0x0b, 0x04}); }, 5);
     CHECK(req(g, read_req(H_RESULT)) == pdu({0x0b}) + packet(4, {}));                      // an empty list
     CHECK(req(g, read_req(H_ERROR)) == pdu({0x0b, 0x04}));                                 // "not authorized"
     const int drops1 = ble.drops.load();
@@ -183,25 +192,32 @@ int main() {
     im.on_connection(true);
     wait_for([&] { return im.ring() == 2; }, 3);
     CHECK(im.authorize());
+    wait_for([&] { return req(g, read_req(H_STATE)) == pdu({0x0b, 0x02}); }, 3);
+    CHECK(req(g, read_req(H_STATE)) == pdu({0x0b, 0x02}));                                 // authorized (H_STATE right)
     const int scans0 = scans.load();
+    const std::string no_list = pdu({0x0b}) + packet(4, {});
     req(g, write_req(H_RPC, packet(4, {})));
     wait_for([&] { return scans.load() > scans0; }, 5);
     CHECK(scans.load() > scans0);
+    // until the list is answered (the command let go of): a switch sent while the scan runs is refused as busy
+    wait_for([&] { return req(g, read_req(H_RESULT)).size() > no_list.size(); }, 5);
+    const int joins0 = joins.load();                                                      // (before the write)
     req(g, write_req(H_RPC, packet(1, {"elsewhere", "password1"})));                       // fails: the press still holds
-    const int joins0 = joins.load();
     wait_for([&] { return joins.load() > joins0; }, 5);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    settled(g);
     CHECK(req(g, read_req(H_ERROR)) == pdu({0x0b, 0x03}));                                 // unable to connect
     req(g, write_req(H_RPC, packet(1, {"elsewhere", "password2"})));
     wait_for([&] { return joins.load() > joins0 + 1; }, 5);
+    settled(g);
     CHECK(joins.load() == joins0 + 2);                                                    // a second try, no second press
     std::printf("-- a press is good for three failed switches, not more\n");
     req(g, write_req(H_RPC, packet(1, {"elsewhere", "password3"})));
     wait_for([&] { return joins.load() > joins0 + 2; }, 5);
+    settled(g);
     CHECK(joins.load() == joins0 + 3);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
     req(g, write_req(H_RPC, packet(1, {"elsewhere", "password4"})));
-    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    wait_for([&] { return req(g, read_req(H_ERROR)) == pdu({0x0b, 0x04}); }, 5);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));   // (and no join comes after all)
     CHECK(joins.load() == joins0 + 3);
     CHECK(req(g, read_req(H_ERROR)) == pdu({0x0b, 0x04}));                                 // "not authorized"
     im.on_connection(false);

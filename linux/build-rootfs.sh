@@ -9,7 +9,7 @@
 # SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
 # only way in is the USB gadget's console (ttyGS0) on the tether host.
 set -e
-[ -n "$SSH_KEY" ] && [ -f "$SSH_KEY" ] || { echo "SSH_KEY=<public key file> is required" >&2; exit 2; }
+if [ -z "$SSH_KEY" ] || [ ! -f "$SSH_KEY" ]; then echo "SSH_KEY=<public key file> is required" >&2; exit 2; fi
 H=$(cd "$(dirname "$0")" && pwd)
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz

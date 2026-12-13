@@ -13,7 +13,7 @@ is() { [ "$1" = "$2" ]; echo $?; }
 
 # A fresh root: the old settings in network.conf, eth0 with a carrier, wlan0 present (the driver "loaded")
 ROOTS=""
-# shellcheck disable=SC2329  # (the EXIT trap calls it)
+# shellcheck disable=SC2317,SC2329  # (the EXIT trap calls it; 2317 is the older shellcheck's name for it)
 cleanup() { for root in $ROOTS; do rm -rf "$root"; done; }
 trap cleanup EXIT
 fresh() {
