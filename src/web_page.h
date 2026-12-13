@@ -137,14 +137,16 @@ a { color:var(--accent); }
       outputs. 80 Hz suits most speakers; small speakers want a higher one.</div></div></div>
     <div class="row sub-row"><label for="sub_level">Sub level</label>
       <div><input type="range" id="sub_level" name="sub_level" min="-12" max="12" step="1"> <span data-show="sub_level"></span> dB
-      <div class="help">Against the RCA outputs. Above 0 dB, loud bass can clip: prefer the sub's own gain.</div></div></div>
+      <div class="help">Against the RCA outputs, set on the DAC. Near full volume a level above 0 dB is partly
+      digital and loud bass can clip: prefer the sub's own gain.</div></div></div>
     <div class="row sub-row"><label for="sub_polarity">Sub polarity</label>
       <div><select id="sub_polarity" name="sub_polarity"><option value="normal">Normal</option><option value="inverted">Inverted</option></select>
       <div class="help">Try both from the listening spot: keep the one with more bass around the crossover.</div></div></div>
     <div class="row sub-row"><label for="mains_highpass">RCA high-pass</label>
       <div><select id="mains_highpass" name="mains_highpass"><option value="off">Off (full range)</option><option value="on">On, at the crossover</option></select>
       <div class="help">Takes the deep bass off the RCA outputs, so small speakers play louder and cleaner. The
-      headphones and the optical / coaxial outputs stay full range.</div></div></div>
+      headphones and the optical / coaxial outputs stay full range. Only while the sub out is on (with it off,
+      nothing would play the bass).</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
@@ -234,7 +236,7 @@ a { color:var(--accent); }
   <h2>Setup from a phone</h2>
   <p class="note">A Link without a network offers its setup over Bluetooth (Improv Wi-Fi): in the Home Assistant app,
   Settings, Devices &amp; services, Add device, pick the Link, then your Wi-Fi and its password. A Link that Home
-  Assistant has adopted, or that has a password here, waits 10 minutes without a network first, and then takes a
+  Assistant has adopted, that has a password here, or that has been on a network before, waits 10 minutes without a network first, and then takes a
   new network only after a press of its action button, made while the app asks for it. Bluetooth is off at all
   other times.</p>
   <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="improv-now">?</div></div></div>

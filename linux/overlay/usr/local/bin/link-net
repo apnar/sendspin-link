@@ -348,13 +348,23 @@ apply)
         else
             rm -f $C.prev
             [ "$(cat $CONFIRMED 2>/dev/null)" = "$end" ] && rm -f $CONFIRMED
+            [ "$(cat $REVERT_NOW 2>/dev/null)" = "$end" ] && rm -f $REVERT_NOW   # (reset took the trial away)
             echo "link-net: confirmed"
         fi
     ) < /dev/null >> /run/link-net.log 2>&1 &
     ;;
 reset)
-    # a trial running: confirmed first (its file is the one reset below; its revert must not bring a stale one back)
-    [ -f $PENDING ] && mv $PENDING $CONFIRMED 2> /dev/null
+    # a trial running is dropped, not kept: the reset starts from the settings before it (a phone's network on trial
+    # is not known to work), and its revert must not bring them back over the reset.  The trial is told to stop at
+    # once and does nothing more once PENDING is gone; done when it has removed REVERT_NOW
+    end=$(cat $PENDING 2>/dev/null)
+    if [ -n "$end" ] && mv $PENDING $REVERTING 2> /dev/null; then
+        [ -f $C.prev ] && mv $C.prev $C
+        echo "$end" > $REVERT_NOW
+        i=0; while [ $i -lt 20 ] && [ -e $REVERT_NOW ]; do sleep 0.5; i=$((i + 1)); done
+        rm -f $REVERTING $REVERT_NOW
+        echo "link-net: the network change on trial dropped"
+    fi
     if [ -f $C ]; then
         ( umask 077; sed -e '/^ADDRESS=/d' -e '/^GATEWAY=/d' -e '/^DNS=/d' -e '/^CONNECTION=/d' $C > $C.reset )
     else
@@ -405,7 +415,8 @@ online)
         fi
         sleep 0.5
     done
-    if [ "$IF" != wlan0 ]; then echo "fail the cable is in: the Link stays on Ethernet, and it has no address there"
+    if [ -z "$IF" ]; then echo "fail the trial ended first"
+    elif [ "$IF" != wlan0 ]; then echo "fail the cable is in: the Link stays on Ethernet, and it has no address there"
     else
         case "$seen" in
             *COMPLETED*) echo "fail joined, but no DHCP lease" ;;
@@ -465,6 +476,9 @@ wifi-test)
       while [ $i -lt 25 ]; do
           state=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
           case "$state" in COMPLETED) break ;; AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen="$seen $state" ;; esac
+          # set aside after failed attempts (a wrong key, a refusal): the answer, at once (as "online" below: the
+          # retries starve Bluetooth on the shared radio, and a phone setting the Link up would lose its link)
+          wpa_cli -p $T -i wlan0 list_networks 2>/dev/null | grep -q TEMP-DISABLED && break
           sleep 1; i=$((i + 1))
       done
       if [ "$state" = COMPLETED ]; then

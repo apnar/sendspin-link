@@ -1,5 +1,6 @@
 // The GATT server and Improv's packets, as a phone in Bluetooth range sends them: the input is a run of PDUs, each
-// a length byte and its bytes, through the Improv service's GattServer (its reads and writes reach Improv), then
+// a length and its bytes (one byte below 0x80; with its top bit set, its low 7 bits and the next byte: PDUs up to
+// the 517-byte MTU and past it), through the Improv service's GattServer (its reads and writes reach Improv), then
 // notifications of every characteristic; and the whole input as an Improv packet's strings
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     size_t i = 0;
     while (i < size) {
         size_t n = data[i++];
+        if ((n & 0x80) && i < size) n = (n & 0x7f) << 8 | data[i++];
         if (n > size - i) n = size - i;
         g.handle(data + i, n, &rsp);
         if (rsp.size() > g.mtu()) __builtin_trap();   // a response never exceeds the MTU

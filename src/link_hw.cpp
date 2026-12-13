@@ -8,6 +8,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,12 @@ void LinkHw::set_output_options(bool line_fixed, int line_level_pct, int max_pct
     apply_volume();
 }
 
+void LinkHw::set_bass(const BassConfig& c) {
+    bass_.store(static_cast<uint32_t>(c.sub) | static_cast<uint32_t>((c.level_db + 64) & 0x7f) << 2 |
+                (c.highpass_on() ? 1u << 9 : 0));
+    apply_volume();
+}
+
 void LinkHw::set_volume(uint8_t volume, bool muted) {
     volume_.store(volume > 100 ? 100 : volume);
     muted_.store(muted);
@@ -114,8 +121,22 @@ void LinkHw::apply_volume() {
     // AOUT1 and AOUT3: the line outputs (AOUT1 the RCA jacks, AOUT3's left channel the sub out), fixed at their
     // own level when set so (an amplifier after them sets the volume); AOUT2 the headphones
     long line = line_fixed_.load() ? aout_value(line_level_.load()) : player;
-    ctl_.set_int("CS42526 Volume Control AOUT1", {line});
-    ctl_.set_int("CS42526 Volume Control AOUT3", {line});
+    // the sub out (crossover.h): the pad of the filtered paths made up here, and the sub's level, in 0.5 dB steps up
+    // to the DAC's full scale (255); what AOUT3 cannot give goes to the crossover as a digital gain
+    const uint32_t b = bass_.load();
+    const int sub = static_cast<int>(b & 3), level = static_cast<int>(b >> 2 & 0x7f) - 64;
+    const bool hp = b >> 9 & 1;
+    constexpr long PAD = 2 * BassConfig::PAD_DB, FULL = 255;
+    long aout1 = line > 0 && hp ? std::min(FULL, line + PAD) : line;
+    long aout3 = line, trim = 0;
+    if (sub != BassConfig::OFF && line > 0) {
+        const long want = line + PAD + 2 * level;
+        aout3 = want > FULL ? FULL : want < 1 ? 1 : want;
+        trim = want > FULL ? want - FULL : 0;
+    }
+    ctl_.set_int("CS42526 Volume Control AOUT1", {aout1});
+    ctl_.set_int("CS42526 Volume Control AOUT3", {aout3});
+    if (on_sub_trim && sub_trim_.exchange(static_cast<int>(trim)) != trim) on_sub_trim(static_cast<int>(trim));
     ctl_.set_int("CS42526 Volume Control AOUT2", {headphones_ ? player : 0L});
 }
 

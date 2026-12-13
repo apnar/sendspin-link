@@ -725,6 +725,7 @@ int main(int argc, char** argv) {
                            [&](const uint8_t* d, size_t n, uint32_t t) { return alsa->write(d, n, t); },
                            [&] { alsa->clear(); }};
     player_listener.volume = [&hw](uint8_t v, bool m) { hw.set_volume(v, m); };
+    hw.on_sub_trim = [&alsa](int t) { alsa->set_sub_trim(t); };
 #else
     HostOutput host_out(static_cast<int64_t>(latency_ms * 1000), played);
     player_listener.out = {[&](uint32_t r, uint8_t c, uint8_t b) { return host_out.configure(r, c, b); },
@@ -1253,8 +1254,14 @@ int main(int argc, char** argv) {
         ih.online = [been_online] {
             if (access("/run/sendspin-link.improv-offline", F_OK) == 0 || !sl::lan_online()) return false;
             if (access(been_online.c_str(), F_OK) != 0) {
+                static bool told = false;
                 int fd = ::open(been_online.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
                 if (fd >= 0) { ::close(fd); fprintf(stderr, "improv: on a network: set up from now on (a phone needs the button)\n"); }
+                else if (!told) {
+                    // (userdata full or read-only: the Link stays open to any phone in an outage; said once)
+                    told = true;
+                    fprintf(stderr, "improv: could not mark the Link as having been online (%s)\n", strerror(errno));
+                }
             }
             return true;
         };
@@ -1299,7 +1306,7 @@ int main(int argc, char** argv) {
             if (net_iface() != "wlan0") {
                 std::string out = wifi_test_run(n);
                 fprintf(stderr, "wifi: test of the network a phone sent: %s\n", out.empty() ? "no answer" : out.c_str());
-                if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out; return false; }
+                if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out.rfind("fail ", 0) == 0 ? out.substr(5) : out; return false; }
             }
             const std::string tmp = netconf + ".phone";
             if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600)) {
@@ -1394,6 +1401,7 @@ int main(int argc, char** argv) {
                 bc.invert = cfg.sub_polarity == "inverted";
                 bc.mains_highpass = cfg.mains_highpass;
                 alsa->set_bass(bc);
+                hw.set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
 #endif
                 if (cap) { cap->set_threshold(cfg.signal_threshold); cap->set_absent_hold_ms(cfg.signal_hold * 1000u); }
             }

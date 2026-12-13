@@ -8,7 +8,7 @@
 //     OFFLINE_OOBE s: advertised, open to any phone;
 //   - set up and no network for OFFLINE_LOST s: advertised, but a network switch or scan needs a press of the action
 //     button while a phone is connected and the ring shows that it waits; the press is good for AUTH_SECS and one
-//     switch;
+//     switch; a failed switch renews it, PRESS_FAILS times at most and within PRESS_SECS of the press;
 //   - on a network (again): "provisioned" for PROVISIONED_SECS after a switch, a phone let go after ONLINE_SECS on
 //     the network, then the radio is switched off;
 //   - a set-up Link's link without authorization ends after WAIT_SECS with nothing from the phone, and after
@@ -41,7 +41,7 @@ struct WifiNet {
 struct ImprovHooks {
     std::function<bool()> enabled;           // the setting (improv=on)
     std::function<bool()> online;            // an IPv4 address on Ethernet or Wi-Fi with a carrier
-    std::function<bool()> set_up;            // adopted by Home Assistant, or a settings page password
+    std::function<bool()> set_up;            // adopted by Home Assistant, a settings page password, or ever online
     std::string name;                        // the Link's name, as Home Assistant shows it (fixed while running)
     // Blocking: networks in range, strongest first; false when none could be had
     std::function<bool(std::vector<WifiNet>*)> scan;
@@ -113,10 +113,13 @@ private:
     bool radio_ = false;
     int64_t auth_until_ = 0, provisioned_at_ = 0, wait_since_ = 0, heard_at_ = 0, settle_until_ = 0, ident_at_ = 0;
     int64_t on_ms_ = 0, held_on_ms_ = 0, radio_retry_ = 0, connected_at_ = 0, rx_at_ms_ = 0;
+    int64_t press_at_ = 0, radio_check_ = 0;
+    int press_fails_ = 0;
     std::string rx_, cmd_, result_;
     std::vector<std::string> last_scan_;
     int last_adv_st_ = 0;
 
     int OFFLINE_OOBE = 20, OFFLINE_LOST = 600, AUTH_SECS = 60, PROVISIONED_SECS = 60, ONLINE_SECS = 60,
         WAIT_SECS = 120, IDENT_SECS = 60, LINK_SECS = 600, HELD_SECS = 300;
+    static constexpr int PRESS_FAILS = 3, PRESS_SECS = 300, RADIO_CHECK_SECS = 30;
 };

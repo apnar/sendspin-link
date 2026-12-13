@@ -29,6 +29,8 @@ public:
     virtual bool advertise(const std::string& adv, const std::string& rsp) = 0;
     virtual void notify(int chr) = 0;
     virtual void drop() = 0;                        // end the link that is up, if any
+    // The radio on and answering (a cheap question to the controller); false: gone or hung, to be brought up again
+    virtual bool healthy() { return true; }
 };
 
 #ifdef __linux__
@@ -48,6 +50,7 @@ public:
     void off_if_left_on();
     void notify(int chr) override;
     void drop() override;
+    bool healthy() override;
 
 private:
     bool mgmt(uint16_t op, const void* param, size_t n, std::string* reply = nullptr);
@@ -65,10 +68,12 @@ private:
     std::atomic<bool> run_{false};
     std::atomic<bool> powered_{false};
     std::atomic<uint32_t> pending_{0};   // characteristics to notify (bit per index)
-    std::atomic<int> drop_fd_{-1};       // the link drop() ended (only that one is closed, not one after it)
-    // the link (the thread's own, but its address is read by drop() under link_mu_)
+    std::atomic<int64_t> drop_gen_{-1};  // the link drop() ended (only that one is closed, not one after it)
+    // the link (the thread's own, but its address is read by drop() under link_mu_); link_gen_ counts the links, so
+    // a link that came after the one drop() meant is told apart even with the same descriptor number
     std::mutex link_mu_;
     int conn_fd_ = -1;
+    int64_t link_gen_ = 0;
     uint8_t peer_[7] = {};               // address, then its type (BDADDR_LE_*)
 };
 #endif

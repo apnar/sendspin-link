@@ -52,7 +52,7 @@ from either side shows on the other at once.
 | Sub crossover | number 40-200 Hz | `sub_crossover` |
 | Sub level | number -12 to 12 dB | `sub_level` |
 | Sub polarity | select: Normal, Inverted | `sub_polarity` |
-| RCA high-pass at the crossover | switch | `mains_highpass` |
+| RCA high-pass at the crossover | switch (acts only while the sub out is on) | `mains_highpass` |
 | Line-in streaming | switch (restarts the player) | `line_in` |
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | Silence before stopped | number 1-600 s | `signal_hold` |

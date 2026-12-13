@@ -4,13 +4,17 @@
 # Needs the kernel's kexec and a static aarch64 kexec (/data/sendspin-linux/mainline/kexec).  Exits 1
 # if either is missing or the image is not one of ours; the caller then reboots the ordinary way.
 KEXEC=/data/sendspin-linux/mainline/kexec
-[ -e /sys/kernel/kexec_loaded ] && [ -x $KEXEC ] || exit 1
 P=$(grep -l '^PARTNAME=swdl$' /sys/class/block/*/uevent 2>/dev/null | head -1)
 [ -n "$P" ] || exit 1
 DEV=/dev/$(basename "$(dirname "$P")")
+[ "$(head -c 8 "$DEV")" = "ANDROID!" ] || exit 1
+# the image's own kernel arguments (boot header offset 64, 512 bytes)
+image_args() { dd if="$DEV" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+# "link-kexec-load args": print them (link-boot keeps the running image's in /run/link-image-args)
+[ "${1:-}" = args ] && { image_args; echo; exit 0; }
+[ -e /sys/kernel/kexec_loaded ] && [ -x $KEXEC ] || exit 1
 W=/run/kexec; rm -rf $W; mkdir -p $W
 u32() { od -An -tu4 -j "$1" -N4 "$DEV" | tr -d ' '; }
-[ "$(head -c 8 "$DEV")" = "ANDROID!" ] || exit 1
 ksz=$(u32 8); rsz=$(u32 16); page=$(u32 36)
 [ "$page" -ge 2048 ] 2>/dev/null || exit 1
 kpages=$(( (ksz + page - 1) / page ))
@@ -22,22 +26,28 @@ dd if="$DEV" bs="$page" skip=$((1 + kpages)) count=$(( (rsz + page - 1) / page )
     | head -c "$rsz" > $W/initramfs.cpio.gz
 [ "$(od -An -tx4 -j 56 -N4 $W/Image | tr -d ' ')" = "644d5241" ] || { echo "link-kexec-load: no arm64 Image in swdl" >&2; exit 1; }
 cp $KEXEC $W/kexec       # /data is unmounted before the jump: link-down runs this copy
-# The command line: lk's own arguments from the running one, plus the image's (boot header offset 64, 512
-# bytes) in place of whatever the running image put there, so a new image's options take effect on a
-# software reboot too.  A running token is dropped when the image has it exactly or (console= aside, of which
-# there are several) has the same key; crashkernel= and the panic options are dropped as well, so arguments an
-# older image added don't outlive it.
-new=$(dd if="$DEV" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000')
+# The command line: lk's own arguments from the running one, plus the new image's in place of the running image's.
+# The running image's are known exactly when link-boot kept them (/run/link-image-args): those tokens are dropped,
+# and nothing else.  Else a running token is dropped when the new image has it exactly or (console= aside, of which
+# there are several) has the same key.  crashkernel= and the panic options go in either case, so arguments an older
+# image added don't outlive it.
+new=$(image_args)
+old=
+[ -s /run/link-image-args ] && old=$(cat /run/link-image-args)
 set -f
 keep=
 for t in $(cat /proc/cmdline); do
     k=${t%%=*}
-    case " $new " in *" $t "*) continue ;; esac
-    case "$k" in
-        console) ;;
-        crashkernel|panic|panic_on_oops|softlockup_panic|link.crashstay) continue ;;
-        *) case " $new " in *" $k="*|*" $k "*) continue ;; esac ;;
-    esac
+    case "$k" in crashkernel|panic|panic_on_oops|softlockup_panic|link.crashstay) continue ;; esac
+    if [ -n "$old" ]; then
+        case " $old " in *" $t "*) continue ;; esac
+    else
+        case " $new " in *" $t "*) continue ;; esac
+        case "$k" in
+            console) ;;
+            *) case " $new " in *" $k="*|*" $k "*) continue ;; esac ;;
+        esac
+    fi
     keep="$keep $t"
 done
 set +f

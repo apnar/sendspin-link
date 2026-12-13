@@ -19,9 +19,12 @@
 //            the ring's own order, clockwise from 7 (link_hw.cpp RING).
 #pragma once
 
+#include "crossover.h"
+
 #include "alsa_ctl.h"
 
 #include <atomic>
+#include <functional>
 #include <chrono>
 #include <cstdint>
 #include <thread>
@@ -41,6 +44,11 @@ public:
     // Settings (main loop): the RCA outputs at a fixed level (percent of the calibrated 100 %) instead of the
     // player's volume; the player's 100 % played at max_pct (the headphones follow it, never fixed)
     void set_output_options(bool line_fixed, int line_level_pct, int max_pct);
+    // The sub out (crossover.h): its level on AOUT3's volume, and the 3 dB the crossover pads its filtered paths by
+    // made up on AOUT1 (the high-pass on) and AOUT3 (the sub on).  on_sub_trim (set once, before the first call)
+    // hears the sub's gain AOUT3 could not give, in 0.5 dB steps, for the crossover to give digitally.
+    void set_bass(const BassConfig& c);
+    std::function<void(int)> on_sub_trim;
 
     // Main loop: the plug detects once a second; true when the input changed
     void set_input_mode(InputMode m) { mode_ = m; next_poll_ = {}; }
@@ -90,6 +98,8 @@ private:
     std::atomic<bool> muted_{false};
     std::atomic<bool> line_fixed_{false};
     std::atomic<int> line_level_{100}, max_volume_{100};
+    std::atomic<uint32_t> bass_{0};      // sub mode | (level + 64) << 2 | high-pass on << 9
+    std::atomic<int> sub_trim_{-1};      // the last trim told
     bool headphones_ = false;
     bool coax_first_ = false;
     bool led_volume_ = true;

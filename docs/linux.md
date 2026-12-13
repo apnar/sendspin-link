@@ -76,14 +76,16 @@ busybox's `watchdog`: a reset there would boot stock Fire OS, so a hung daemon m
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
 `link-down` stops the daemon, darkens the LEDs, loads the boot image from `swdl` (`link-kexec-load`: the kernel and
-initramfs and the image's own command-line arguments, alongside lk's from the running command line, on the
-running device tree), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
+initramfs and the image's own command-line arguments in place of the running image's, which `link-boot` keeps
+in `/run/link-image-args`, with lk's from the running command line, on the running device tree: an argument a
+new image drops is gone after a software reboot too), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
 hardware reset would boot stock Fire OS (the tether is needed only after a power cut). `reboot -f` takes the kexec
 path directly. If kexec cannot load, the ordinary reset follows.
 
 **Recovery**: holding the action button for 10 s (the ring fills from 3 s, the button blinks amber; three green
-flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial; host name, time servers
-and the Wi-Fi network kept) and clears the settings page's password. For a Link its network settings stranded.
+flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial, and a change on trial is
+dropped first, the reset starting from the settings before it; host name, time servers and the Wi-Fi network
+kept) and clears the settings page's password. For a Link its network settings stranded.
 
 ## Settings
 

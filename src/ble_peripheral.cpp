@@ -197,6 +197,20 @@ void BlePeripheral::off_if_left_on() {
     if (mgmt(OP_SET_POWERED, &off, 1)) std::fprintf(stderr, "bluetooth: off (a daemon before this one left it on)\n");
 }
 
+bool BlePeripheral::healthy() {
+    std::lock_guard<std::mutex> l(mgmt_mu_);
+    if (!powered_.load()) return true;   // (off: nothing to ask)
+    std::string info;
+    // Read Controller Info: current settings at 13, bit 0 powered.  No controller, no answer, or off behind our back
+    const bool ok = have_controller() && mgmt(OP_READ_INFO, nullptr, 0, &info) && info.size() >= 17 &&
+                    (static_cast<uint8_t>(info[13]) & 1);
+    if (!ok) {
+        powered_.store(false);           // up() configures it from the start
+        std::fprintf(stderr, "bluetooth: the controller %s\n", have_controller() ? "stopped answering" : "is gone");
+    }
+    return ok;
+}
+
 // mgmt_mu_ held: the management socket, once
 bool BlePeripheral::open_mgmt() {
     if (mgmt_fd_ >= 0) return true;
@@ -246,19 +260,19 @@ void BlePeripheral::notify(int chr) {
 
 void BlePeripheral::drop() {
     uint8_t peer[7];
-    int fd;
+    int64_t gen;
     {
         std::lock_guard<std::mutex> l(link_mu_);
-        fd = conn_fd_;
+        if (conn_fd_ < 0) return;
+        gen = link_gen_;
         std::memcpy(peer, peer_, sizeof peer);
     }
-    if (fd < 0) return;
     // the link itself, at once (closing the channel alone leaves it to the kernel's idle timeout); and our end
     {
         std::lock_guard<std::mutex> l(mgmt_mu_);
         mgmt(OP_DISCONNECT, peer, sizeof peer);
     }
-    drop_fd_.store(fd);
+    drop_gen_.store(gen);
     uint64_t one = 1;
     if (wake_fd_ >= 0 && ::write(wake_fd_, &one, sizeof one) < 0) {}
 }
@@ -277,6 +291,9 @@ void BlePeripheral::close_link() {
 void BlePeripheral::run() {
     uint8_t buf[1024];
     std::string rsp;
+    // logged once a link: a peer in range must not fill the log on userdata by repeating a request
+    bool mtu_told = false;
+    uint32_t unsubscribed_told = 0;
     while (run_.load()) {
         int conn;
         { std::lock_guard<std::mutex> l(link_mu_); conn = conn_fd_; }
@@ -286,9 +303,9 @@ void BlePeripheral::run() {
             uint64_t v;
             if (::read(wake_fd_, &v, sizeof v) < 0) {}
             // the link drop() meant, if it is still the one up (a phone that came after it stays)
-            if (const int d = drop_fd_.exchange(-1); d >= 0) {
+            if (const int64_t g = drop_gen_.exchange(-1); g >= 0) {
                 bool same;
-                { std::lock_guard<std::mutex> l(link_mu_); same = conn_fd_ == d; }
+                { std::lock_guard<std::mutex> l(link_mu_); same = conn_fd_ >= 0 && link_gen_ == g; }
                 if (same) close_link();
             }
         }
@@ -304,6 +321,7 @@ void BlePeripheral::run() {
                 taken = conn_fd_ < 0;
                 if (taken) {
                     conn_fd_ = fd;
+                    link_gen_++;
                     std::memcpy(peer_, sa.bdaddr, 6);
                     peer_[6] = sa.bdaddr_type;
                 }
@@ -311,6 +329,8 @@ void BlePeripheral::run() {
             if (!taken) { ::close(fd); continue; }     // one phone at a time
             gatt_.reset();
             pending_.store(0);
+            mtu_told = false;
+            unsubscribed_told = 0;
             if (on_connection) on_connection(true);
         }
         { std::lock_guard<std::mutex> l(link_mu_); conn = conn_fd_; }
@@ -318,7 +338,10 @@ void BlePeripheral::run() {
             ssize_t n = ::read(conn, buf, sizeof buf);
             if (n <= 0) { close_link(); continue; }
             if (on_heard) on_heard();
-            if (n >= 3 && buf[0] == 0x02) std::fprintf(stderr, "bluetooth: the phone asks for an MTU of %u\n", buf[1] | buf[2] << 8);
+            if (n >= 3 && buf[0] == 0x02 && !mtu_told) {
+                mtu_told = true;
+                std::fprintf(stderr, "bluetooth: the phone asks for an MTU of %u\n", buf[1] | buf[2] << 8);
+            }
             gatt_.handle(buf, static_cast<size_t>(n), &rsp);
             if (!rsp.empty() && ::write(conn, rsp.data(), rsp.size()) < 0) {}
         }
@@ -328,7 +351,9 @@ void BlePeripheral::run() {
                 if (!(bits & (1u << c))) continue;
                 std::string n = gatt_.notification(c);
                 if (n.empty()) {
-                    std::fprintf(stderr, "bluetooth: characteristic %d changed, the phone has not subscribed to it\n", c);
+                    if (!(unsubscribed_told & (1u << c)))
+                        std::fprintf(stderr, "bluetooth: characteristic %d changed, the phone has not subscribed to it\n", c);
+                    unsubscribed_told |= 1u << c;
                     continue;
                 }
                 if (n.size() >= gatt_.mtu()) std::fprintf(stderr, "bluetooth: a notification cut at the MTU (%u)\n", gatt_.mtu());

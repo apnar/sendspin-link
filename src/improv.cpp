@@ -219,8 +219,9 @@ void Improv::on_connection(bool up) {
     rx_.clear();
     ended_ = false;
     if (up) connected_at_ = now;
-    // a result is the phone's that asked for it: the next one does not read the last network list or address
-    if (up && !joining_ && !provisioned_) result_.clear();
+    // a result is the phone's that asked for it: the next one does not read the last network list or address (one
+    // that dropped during a switch and comes back is to hear how it ends)
+    if (up && !joining_) result_.clear();
     wait_since_ = 0;
     heard_at_ = now;
     if (up && !joining_) err_ = E_NONE;
@@ -301,6 +302,8 @@ bool Improv::authorize() {
     // ring showing that wait; never a press with no phone there, which is the music's
     if (!waits_) return false;
     auth_until_ = now + AUTH_SECS;
+    press_at_ = now;
+    press_fails_ = 0;
     on_ms_ = 0;
     show(now);
     std::fprintf(stderr, "improv: authorized for %d s\n", AUTH_SECS);
@@ -357,11 +360,16 @@ void Improv::worker() {
                         ssid = t;
                     }
                 }
+                const int64_t call_at = mono_ms();
                 l.unlock();
                 bool ok = a.kind == A_SCAN ? (h_.scan && h_.scan(&nets)) : (h_.join && h_.join(ssid, a.pass, &url, &why));
                 std::fill(a.pass.begin(), a.pass.end(), '\0');
                 l.lock();
                 now = mono();
+                // the time the switch or scan took is not time on a network for the timers below (the time before
+                // it is): a switch that took longer than ONLINE_SECS would end the link on this same pass, before
+                // the phone hears how it went
+                tick += mono_ms() - call_at;
                 if (a.kind == A_JOIN) {
                     joining_ = false;
                     if (ok) {
@@ -376,8 +384,17 @@ void Improv::worker() {
                     } else {
                         std::fprintf(stderr, "improv: the network switch failed (%s)\n", why.c_str());
                         set_error(E_UNABLE_TO_CONNECT);
-                        // another try needs no second press (Improv: the authorization timeout restarts)
-                        if (mode_ == M_LOST && auth_until_) auth_until_ = now + AUTH_SECS;
+                        // another try needs no second press (Improv: the authorization timeout restarts), but one
+                        // press is good for PRESS_FAILS failures within PRESS_SECS: whoever holds the link after
+                        // the owner's phone cannot keep the Link switching networks on it for good
+                        if (mode_ == M_LOST && auth_until_) {
+                            if (++press_fails_ >= PRESS_FAILS || now >= press_at_ + PRESS_SECS) {
+                                auth_until_ = 0;
+                                std::fprintf(stderr, "improv: %d failed switches on one press: another press needed\n", press_fails_);
+                            } else {
+                                auth_until_ = std::min(now + AUTH_SECS, press_at_ + PRESS_SECS);
+                            }
+                        }
                         on_ms_ = 0;
                         settle_until_ = now + SETTLE_SECS;
                         show(now);
@@ -456,6 +473,20 @@ void Improv::worker() {
                 radio_ = ok;
                 if (!ok) { radio_retry_ = now + 60; want = M_OFF; }
                 else last_adv_st_ = -1;   // (again after a failure: advertised below even if the mode is the same)
+            }
+        }
+        // the controller, now and then while the radio is meant to be on: one that went away or hung is noticed
+        // even when nothing is to be advertised (the setup would be shown offered with a dead radio)
+        if (radio_ && ble_ && now >= radio_check_) {
+            radio_check_ = now + RADIO_CHECK_SECS;
+            l.unlock();
+            const bool ok = ble_->healthy();
+            l.lock();
+            if (!ok && radio_) {
+                std::fprintf(stderr, "improv: Bluetooth stopped answering: bringing it up again\n");
+                radio_ = false;
+                radio_retry_ = now + 10;
+                last_adv_st_ = -1;
             }
         }
         if (want != mode_) {

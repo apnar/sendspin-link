@@ -22,13 +22,21 @@ int failures = 0;
         else std::printf("ok   %s\n", #c);                                        \
     } while (0)
 
+int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 struct Fake : BleIface {
     std::atomic<int> notified[8] = {}, drops{0}, ups{0};
+    std::atomic<int64_t> result_at{0}, drop_at{0};
     bool up() override { ups++; return true; }
     void down() override {}
     bool advertise(const std::string&, const std::string&) override { return true; }
-    void notify(int c) override { if (c >= 0 && c < 8) notified[c]++; }
-    void drop() override { drops++; }
+    void notify(int c) override {
+        if (c >= 0 && c < 8) notified[c]++;
+        if (c == 3) result_at = now_ms();   // the result (improv.cpp: C_RESULT)
+    }
+    void drop() override { drops++; drop_at = now_ms(); }
 };
 
 // GATT handles (gatt_server.cpp: GAP 1-5, the service at 6): state 8 (CCCD 9), error 11 (12), RPC 14, result 16 (17)
@@ -64,6 +72,7 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // in order with Improv's own lines (stderr)
     std::atomic<bool> online{false}, set_up{false};
     std::atomic<int> joins{0}, scans{0};
+    std::atomic<bool> slow_ok{false};   // the next join takes 4 s (longer than "online" below) and works
     ImprovHooks h;
     h.enabled = [] { return true; };
     h.online = [&] { return online.load(); };
@@ -71,8 +80,13 @@ int main() {
     h.name = "Echo Link";
     h.version = "test";
     h.scan = [&](std::vector<WifiNet>* n) { scans++; n->push_back({"home", -50, true}); return true; };
-    h.join = [&](const std::string&, const std::string&, std::string*, std::string* why) {
+    h.join = [&](const std::string&, const std::string&, std::string* url, std::string* why) {
         joins++;
+        if (slow_ok.exchange(false)) {
+            std::this_thread::sleep_for(std::chrono::seconds(4));
+            *url = "http://192.0.2.10/";
+            return true;
+        }
         *why = "test";
         return false;
     };
@@ -181,6 +195,31 @@ int main() {
     req(g, write_req(H_RPC, packet(1, {"elsewhere", "password2"})));
     wait_for([&] { return joins.load() > joins0 + 1; }, 5);
     CHECK(joins.load() == joins0 + 2);                                                    // a second try, no second press
+    std::printf("-- a press is good for three failed switches, not more\n");
+    req(g, write_req(H_RPC, packet(1, {"elsewhere", "password3"})));
+    wait_for([&] { return joins.load() > joins0 + 2; }, 5);
+    CHECK(joins.load() == joins0 + 3);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    req(g, write_req(H_RPC, packet(1, {"elsewhere", "password4"})));
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    CHECK(joins.load() == joins0 + 3);
+    CHECK(req(g, read_req(H_ERROR)) == pdu({0x0b, 0x04}));                                 // "not authorized"
+    im.on_connection(false);
+
+    std::printf("-- a slow switch while the old network is back: the phone hears the result before it is let go\n");
+    im.on_connection(true);
+    wait_for([&] { return im.ring() == 2; }, 3);
+    CHECK(im.authorize());
+    online.store(true);
+    slow_ok.store(true);
+    ble.result_at = 0;
+    const int drops2 = ble.drops.load();
+    req(g, write_req(H_RPC, packet(1, {"newnet", "password5"})));
+    wait_for([&] { return ble.result_at.load() != 0; }, 8);
+    wait_for([&] { return ble.drops.load() > drops2; }, 8);
+    std::printf("     let go %lld ms after the result\n", static_cast<long long>(ble.drop_at.load() - ble.result_at.load()));
+    CHECK(ble.result_at.load() != 0);
+    CHECK(ble.drops.load() > drops2 && ble.drop_at.load() - ble.result_at.load() >= 1500);
     im.on_connection(false);
 
     im.stop();

@@ -65,7 +65,7 @@ network is taken. Either way the Link uses DHCP on the new network: a static add
 can be set again on the settings page.
 
 A failed try keeps the press good for another minute, so a mistyped password can be typed again without a second
-press.
+press; after three failed tries, or five minutes after the press, it takes another press.
 
 Until the press, a connected phone gets the Link's name and device information (the software, its version, the
 model) and can make it identify itself (once a minute), nothing else: not even the list of networks. A phone
@@ -117,9 +117,11 @@ worked, back on the old settings if not. Close the flow and start again from **A
   `link-net` as the settings page's does: a test join beside the active interface (skipped when that is Wi-Fi),
   then a trial (`link-net apply`), confirmed only once `link-net online` sees an address on the interface in use,
   else taken back at once (`link-net revert`). One network change runs at a time: the page's save, confirm and
-  test wait for a phone's setup, and the other way round.
+  test are refused while a phone's setup changes the network ("try again in a few minutes"), and the other way
+  round.
 - **A Link that stops**: the daemon switches the radio off at its start if one before it left it on (a crash), and
-  brings the controller up again if it goes away while the setup is offered.
+  brings the controller up again if it goes away or stops answering while the setup is offered (it asks the
+  controller every 30 s).
 - **Advertising**: flags, the Improv service UUID and its service data (state, capabilities) fill the 31 bytes;
   the name is in the scan response, which passive scanners (most Bluetooth proxies) do not ask for, hence the
   address in Home Assistant's list.

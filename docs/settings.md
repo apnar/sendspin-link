@@ -37,8 +37,11 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   always follow the volume and are silent while nothing is plugged in; optical and coax always carry the stream
   unattenuated. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
   4th-order Linkwitz-Riley, Amazon's choice too), full range (mono), or off; its level (±12 dB against the RCA
-  outputs) and polarity; and optionally a matching high-pass on the RCA outputs, for small speakers with a sub.
-  The sub follows the RCA outputs' volume (fixed or variable); headphones and S/PDIF stay full range.
+  outputs) and polarity; and optionally a matching high-pass on the RCA outputs, for small speakers with a sub
+  (only while the sub out is on). The sub follows the RCA outputs' volume (fixed or variable); headphones and
+  S/PDIF stay full range. The filtered paths are 3 dB down in the samples, made up on the DAC (a filter raises
+  some peaks, and the samples clip before the DAC's volume), and the sub level is the DAC's too; only a level
+  above 0 dB near full volume is partly digital and can clip on loud bass.
 - **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
   brightness; whether a volume change shows on the ring. Whatever the button does, holding it 10 s is the
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
