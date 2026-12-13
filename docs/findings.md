@@ -74,6 +74,20 @@ Details in [kernel.md](kernel.md). What cost time:
   after the `flock` process ends).
 - userdata had never been checked (Fire OS never had to): the first e2fsck forced a full check after 29 mounts and
   fixed inode-bitmap padding.
+- **GNU awk vs busybox awk**: `printf "%c", 195` is the byte 0xC3 in busybox awk, but in GNU awk with a UTF-8
+  locale it is the character U+00C3, two bytes. link-net's scan parser runs its awk in the C locale, so a PC (its
+  tests) and the Link agree.
+
+## Found in the refactoring (2026-12-13)
+
+- **Home Assistant reconnected every 90 s.** Its ESPHome client sends nothing on a quiet connection and counts on
+  the device to ping it (ESPHome devices do); the daemon only waited, and closed a link silent for 90 s. Home
+  Assistant dialled again at once, so nothing looked wrong apart from the log: 2900 reconnects. The API now pings
+  after 60 s of silence and closes only after 30 s more without a byte.
+- **The headphone output unmuted for a moment at every start.** The jack's switch was read before its input device
+  was opened, and a missing switch counts as plugged. The plug switches now open with the mixer's routing.
+- **Home Assistant's timezone was applied on the API's thread** (`setenv`, which is not thread-safe, while the log
+  reads the zone from every thread). It now waits for the main loop.
 
 ## Bluetooth
 

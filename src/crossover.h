@@ -14,7 +14,7 @@
 // Headroom: a filter raises the peaks of some signals above the input's (a high-pass on a loud, bass-heavy master
 // by 2-3 dB, the low-pass's overshoot on a sharp bass note by about 1 dB), and the samples are clipped at full scale
 // before the DAC's volume.  So both filtered paths are 3 dB down here (PAD_DB), and the DAC makes it up: the
-// player's 100 % is 3 dB below the DAC's full scale, so there is room for it (link_hw.cpp, apply_volume).  The sub
+// player's 100 % is 3 dB below the DAC's full scale, so there is room for it (dac_volume.h).  The sub
 // level is the DAC's too, as far as AOUT3 can go; what it cannot (a high level near full volume) comes back here as
 // a digital gain (set_trim), and only that can still clip.
 //
@@ -30,7 +30,7 @@ struct BassConfig {
     enum Sub : uint8_t { OFF, LOWPASS, FULL };
     Sub sub = LOWPASS;
     int crossover_hz = 80;   // 40..200
-    int level_db = 0;        // -12..+12, the sub against the mains (AOUT3's volume, link_hw.cpp; set_trim beyond)
+    int level_db = 0;        // -12..+12, the sub against the mains (AOUT3's volume, dac_volume.h; set_trim beyond)
     bool invert = false;     // the sub's polarity
     bool mains_highpass = false;
     bool operator==(const BassConfig& o) const {
@@ -87,7 +87,7 @@ class Crossover {
 public:
     // From any thread; the audio thread picks them up at its next block
     void set(const BassConfig& c) { packed_.store(pack(c)); }
-    // The sub's digital gain beyond the pad, in 0.5 dB steps: what AOUT3's volume could not give (link_hw.cpp)
+    // The sub's digital gain beyond the pad, in 0.5 dB steps: what AOUT3's volume could not give (dac_volume.h)
     void set_trim(int halfdb) { trim_.store(halfdb < 0 ? 0 : halfdb > 60 ? 60 : halfdb); }
 
     // The audio thread: before each block, with the stream's rate

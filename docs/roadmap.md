@@ -97,5 +97,5 @@ from several projects. Each phase keeps behaviour identical and is tested before
 | 3 | `main()` broken up: an `App` with `ha_bridge`, `web_handlers`, `net_control`, `system_info`, `setup_hooks`; the main loop's statics become members; a platform interface for most `SL_LINK_HW` blocks | done (main.cpp 1647 lines to 24; `SL_LINK_HW` blocks from 29 to 5) |
 | 4 | Module hygiene: `LinkHw` split (mixer, inputs, LEDs, controls), WPA key derivation in its own file with test vectors, ESPHome clients joinable with per-client send queues, one stop signal for the poll loops, one error-string convention | done; Bluetooth management commands cannot be tagged (the protocol has no request id): the drain before each command stays |
 | 6 | Scripts: `link-net`'s failure-reason mapping and `wpa_cli` calls factored, a `status` command, a host test harness, shellcheck | done |
-| 7 | Comments and docs: dated history out of code comments into `findings.md`, `daemon.md` for the new layout | open |
+| 7 | Comments and docs: dated history out of code comments into `findings.md`, `daemon.md` for the new layout | done |
 | 8 | Hardware retest on the Link (boot, playback, line-in, knob, button, lights, entities against the snapshot, settings page, network trial, phone setup, 10-second reset) | open |

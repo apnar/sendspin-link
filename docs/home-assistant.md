@@ -83,7 +83,7 @@ Left out on purpose:
   The *Input signal* sensor is there for automations that want to decide themselves.
 
 Entity keys are fixed (Home Assistant keeps an entity by its key): a new entity takes a new key, a removed one's key
-is never reused (`main.cpp`, `HK_*`).
+is never reused (`ha_keys.h`, `HK_*`).
 
 ## Encryption
 

@@ -701,7 +701,7 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
 
 // Between messages: Home Assistant's client sends nothing on a quiet connection and counts on the device to ping it,
 // as ESPHome devices do.  So 60 s of silence gets a ping, and 30 s more without a byte (the answer, or anything) ends
-// the connection.  (Without the ping every connection was dropped after 90 s and Home Assistant reconnected: 2026-12-13)
+// the connection.  (Without the ping every connection was dropped after 90 s: docs/findings.md)
 bool EsphomeApi::await_message(Client& c) {
     for (int wait_ms : {60000, 30000}) {
         pollfd p{c.fd, POLLIN, 0};

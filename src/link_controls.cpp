@@ -75,7 +75,7 @@ void LinkControls::run() {
                 LOGD("controls", "%s type %u code %u value %d",
                                            k ? "button" : "knob", e.type, e.code, e.value);
                 // REL_X, one event per step of a smooth knob (no detents); the driver's +1 is counter-clockwise, and
-                // clockwise is volume up (2026-12-09)
+                // clockwise is volume up
                 if (k == 0 && e.type == EV_REL && (e.code == REL_X || e.code == REL_Y)) knob_ -= e.value;
                 // the button: a press counts at release, if short; a hold goes to take_long_hold (the recovery)
                 if (k == 1 && e.type == EV_KEY && e.value == 1) {

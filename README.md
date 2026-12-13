@@ -191,8 +191,8 @@ Not from this project:
   stock Fire OS, because the BROM step did not happen. Unplug both cables and start again.
 
 Nothing shows (yet) that the Link is muted, has no network outside the setup, or has no Music Assistant connected:
-the settings page and Home Assistant show those. The patterns are drawn in `src/link_hw.cpp`; the LED layout is in
-[docs/hardware.md](docs/hardware.md#leds).
+the settings page and Home Assistant show those. The patterns are drawn in `src/led_frames.cpp` (and tested
+against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#leds).
 
 ## Installing
 
@@ -235,26 +235,31 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 # the fuzzers and the C++ tests, with clang's sanitizers
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-fuzz
-build-fuzz/fuzz/improv_test && build-fuzz/fuzz/crossover_test && fuzz/run.sh gatt 300 4
+ctest --test-dir build-fuzz && fuzz/run.sh gatt 300 4
+tests/host-snapshots.sh && tests/link-net/run.sh
 ```
 
 The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, the
-Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`; tests with sanitizers cover
-Improv's rules (`improv_test`, with a stand-in radio) and the sub out's crossover (`crossover_test`); and the daemon
-has a clang-tidy configuration: [docs/daemon.md](docs/daemon.md#checks).
+Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover
+Improv's rules, the sub out's crossover, the DAC's volumes, the LED animations, the WPA2 key derivation and the
+settings page against the settings' table. Snapshot tests hold what Home Assistant and the settings page see.
+`link-net` runs its trial logic against stub tools. clang-tidy, shellcheck and ruff are clean, and CI runs all of
+it on every push: [docs/daemon.md](docs/daemon.md#checks).
 
 ## Repository layout
 
 ```
-src/                    sendspin-link: main.cpp, alsa_output, alsa_capture, alsa_ctl (mixer), link_hw (routing,
-                        volume, inputs, LEDs, knob/button/plugs), settings (the settings files), web_ui +
-                        web_page.h (the settings page), esphome_api (Home Assistant), mdns_responder,
-                        crossover.h (the sub out's bass management), improv + gatt_server + ble_peripheral
-                        (the setup from a phone over Bluetooth), latency_probe (-L), host_audio.h (PC stand-ins)
+src/                    sendspin-link: app (the parts and the main loop), settings + settings_schema (each
+                        setting once), ha_bridge (Home Assistant's entities), net_control (link-net),
+                        clock_sync, alsa_output + crossover.h (the sub out), alsa_capture, link_hw + link_leds +
+                        led_frames + link_controls (the Link's hardware), web_ui + web_page.h (the settings
+                        page), esphome_api, mdns_responder, improv + gatt_server + ble_peripheral (the setup
+                        from a phone), util/ (shared helpers), host_audio.h (PC stand-ins):
+                        docs/daemon.md#source-layout
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
-                        mkboot.py (the swdl image), kexec-into.sh (test a kernel without rebooting), tools/
+                        mkboot.py (the swdl image), dev/ (porting tools: kexec-into.sh, register tools)
 linux/build-rootfs.sh   builds the Alpine root
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-bt (the
                         Bluetooth driver), link-alive (restarts a hung daemon), link-kexec-load, the reboot
@@ -263,10 +268,13 @@ boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
-tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), improv_test.cpp (the phone
-                        setup's rules), crossover_test.cpp (the sub out's filters and headroom)
+tools/shellcheck.sh     shellcheck over every script (CI)
+tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), the C++ unit tests (ctest),
+                        snapshots/ + snapshot.py (what Home Assistant and the page see), link-net/ (link-net
+                        against stub tools)
 fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, Bluetooth GATT), seeds,
-                        run.sh; its CMakeLists also builds the two C++ tests
+                        run.sh
+.github/workflows/      CI: the Link and PC builds, the tests, a minute of each fuzzer, clang-tidy, shellcheck, ruff
 docs/                   everything found
 ```
 

@@ -137,6 +137,6 @@ offline to the setup alone, and `/run/sendspin-link.improv-press` stands for a p
 <provisioned> <online> <wait> <identify> [<link> <held>]"` seconds, by default `20 600 60 60 60 120 60 600 300`.
 To try the open setup on a Link that has been on a network, also remove `been-online` from the state folder.
 
-`tests/improv_test.cpp` runs the rules with a stand-in radio (built with the fuzzers: `build-fuzz/fuzz/improv_test`,
-about a minute): the open and button-gated setups, the press, the time limits, a failed switch, and the GATT
+`tests/improv_test.cpp` runs the rules with a stand-in radio (built with the fuzzers: `build-fuzz/tests/improv_test`,
+about 25 s): the open and button-gated setups, the press, the time limits, a failed switch, and the GATT
 server's limits.

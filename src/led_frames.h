@@ -9,7 +9,7 @@ enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIF
 
 // The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its maximum;
 // there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4
-// o'clock (seen on the Link, 2026-12-09: slot 9 is the odd one, at 4 o'clock)
+// o'clock (seen on the Link: slot 9 is the odd one, at 4 o'clock)
 inline constexpr int RING[10] = {8, 7, 6, 5, 4, 3, 2, 1, 9, 0};
 enum { LED_BLUE = 0, LED_RED = 1, LED_GREEN = 2, LED_WHITE = 3 };   // byte offsets
 

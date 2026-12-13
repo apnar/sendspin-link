@@ -11,6 +11,31 @@ submodule), with three of its roles:
 Two builds (`SL_TARGET`): `link` (Linux on the Link: one static armv7 musl binary) and `host` (a PC, with stand-ins
 for the hardware, for protocol tests against a real server).
 
+## Source layout
+
+| | |
+|---|---|
+| `main.cpp`, `options.cpp` | the command line, then `App` |
+| `app.h`, `app.cpp` | `App`: owns every part; start-up, the main loop (settings applied, status, controls, LEDs, the announce cycle, the volume kept) and stop |
+| `app_ha.cpp`, `ha_bridge.cpp`, `ha_keys.h` | Home Assistant: the API's handlers, the entities and their states and commands, the entity keys |
+| `app_web.cpp` | the settings page's handlers and its JSON |
+| `app_setup.cpp` | the setup from a phone: Improv's hooks |
+| `settings.cpp`, `settings_schema.cpp`, `wpa_psk.cpp` | the settings files, each setting defined once, WPA2's key from a passphrase |
+| `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join, the connection's status |
+| `clock_sync.cpp` | the wall clock: Home Assistant's time and zone, the hand-over to NTP |
+| `system_info.cpp`, `status.h` | the System panel's readings; the status the page and Home Assistant show |
+| `player_glue.h` | sendspin-cpp's listeners for the player and source roles |
+| `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover), the line-in, the mixer |
+| `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button |
+| `host_audio.h` | the PC build's stand-ins for the audio and the hardware |
+| `esphome_api.cpp`, `web_ui.cpp` + `web_page.h`, `mdns_responder.cpp` | the ESPHome API, the settings page's server and page, mDNS |
+| `improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp` | the setup over Bluetooth: Improv's rules, the GATT server, the radio |
+| `util/` | the clock, the log, files, commands (no shell), text and JSON, network facts, a thread's wake-up |
+| `third_party/` | sendspin-cpp's file persistence provider (copied: THIRD-PARTY.md) |
+
+The log: one line an event, with the time (the wall clock once it is set, else seconds since boot), the level and
+the part: `12-13 15:12:38.850 I mdns: ...`; sendspin-cpp's own lines (`W sendspin.sync_task: ...`) have no time.
+
 ## Options
 
 ```
@@ -54,7 +79,7 @@ Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs an
   (`SNDRV_PCM_IOCTL_DELAY`) is when that frame leaves, plus `-l` for the DAC itself. Frames dropped at a stream
   end or a format change are reported as played (sendspin-cpp counts them as queued until they are).
 
-The volume is the CS42526's own attenuator (`link_hw.cpp`), restored at start from `<state>/volume` (the library
+The volume is the CS42526's own attenuator (`link_hw.cpp`, `dac_volume.h`), restored at start from `<state>/volume` (the library
 starts every run at 0 and reports that to the server, which would otherwise take it).
 
 ## Line input (`alsa_capture.cpp`)
@@ -74,7 +99,7 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every 
   the host's A record, announced at start and when the address changes, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
   The address is the one on the interface link-net reports in use (`/run/link-net.iface`), else the default
-  route's (`net_iface.h`); never the USB gadget's 192.168.7.2, which on Wi-Fi would otherwise come first. The
+  route's (`util/netinfo.cpp`); never the USB gadget's 192.168.7.2, which on Wi-Fi would otherwise come first. The
   instance name is one DNS label whatever it holds ("Dr. X's Link" keeps its dot), cut at 63 bytes.
 - **After a lost connection** the daemon withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
   and announces it again: 5 s after the drop, then 1, 2 and 5 minutes apart, and every 5 minutes until a server is
@@ -121,11 +146,11 @@ with limits, a choice, "last or a number"), whether a change restarts the daemon
 has one (`ha_keys.h` holds the entity keys, which never change meaning). Reading and checking the file and the
 page's forms (`settings_apply`), writing it (`settings_pairs`), Home Assistant's entities, their states and their
 commands (`ha_bridge.cpp`) all go by that table. To add a setting: a field in `Settings` (`settings.h`), a row in
-the table, its form field on the page (`web_page.h`), and what it does (`apply_hw` in `main.cpp`).
+the table, its form field on the page (`web_page.h`), and what it does (`App::apply_settings` in `app.cpp`).
 `tests/settings_page_test` fails when the page and the table disagree (a missing field, other choices, other
 limits).
 
-## LEDs and controls (`link_hw.cpp`)
+## LEDs and controls (`link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`)
 
 - While the kernel starts, the LED driver pulses the action button blue (it does so at probe).
 - "ready" at start: the ring fills clockwise, flashes, fades, then shows the volume.
@@ -172,8 +197,9 @@ cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIM
 
 ## Checks
 
-Everything that reads from the network is fuzzed, and the whole daemon goes through clang-tidy (clang 18 or later,
-with its sanitizer runtimes; zig's clang has neither).
+Everything that reads from the network is fuzzed, the whole daemon goes through clang-tidy (clang 18 or later, with
+its sanitizer runtimes; zig's clang has neither), and the scripts through shellcheck. CI
+(`.github/workflows/ci.yml`) runs all of it on every push, with the Link and PC builds.
 
 ```sh
 # the ESPHome API as Home Assistant drives it (aioesphomeapi), against the PC build
@@ -182,15 +208,32 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 # libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt improv_test crossover_test
+cmake --build build-fuzz
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
-build-fuzz/fuzz/improv_test        # Improv's rules with a stand-in radio (about a minute)
-build-fuzz/fuzz/crossover_test     # the sub out's crossover: flat sum, silence when off, headroom, glides
+
+# the unit tests (built with the fuzzers, or alone with -DSL_TESTS=ON and any compiler)
+ctest --test-dir build-fuzz --output-on-failure
+#   improv_test         Improv's rules with a stand-in radio (about 25 s)
+#   crossover_test      the sub out's crossover: flat sum, silence when off, headroom, glides
+#   dac_volume_test     the DAC's volumes, the sub's level and trim (values measured on the Link)
+#   settings_page_test  the settings page's forms against the settings' table
+#   led_frames_test     the LED animations against the README's table of the lights
+#   wpa_psk_test        SHA-1 and WPA2's key derivation against the published vectors
+
+# what Home Assistant and the settings page see, against tests/snapshots (a refactor must not change them)
+tests/host-snapshots.sh                       # the PC build
+tests/link-snapshots.sh ADDRESS KEYFILE       # a Link (KEYFILE: a copy of its esphome-key)
+
+# link-net's trial logic, online, status and scan, with stub tools and a folder for /
+tests/link-net/run.sh
+
+# shellcheck and ruff
+tools/shellcheck.sh && ruff check .
 
 # clang-tidy (.clang-tidy), from a native build of the Link target for its compile database
 cmake -S . -B build-tidy -DSL_TARGET=link -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-tidy
-clang-tidy -p build-tidy src/*.cpp
+clang-tidy -p build-tidy --warnings-as-errors='*' src/*.cpp src/util/*.cpp
 ```
 
 | Harness | Input | Checked beyond the sanitizers |

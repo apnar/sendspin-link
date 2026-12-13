@@ -37,7 +37,7 @@ public:
     void set_volume(uint8_t) {}      // the CS42526's own volume (link_hw.h): nothing done to the samples
     void set_muted(bool) {}
     void set_bass(const BassConfig& c) { xover_.set(c); }   // any thread
-    void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (link_hw.cpp: what AOUT3 cannot give)
+    void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (dac_volume.h: what AOUT3 cannot give)
     void close();
 
     static constexpr int CARD = 0, DEVICE = 0, OUT_CHANNELS = 6;

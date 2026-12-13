@@ -356,8 +356,8 @@ void App::controls() {
 // carried no playback is a finished session to aiosendspin: it does not redial, and mDNS updates for the same service
 // stay blocked until the service is removed and added again.  So while no server is connected the Sendspin service is
 // withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and every 5 min after that.  An unpair
-// in Music Assistant stays: its block outlives a removal.  (2026-12-10: with the Link cut off from MA for 15 min, MA
-// never came back until this.)  The same holds across a restart of the daemon or the Link (a crash, a power cut, a
+// in Music Assistant stays: its block outlives a removal.  (Cut off from MA for 15 min, the Link was never dialled
+// again until this: docs/findings.md.)  The same holds across a restart of the daemon or the Link (a crash, a power cut, a
 // kexec reboot: MA saw the old connection drop with code 1006 and ignored the new announcement), so a start with no
 // server after 20 s runs the same cycle.  On a normal start MA dials within seconds of the first announcement.
 // (Workarounds for aiosendspin and sendspin-cpp: docs/upstream.md)

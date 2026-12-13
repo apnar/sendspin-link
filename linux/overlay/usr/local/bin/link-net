@@ -112,7 +112,7 @@ wifi_failed_age() {
 # the bootloader passed one, else read from the partition (records: name[16], size, export, perm (u32 each), value)
 idme() {
     # lk puts each field in the device tree as a node: idme/<name>/value (it was read as a file: tr failed on the
-    # directory, the MAC came back empty and Wi-Fi ran on the driver's placeholder address, 2026-12-12)
+    # directory, the MAC came back empty and Wi-Fi ran on the driver's placeholder address: docs/findings.md)
     if [ -f $R/proc/device-tree/idme/$1/value ]; then tr -d '\0' < $R/proc/device-tree/idme/$1/value; return; fi
     dev=$R/dev/mmcblk0boot1 off=16 n=0
     [ "$(head -c 8 $dev 2>/dev/null)" = beefdeed ] || return 1
@@ -290,7 +290,7 @@ ntp_start() {
 }
 
 # One change at a time (a trial, the watcher, a test).  Every daemon up() starts closes fd 9 (9>&-): one that kept
-# it would hold the lock for as long as it runs, and every later change would wait for ever (2026-12-09)
+# it would hold the lock for as long as it runs, and every later change would wait for ever
 locked_up() { ( flock 9; up ) 9> $LOCK; }
 
 # Scan results of `iw dev wlan0 scan`, one line a network (the strongest of each name)
