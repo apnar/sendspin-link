@@ -114,6 +114,17 @@ Notes on Music Assistant 2.10's Sendspin Source plugin, as seen:
   `sendspin_source://audio_source/<client id>`), or group the players;
 - it auto-starts the Live Input on the Link's own player when the signal appears.
 
+## Settings (`settings_schema.cpp`)
+
+Each setting of `settings.conf` is defined once, in `settings_schema.cpp`: its key, type (text, on/off, a number
+with limits, a choice, "last or a number"), whether a change restarts the daemon, and its Home Assistant entity if it
+has one (`ha_keys.h` holds the entity keys, which never change meaning). Reading and checking the file and the
+page's forms (`settings_apply`), writing it (`settings_pairs`), Home Assistant's entities, their states and their
+commands (`ha_bridge.cpp`) all go by that table. To add a setting: a field in `Settings` (`settings.h`), a row in
+the table, its form field on the page (`web_page.h`), and what it does (`apply_hw` in `main.cpp`).
+`tests/settings_page_test` fails when the page and the table disagree (a missing field, other choices, other
+limits).
+
 ## LEDs and controls (`link_hw.cpp`)
 
 - While the kernel starts, the LED driver pulses the action button blue (it does so at probe).

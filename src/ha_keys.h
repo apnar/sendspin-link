@@ -1,0 +1,17 @@
+// sendspin-link: the keys of Home Assistant's entities (esphome_api.h).  A promise: Home Assistant keeps an entity by
+// its key, so a new entity takes a new key and a removed one's key is never used again
+#pragma once
+
+#include <cstdint>
+
+enum : uint32_t {
+    // settings (settings_schema.cpp)
+    HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
+    HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
+    HK_SUB_OUT = 13, HK_SUB_XOVER, HK_SUB_LEVEL, HK_SUB_POLARITY, HK_MAINS_HP,
+    // status
+    HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
+    HK_CONNECTION = 25, HK_WIFI_SIGNAL, HK_SOC_TEMP,
+    // actions
+    HK_RESTART = 30,
+};

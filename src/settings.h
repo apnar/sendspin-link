@@ -41,9 +41,49 @@ struct Settings {
     std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
     bool improv = true;                    // offer the setup over Bluetooth (Improv) while there is no network
 
-    // Fields that need the daemon restarted to take effect
-    static bool needs_restart(const std::string& key) { return key == "name" || key == "line_in"; }
+    // Fields that need the daemon restarted to take effect (settings_schema)
+    static bool needs_restart(const std::string& key);
 };
+
+// Each setting once (settings_schema.cpp): its key in settings.conf and on the settings page, its type and limits,
+// whether a change needs a restart, and its Home Assistant entity, if it has one.  settings_apply, settings_pairs,
+// the entities, their states and their commands all go by this table; tests/settings_page_test checks the settings
+// page against it
+struct Choice { const char* value; const char* label; };   // label: Home Assistant's
+struct SettingDef {
+    enum Type : uint8_t {
+        TEXT,          // 1..max printable characters (str)
+        PASSWORD,      // 0..max printable characters, not trimmed (str)
+        BOOL,          // on | off (flag)
+        INT,           // lo..hi (num)
+        CHOICE,        // one of choices' values (str)
+        LAST_OR_INT,   // "last", or lo..hi (str)
+    };
+    const char* key;
+    Type type;
+    std::string Settings::*str = nullptr;
+    int Settings::*num = nullptr;
+    bool Settings::*flag = nullptr;
+    int lo = 0, hi = 0;               // INT, LAST_OR_INT; TEXT and PASSWORD: hi is the length
+    const char* range = nullptr;      // INT: the error's words for the range ("1 to 600 seconds")
+    std::vector<Choice> choices;      // CHOICE
+    bool restart = false;
+    struct Ha {                       // Home Assistant's entity: none when key is 0
+        uint32_t key = 0;
+        const char* object_id = "";
+        const char* name = "";
+        const char* icon = "";
+        const char* unit = "";
+        const char* device_class = "";
+        float step = 1;               // number
+        int mode = 0;                 // number: 1 box, 2 slider
+        bool hw = false;              // the Link's own hardware only (not the PC build)
+    } ha;
+};
+const std::vector<SettingDef>& settings_schema();
+const SettingDef* setting_def(const std::string& key);
+const SettingDef* setting_def(uint32_t ha_key);
+std::string setting_get(const Settings& s, const SettingDef& d);   // as settings.conf keeps it
 
 struct NetworkSettings {
     std::string hostname = "echo-link";    // also the mDNS name, <hostname>.local

@@ -1,0 +1,108 @@
+// sendspin-link: each setting once (settings.h, SettingDef).  The order is settings.conf's
+#include "ha_keys.h"
+#include "settings.h"
+
+namespace {
+
+using D = SettingDef;
+using S = Settings;
+
+std::vector<SettingDef> make() {
+    std::vector<SettingDef> v;
+    auto add = [&](SettingDef d) { v.push_back(std::move(d)); };
+    add({.key = "name", .type = D::TEXT, .str = &S::name, .hi = 63, .restart = true});
+    add({.key = "input", .type = D::CHOICE, .str = &S::input,
+         .choices = {{"auto", "Automatic"}, {"rca", "RCA"}, {"optical", "Optical"}, {"coax", "Coaxial"}},
+         .ha = {.key = HK_INPUT, .object_id = "input", .name = "Input", .icon = "mdi:import", .hw = true}});
+    add({.key = "auto_priority", .type = D::CHOICE, .str = &S::auto_priority,
+         .choices = {{"optical", "Optical first"}, {"coax", "Coaxial first"}},
+         .ha = {.key = HK_PRIORITY, .object_id = "digital_input_priority", .name = "Digital input priority",
+                .icon = "mdi:sort", .hw = true}});
+    add({.key = "line_in", .type = D::BOOL, .flag = &S::line_in, .restart = true,
+         .ha = {.key = HK_LINE_IN, .object_id = "line_in_streaming", .name = "Line-in streaming",
+                .icon = "mdi:record-player"}});
+    add({.key = "signal_threshold", .type = D::INT, .num = &S::signal_threshold, .lo = -90, .hi = -10,
+         .range = "-90 to -10 dBFS",
+         .ha = {.key = HK_THRESHOLD, .object_id = "signal_threshold", .name = "Signal threshold", .icon = "mdi:waveform",
+                .unit = "dBFS", .mode = 2}});
+    add({.key = "signal_hold", .type = D::INT, .num = &S::signal_hold, .lo = 1, .hi = 600, .range = "1 to 600 seconds",
+         .ha = {.key = HK_HOLD, .object_id = "silence_before_stopped", .name = "Silence before stopped",
+                .icon = "mdi:timer-sand", .unit = "s", .device_class = "duration", .mode = 1}});
+    add({.key = "line_out", .type = D::CHOICE, .str = &S::line_out,
+         .choices = {{"variable", "Volume-controlled"}, {"fixed", "Fixed line level"}},
+         .ha = {.key = HK_LINE_OUT, .object_id = "rca_outputs", .name = "RCA outputs", .icon = "mdi:export", .hw = true}});
+    add({.key = "line_out_level", .type = D::INT, .num = &S::line_out_level, .lo = 0, .hi = 100, .range = "0 to 100 %",
+         .ha = {.key = HK_LINE_LEVEL, .object_id = "rca_fixed_level", .name = "RCA fixed level",
+                .icon = "mdi:volume-equal", .unit = "%", .mode = 2, .hw = true}});
+    add({.key = "max_volume", .type = D::INT, .num = &S::max_volume, .lo = 10, .hi = 100, .range = "10 to 100 %",
+         .ha = {.key = HK_MAX_VOLUME, .object_id = "maximum_volume", .name = "Maximum volume", .icon = "mdi:volume-high",
+                .unit = "%", .mode = 2}});
+    add({.key = "sub_out", .type = D::CHOICE, .str = &S::sub_out,
+         .choices = {{"lowpass", "Low-pass (Link crossover)"}, {"full", "Full range"}, {"off", "Off"}},
+         .ha = {.key = HK_SUB_OUT, .object_id = "sub_out", .name = "Sub out", .icon = "mdi:speaker", .hw = true}});
+    add({.key = "sub_crossover", .type = D::INT, .num = &S::sub_crossover, .lo = 40, .hi = 200, .range = "40 to 200 Hz",
+         .ha = {.key = HK_SUB_XOVER, .object_id = "sub_crossover", .name = "Sub crossover", .icon = "mdi:sine-wave",
+                .unit = "Hz", .device_class = "frequency", .step = 5, .mode = 2, .hw = true}});
+    add({.key = "sub_level", .type = D::INT, .num = &S::sub_level, .lo = -12, .hi = 12, .range = "-12 to +12 dB",
+         .ha = {.key = HK_SUB_LEVEL, .object_id = "sub_level", .name = "Sub level", .icon = "mdi:tune-vertical",
+                .unit = "dB", .mode = 2, .hw = true}});
+    add({.key = "sub_polarity", .type = D::CHOICE, .str = &S::sub_polarity,
+         .choices = {{"normal", "Normal"}, {"inverted", "Inverted"}},
+         .ha = {.key = HK_SUB_POLARITY, .object_id = "sub_polarity", .name = "Sub polarity",
+                .icon = "mdi:swap-vertical", .hw = true}});
+    add({.key = "mains_highpass", .type = D::BOOL, .flag = &S::mains_highpass,
+         .ha = {.key = HK_MAINS_HP, .object_id = "rca_high_pass", .name = "RCA high-pass at the crossover",
+                .icon = "mdi:filter", .hw = true}});
+    add({.key = "startup_volume", .type = D::LAST_OR_INT, .str = &S::startup_volume, .lo = 0, .hi = 100});
+    add({.key = "knob_step", .type = D::INT, .num = &S::knob_step, .lo = 1, .hi = 10, .range = "1 to 10",
+         .ha = {.key = HK_KNOB, .object_id = "knob_sensitivity", .name = "Knob sensitivity", .icon = "mdi:knob",
+                .mode = 2, .hw = true}});
+    add({.key = "button", .type = D::CHOICE, .str = &S::button,
+         .choices = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}},
+         .ha = {.key = HK_BUTTON, .object_id = "action_button", .name = "Action button",
+                .icon = "mdi:gesture-tap-button", .hw = true}});
+    add({.key = "led_brightness", .type = D::INT, .num = &S::led_brightness, .lo = 0, .hi = 100, .range = "0 to 100 %",
+         .ha = {.key = HK_LED_BRIGHTNESS, .object_id = "light_brightness", .name = "Light brightness",
+                .icon = "mdi:brightness-6", .unit = "%", .mode = 2, .hw = true}});
+    add({.key = "led_volume", .type = D::BOOL, .flag = &S::led_volume,
+         .ha = {.key = HK_LED_VOLUME, .object_id = "show_volume_on_ring", .name = "Show volume on the ring",
+                .icon = "mdi:circle-slice-5", .hw = true}});
+    add({.key = "time_source", .type = D::CHOICE, .str = &S::time_source,
+         .choices = {{"auto", "Automatic"}, {"ntp", "NTP"}, {"ha", "Home Assistant"}}});
+    add({.key = "improv", .type = D::BOOL, .flag = &S::improv});
+    add({.key = "web_password", .type = D::PASSWORD, .str = &S::web_password, .hi = 64});
+    return v;
+}
+
+}  // namespace
+
+const std::vector<SettingDef>& settings_schema() {
+    static const std::vector<SettingDef> v = make();
+    return v;
+}
+
+const SettingDef* setting_def(const std::string& key) {
+    for (const auto& d : settings_schema())
+        if (key == d.key) return &d;
+    return nullptr;
+}
+
+const SettingDef* setting_def(uint32_t ha_key) {
+    if (!ha_key) return nullptr;
+    for (const auto& d : settings_schema())
+        if (d.ha.key == ha_key) return &d;
+    return nullptr;
+}
+
+bool Settings::needs_restart(const std::string& key) {
+    const SettingDef* d = setting_def(key);
+    return d && d->restart;
+}
+
+std::string setting_get(const Settings& s, const SettingDef& d) {
+    switch (d.type) {
+        case D::BOOL: return s.*d.flag ? "on" : "off";
+        case D::INT: return std::to_string(s.*d.num);
+        default: return s.*d.str;
+    }
+}

@@ -17,6 +17,7 @@
 
 #include "file_persistence_provider.h"
 #include "esphome_api.h"
+#include "ha_bridge.h"
 #include "settings.h"
 #include "web_ui.h"
 #include "util/clock.h"
@@ -291,113 +292,6 @@ static int wifi_signal() {
 
 
 
-// Home Assistant's entities (esphome_api.h): the device's own settings and its status.  Keys are a promise (Home
-// Assistant keeps an entity by its key): a new entity takes a new key, a removed one's key is never used again
-enum : uint32_t {
-    HK_INPUT = 1, HK_PRIORITY, HK_LINE_OUT, HK_LINE_LEVEL, HK_MAX_VOLUME, HK_THRESHOLD, HK_HOLD, HK_KNOB, HK_BUTTON,
-    HK_LED_BRIGHTNESS, HK_LED_VOLUME, HK_LINE_IN,
-    HK_SUB_OUT = 13, HK_SUB_XOVER, HK_SUB_LEVEL, HK_SUB_POLARITY, HK_MAINS_HP,
-    HK_SIGNAL = 20, HK_LEVEL, HK_CUR_INPUT, HK_HEADPHONES, HK_STREAMING,
-    HK_CONNECTION = 25, HK_WIFI_SIGNAL, HK_SOC_TEMP,
-    HK_RESTART = 30,
-};
-struct Choice { const char* value; const char* label; };
-static const Choice INPUT_CHOICES[] = {{"auto", "Automatic"}, {"rca", "RCA"}, {"optical", "Optical"}, {"coax", "Coaxial"}};
-static const Choice PRIORITY_CHOICES[] = {{"optical", "Optical first"}, {"coax", "Coaxial first"}};
-static const Choice LINE_OUT_CHOICES[] = {{"variable", "Volume-controlled"}, {"fixed", "Fixed line level"}};
-static const Choice SUB_CHOICES[] = {{"lowpass", "Low-pass (Link crossover)"}, {"full", "Full range"}, {"off", "Off"}};
-static const Choice POLARITY_CHOICES[] = {{"normal", "Normal"}, {"inverted", "Inverted"}};
-static const Choice BUTTON_CHOICES[] = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}};
-
-template <size_t N> static std::string label_of(const Choice (&c)[N], const std::string& v) {
-    for (auto& x : c) if (v == x.value) return x.label;
-    return "";
-}
-template <size_t N> static std::string value_of(const Choice (&c)[N], const std::string& label) {
-    for (auto& x : c) if (label == x.label) return x.value;
-    return "";
-}
-template <size_t N> static std::vector<std::string> labels(const Choice (&c)[N]) {
-    std::vector<std::string> v;
-    for (auto& x : c) v.push_back(x.label);
-    return v;
-}
-
-static std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net) {
-    using E = EsphomeApi::Entity;
-    using K = EsphomeApi::Kind;
-    std::vector<E> v;
-    auto add = [&](E e) { v.push_back(std::move(e)); };
-    E e;
-    if (hw) {
-        e = {}; e.kind = K::SELECT; e.key = HK_INPUT; e.object_id = "input"; e.name = "Input"; e.icon = "mdi:import";
-        e.category = EsphomeApi::CONFIG; e.options = labels(INPUT_CHOICES); add(e);
-        e = {}; e.kind = K::SELECT; e.key = HK_PRIORITY; e.object_id = "digital_input_priority"; e.name = "Digital input priority";
-        e.icon = "mdi:sort"; e.category = EsphomeApi::CONFIG; e.options = labels(PRIORITY_CHOICES); add(e);
-        e = {}; e.kind = K::SELECT; e.key = HK_LINE_OUT; e.object_id = "rca_outputs"; e.name = "RCA outputs"; e.icon = "mdi:export";
-        e.category = EsphomeApi::CONFIG; e.options = labels(LINE_OUT_CHOICES); add(e);
-        e = {}; e.kind = K::NUMBER; e.key = HK_LINE_LEVEL; e.object_id = "rca_fixed_level"; e.name = "RCA fixed level";
-        e.icon = "mdi:volume-equal"; e.category = EsphomeApi::CONFIG; e.min = 0; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
-        e = {}; e.kind = K::SELECT; e.key = HK_SUB_OUT; e.object_id = "sub_out"; e.name = "Sub out"; e.icon = "mdi:speaker";
-        e.category = EsphomeApi::CONFIG; e.options = labels(SUB_CHOICES); add(e);
-        e = {}; e.kind = K::NUMBER; e.key = HK_SUB_XOVER; e.object_id = "sub_crossover"; e.name = "Sub crossover";
-        e.icon = "mdi:sine-wave"; e.category = EsphomeApi::CONFIG; e.min = 40; e.max = 200; e.step = 5; e.unit = "Hz"; e.mode = 2;
-        e.device_class = "frequency"; add(e);
-        e = {}; e.kind = K::NUMBER; e.key = HK_SUB_LEVEL; e.object_id = "sub_level"; e.name = "Sub level";
-        e.icon = "mdi:tune-vertical"; e.category = EsphomeApi::CONFIG; e.min = -12; e.max = 12; e.step = 1; e.unit = "dB"; e.mode = 2; add(e);
-        e = {}; e.kind = K::SELECT; e.key = HK_SUB_POLARITY; e.object_id = "sub_polarity"; e.name = "Sub polarity";
-        e.icon = "mdi:swap-vertical"; e.category = EsphomeApi::CONFIG; e.options = labels(POLARITY_CHOICES); add(e);
-        e = {}; e.kind = K::SWITCH; e.key = HK_MAINS_HP; e.object_id = "rca_high_pass"; e.name = "RCA high-pass at the crossover";
-        e.icon = "mdi:filter"; e.category = EsphomeApi::CONFIG; add(e);
-    }
-    e = {}; e.kind = K::NUMBER; e.key = HK_MAX_VOLUME; e.object_id = "maximum_volume"; e.name = "Maximum volume";
-    e.icon = "mdi:volume-high"; e.category = EsphomeApi::CONFIG; e.min = 10; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
-    e = {}; e.kind = K::SWITCH; e.key = HK_LINE_IN; e.object_id = "line_in_streaming"; e.name = "Line-in streaming";
-    e.icon = "mdi:record-player"; e.category = EsphomeApi::CONFIG; add(e);
-    e = {}; e.kind = K::NUMBER; e.key = HK_THRESHOLD; e.object_id = "signal_threshold"; e.name = "Signal threshold";
-    e.icon = "mdi:waveform"; e.category = EsphomeApi::CONFIG; e.min = -90; e.max = -10; e.step = 1; e.unit = "dBFS"; e.mode = 2; add(e);
-    e = {}; e.kind = K::NUMBER; e.key = HK_HOLD; e.object_id = "silence_before_stopped"; e.name = "Silence before stopped";
-    e.icon = "mdi:timer-sand"; e.category = EsphomeApi::CONFIG; e.min = 1; e.max = 600; e.step = 1; e.unit = "s"; e.mode = 1;
-    e.device_class = "duration"; add(e);
-    if (hw) {
-        e = {}; e.kind = K::NUMBER; e.key = HK_KNOB; e.object_id = "knob_sensitivity"; e.name = "Knob sensitivity";
-        e.icon = "mdi:knob"; e.category = EsphomeApi::CONFIG; e.min = 1; e.max = 10; e.step = 1; e.mode = 2; add(e);
-        e = {}; e.kind = K::SELECT; e.key = HK_BUTTON; e.object_id = "action_button"; e.name = "Action button";
-        e.icon = "mdi:gesture-tap-button"; e.category = EsphomeApi::CONFIG; e.options = labels(BUTTON_CHOICES); add(e);
-        e = {}; e.kind = K::NUMBER; e.key = HK_LED_BRIGHTNESS; e.object_id = "light_brightness"; e.name = "Light brightness";
-        e.icon = "mdi:brightness-6"; e.category = EsphomeApi::CONFIG; e.min = 0; e.max = 100; e.step = 1; e.unit = "%"; e.mode = 2; add(e);
-        e = {}; e.kind = K::SWITCH; e.key = HK_LED_VOLUME; e.object_id = "show_volume_on_ring"; e.name = "Show volume on the ring";
-        e.icon = "mdi:circle-slice-5"; e.category = EsphomeApi::CONFIG; add(e);
-    }
-    e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_SIGNAL; e.object_id = "input_signal"; e.name = "Input signal";
-    e.device_class = "sound"; add(e);
-    e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_STREAMING; e.object_id = "line_in_streaming_now"; e.name = "Line-in streaming now";
-    e.icon = "mdi:access-point"; e.device_class = "running"; add(e);
-    e = {}; e.kind = K::SENSOR; e.key = HK_LEVEL; e.object_id = "input_level"; e.name = "Input level"; e.icon = "mdi:waveform";
-    e.unit = "dBFS"; e.decimals = 0; e.state_class = 1; e.category = EsphomeApi::DIAGNOSTIC; add(e);
-    if (hw) {
-        e = {}; e.kind = K::TEXT_SENSOR; e.key = HK_CUR_INPUT; e.object_id = "current_input"; e.name = "Current input";
-        e.icon = "mdi:import"; add(e);
-        e = {}; e.kind = K::BINARY_SENSOR; e.key = HK_HEADPHONES; e.object_id = "headphones"; e.name = "Headphones";
-        e.device_class = "plug"; e.category = EsphomeApi::DIAGNOSTIC; add(e);
-    }
-    if (net) {
-        e = {}; e.kind = K::TEXT_SENSOR; e.key = HK_CONNECTION; e.object_id = "connection"; e.name = "Connection";
-        e.icon = "mdi:lan-connect"; e.category = EsphomeApi::DIAGNOSTIC; add(e);
-        e = {}; e.kind = K::SENSOR; e.key = HK_WIFI_SIGNAL; e.object_id = "wifi_signal"; e.name = "Wi-Fi signal";
-        e.icon = "mdi:wifi"; e.unit = "dBm"; e.device_class = "signal_strength"; e.state_class = 1;
-        e.category = EsphomeApi::DIAGNOSTIC; add(e);
-    }
-    if (!std::isnan(soc_temp())) {
-        e = {}; e.kind = K::SENSOR; e.key = HK_SOC_TEMP; e.object_id = "soc_temperature"; e.name = "SoC temperature";
-        e.icon = "mdi:thermometer"; e.unit = "\u00b0C"; e.device_class = "temperature"; e.state_class = 1;
-        e.category = EsphomeApi::DIAGNOSTIC; add(e);
-    }
-    e = {}; e.kind = K::BUTTON; e.key = HK_RESTART; e.object_id = "restart"; e.name = "Restart"; e.device_class = "restart";
-    e.category = EsphomeApi::CONFIG; add(e);
-    return v;
-}
-
 // What the status page shows, copied by the main loop (the web thread only reads it)
 struct Status {
     bool connected = false, synced = false, playing = false, muted = false, signal = false, streaming = false;
@@ -666,29 +560,12 @@ int main(int argc, char** argv) {
     auto ha_state = [&](uint32_t key) {
         EsphomeApi::State st;
         std::lock_guard<std::mutex> l(cfg_mu);
+        if (ha_setting_state(cfg, key, &st)) return st;
         switch (key) {
-            case HK_INPUT: st.s = label_of(INPUT_CHOICES, cfg.input); break;
-            case HK_PRIORITY: st.s = label_of(PRIORITY_CHOICES, cfg.auto_priority); break;
-            case HK_LINE_OUT: st.s = label_of(LINE_OUT_CHOICES, cfg.line_out); break;
-            case HK_LINE_LEVEL: st.f = static_cast<float>(cfg.line_out_level); break;
-            case HK_MAX_VOLUME: st.f = static_cast<float>(cfg.max_volume); break;
-            case HK_SUB_OUT: st.s = label_of(SUB_CHOICES, cfg.sub_out); break;
-            case HK_SUB_XOVER: st.f = static_cast<float>(cfg.sub_crossover); break;
-            case HK_SUB_LEVEL: st.f = static_cast<float>(cfg.sub_level); break;
-            case HK_SUB_POLARITY: st.s = label_of(POLARITY_CHOICES, cfg.sub_polarity); break;
-            case HK_MAINS_HP: st.b = cfg.mains_highpass; break;
-            case HK_THRESHOLD: st.f = static_cast<float>(cfg.signal_threshold); break;
-            case HK_HOLD: st.f = static_cast<float>(cfg.signal_hold); break;
-            case HK_KNOB: st.f = static_cast<float>(cfg.knob_step); break;
-            case HK_BUTTON: st.s = label_of(BUTTON_CHOICES, cfg.button); break;
-            case HK_LED_BRIGHTNESS: st.f = static_cast<float>(cfg.led_brightness); break;
-            case HK_LED_VOLUME: st.b = cfg.led_volume; break;
-            case HK_LINE_IN: st.b = cfg.line_in; break;
             case HK_SIGNAL: st.b = status.signal; st.missing = !cap; break;
             case HK_STREAMING: st.b = status.streaming; st.missing = !cap; break;
             case HK_LEVEL: st.f = static_cast<float>(std::lround(status.level)); st.missing = !cap; break;
-            case HK_CUR_INPUT: st.s = status.input == "RCA" ? "RCA" : status.input == "optical" ? "Optical"
-                                     : status.input == "coax" ? "Coaxial" : "Off"; break;
+            case HK_CUR_INPUT: st.s = ha_input_label(status.input); break;
             case HK_HEADPHONES: st.b = status.headphones; break;
             case HK_CONNECTION: st.s = status.iface == "wlan0" ? "Wi-Fi" : status.iface == "eth0" ? "Ethernet" : ""; st.missing = status.iface.empty(); break;
             case HK_WIFI_SIGNAL: st.f = static_cast<float>(status.wifi_signal); st.missing = status.iface != "wlan0" || !status.wifi_signal; break;
@@ -721,30 +598,12 @@ int main(int argc, char** argv) {
     std::unique_ptr<EsphomeApi> api;
     auto ha_command = [&](uint32_t key, const EsphomeApi::State& v) {
         std::map<std::string, std::string> form;
-        auto num = [](float f) { return std::to_string(static_cast<int>(std::lround(f))); };
-        switch (key) {
-            case HK_INPUT: form["input"] = value_of(INPUT_CHOICES, v.s); break;
-            case HK_PRIORITY: form["auto_priority"] = value_of(PRIORITY_CHOICES, v.s); break;
-            case HK_LINE_OUT: form["line_out"] = value_of(LINE_OUT_CHOICES, v.s); break;
-            case HK_LINE_LEVEL: form["line_out_level"] = num(v.f); break;
-            case HK_MAX_VOLUME: form["max_volume"] = num(v.f); break;
-            case HK_SUB_OUT: form["sub_out"] = value_of(SUB_CHOICES, v.s); break;
-            case HK_SUB_XOVER: form["sub_crossover"] = num(v.f); break;
-            case HK_SUB_LEVEL: form["sub_level"] = num(v.f); break;
-            case HK_SUB_POLARITY: form["sub_polarity"] = value_of(POLARITY_CHOICES, v.s); break;
-            case HK_MAINS_HP: form["mains_highpass"] = v.b ? "on" : "off"; break;
-            case HK_THRESHOLD: form["signal_threshold"] = num(v.f); break;
-            case HK_HOLD: form["signal_hold"] = num(v.f); break;
-            case HK_KNOB: form["knob_step"] = num(v.f); break;
-            case HK_BUTTON: form["button"] = value_of(BUTTON_CHOICES, v.s); break;
-            case HK_LED_BRIGHTNESS: form["led_brightness"] = num(v.f); break;
-            case HK_LED_VOLUME: form["led_volume"] = v.b ? "on" : "off"; break;
-            case HK_LINE_IN: form["line_in"] = v.b ? "on" : "off"; break;
-            case HK_RESTART:
+        if (!ha_setting_command(key, v, &form)) {
+            if (key == HK_RESTART) {
                 LOGI("restart", "asked by Home Assistant");
                 restart_at.store(mono_ms() + 300);
-                return;
-            default: return;
+            }
+            return;
         }
         std::string err;
         { std::lock_guard<std::mutex> l(cfg_mu); err = change_settings(form, nullptr); }
@@ -834,19 +693,14 @@ int main(int argc, char** argv) {
             d.web_port = static_cast<uint16_t>(web_port);
             return d;
         };
-        ah.entities = [has_hw = (bool)
+        ah.entities = [] {
 #ifdef SL_LINK_HW
-                       true
+            constexpr bool hw = true;
 #else
-                       false
+            constexpr bool hw = false;
 #endif
-        ] { return ha_entities(has_hw,
-#ifdef SL_LINK_HW
-                                                true
-#else
-                                                false
-#endif
-                                                ); };
+            return ha_entities(hw, hw, !std::isnan(soc_temp()));
+        };
         ah.state = ha_state;
         ah.command = ha_command;
         ah.sendspin_client_id = [&] { return client_id_str; };

@@ -50,12 +50,6 @@ bool parse_bool(const std::string& v, bool* out) {
     return false;
 }
 
-bool one_of(const std::string& v, std::initializer_list<const char*> opts) {
-    for (const char* o : opts)
-        if (v == o) return true;
-    return false;
-}
-
 // Printable, no quotes or backslashes or control characters (the files are shell-sourced), bounded
 bool plain_text(const std::string& v, size_t max) {
     if (v.size() > max) return false;
@@ -213,114 +207,70 @@ bool conf_write(const std::string& path, const std::vector<std::pair<std::string
 std::vector<std::string> settings_apply(Settings& s, const std::map<std::string, std::string>& kv,
                                         std::string* errors) {
     std::vector<std::string> changed;
-    auto bad = [&](const std::string& k, const char* why) {
+    auto bad = [&](const std::string& k, const std::string& why) {
         if (errors) add_error(*errors, k + ": " + why);
     };
-    for (auto& [k, raw] : kv) {
-        std::string v = trim(raw);
-        Settings before = s;
-        int n;
-        bool b;
-        if (k == "name") {
-            if (v.empty() || !plain_text(v, 63)) { bad(k, "1-63 characters, no quotes, backslashes or $"); continue; }
-            s.name = v;
-        } else if (k == "input") {
-            if (!one_of(v, {"auto", "rca", "optical", "coax"})) { bad(k, "auto, rca, optical or coax"); continue; }
-            s.input = v;
-        } else if (k == "auto_priority") {
-            if (!one_of(v, {"optical", "coax"})) { bad(k, "optical or coax"); continue; }
-            s.auto_priority = v;
-        } else if (k == "line_in") {
-            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
-            s.line_in = b;
-        } else if (k == "signal_threshold") {
-            if (!parse_int(v, -90, -10, &n)) { bad(k, "-90 to -10 dBFS"); continue; }
-            s.signal_threshold = n;
-        } else if (k == "signal_hold") {
-            if (!parse_int(v, 1, 600, &n)) { bad(k, "1 to 600 seconds"); continue; }
-            s.signal_hold = n;
-        } else if (k == "line_out") {
-            if (!one_of(v, {"variable", "fixed"})) { bad(k, "variable or fixed"); continue; }
-            s.line_out = v;
-        } else if (k == "line_out_level") {
-            if (!parse_int(v, 0, 100, &n)) { bad(k, "0 to 100 %"); continue; }
-            s.line_out_level = n;
-        } else if (k == "max_volume") {
-            if (!parse_int(v, 10, 100, &n)) { bad(k, "10 to 100 %"); continue; }
-            s.max_volume = n;
-        } else if (k == "sub_out") {
-            if (!one_of(v, {"lowpass", "full", "off"})) { bad(k, "lowpass, full or off"); continue; }
-            s.sub_out = v;
-        } else if (k == "sub_crossover") {
-            if (!parse_int(v, 40, 200, &n)) { bad(k, "40 to 200 Hz"); continue; }
-            s.sub_crossover = n;
-        } else if (k == "sub_level") {
-            if (!parse_int(v, -12, 12, &n)) { bad(k, "-12 to +12 dB"); continue; }
-            s.sub_level = n;
-        } else if (k == "sub_polarity") {
-            if (!one_of(v, {"normal", "inverted"})) { bad(k, "normal or inverted"); continue; }
-            s.sub_polarity = v;
-        } else if (k == "mains_highpass") {
-            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
-            s.mains_highpass = b;
-        } else if (k == "startup_volume") {
-            if (v != "last" && !parse_int(v, 0, 100, &n)) { bad(k, "last, or 0 to 100 %"); continue; }
-            s.startup_volume = v;
-        } else if (k == "knob_step") {
-            if (!parse_int(v, 1, 10, &n)) { bad(k, "1 to 10"); continue; }
-            s.knob_step = n;
-        } else if (k == "button") {
-            if (!one_of(v, {"play_pause", "mute", "none"})) { bad(k, "play_pause, mute or none"); continue; }
-            s.button = v;
-        } else if (k == "led_brightness") {
-            if (!parse_int(v, 0, 100, &n)) { bad(k, "0 to 100 %"); continue; }
-            s.led_brightness = n;
-        } else if (k == "led_volume") {
-            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
-            s.led_volume = b;
-        } else if (k == "improv") {
-            if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
-            s.improv = b;
-        } else if (k == "time_source") {
-            if (!one_of(v, {"auto", "ntp", "ha"})) { bad(k, "auto, ntp or ha"); continue; }
-            s.time_source = v;
-        } else if (k == "web_password") {
-            if (!plain_text(raw, 64)) { bad(k, "up to 64 characters, no quotes, backslashes or $"); continue; }
-            s.web_password = raw;   // not trimmed: spaces are the owner's
-        } else {
+    for (const auto& [k, raw] : kv) {
+        const SettingDef* d = setting_def(k);
+        if (!d) {
             bad(k, "unknown setting");
             continue;
         }
-        if (settings_pairs(before) != settings_pairs(s)) changed.push_back(k);
+        const std::string v = trim(raw);
+        const std::string before = setting_get(s, *d);
+        int n;
+        bool b;
+        switch (d->type) {
+            case SettingDef::TEXT:
+                if (v.empty() || !plain_text(v, static_cast<size_t>(d->hi))) {
+                    bad(k, "1-" + std::to_string(d->hi) + " characters, no quotes, backslashes or $");
+                    continue;
+                }
+                s.*d->str = v;
+                break;
+            case SettingDef::PASSWORD:
+                if (!plain_text(raw, static_cast<size_t>(d->hi))) {
+                    bad(k, "up to " + std::to_string(d->hi) + " characters, no quotes, backslashes or $");
+                    continue;
+                }
+                s.*d->str = raw;   // not trimmed: spaces are the owner's
+                break;
+            case SettingDef::BOOL:
+                if (!parse_bool(v, &b)) { bad(k, "on or off"); continue; }
+                s.*d->flag = b;
+                break;
+            case SettingDef::INT:
+                if (!parse_int(v, d->lo, d->hi, &n)) { bad(k, d->range); continue; }
+                s.*d->num = n;
+                break;
+            case SettingDef::CHOICE: {
+                bool ok = false;
+                std::string list;
+                for (size_t i = 0; i < d->choices.size(); i++) {
+                    ok |= v == d->choices[i].value;
+                    list += (i == 0 ? "" : i + 1 == d->choices.size() ? " or " : ", ") + std::string(d->choices[i].value);
+                }
+                if (!ok) { bad(k, list); continue; }
+                s.*d->str = v;
+                break;
+            }
+            case SettingDef::LAST_OR_INT:
+                if (v != "last" && !parse_int(v, d->lo, d->hi, &n)) {
+                    bad(k, "last, or " + std::to_string(d->lo) + " to " + std::to_string(d->hi) + " %");
+                    continue;
+                }
+                s.*d->str = v;
+                break;
+        }
+        if (setting_get(s, *d) != before) changed.push_back(k);
     }
     return changed;
 }
 
 std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings& s) {
-    return {
-        {"name", s.name},
-        {"input", s.input},
-        {"auto_priority", s.auto_priority},
-        {"line_in", s.line_in ? "on" : "off"},
-        {"signal_threshold", std::to_string(s.signal_threshold)},
-        {"signal_hold", std::to_string(s.signal_hold)},
-        {"line_out", s.line_out},
-        {"line_out_level", std::to_string(s.line_out_level)},
-        {"max_volume", std::to_string(s.max_volume)},
-        {"sub_out", s.sub_out},
-        {"sub_crossover", std::to_string(s.sub_crossover)},
-        {"sub_level", std::to_string(s.sub_level)},
-        {"sub_polarity", s.sub_polarity},
-        {"mains_highpass", s.mains_highpass ? "on" : "off"},
-        {"startup_volume", s.startup_volume},
-        {"knob_step", std::to_string(s.knob_step)},
-        {"button", s.button},
-        {"led_brightness", std::to_string(s.led_brightness)},
-        {"led_volume", s.led_volume ? "on" : "off"},
-        {"time_source", s.time_source},
-        {"improv", s.improv ? "on" : "off"},
-        {"web_password", s.web_password},
-    };
+    std::vector<std::pair<std::string, std::string>> v;
+    for (const auto& d : settings_schema()) v.emplace_back(d.key, setting_get(s, d));
+    return v;
 }
 
 bool settings_load(Settings& s, const std::string& path) {
