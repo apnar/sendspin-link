@@ -39,7 +39,7 @@ public:
     int add(Service s);                                       // before or after start; returns its index
     void set_txt(int index, std::vector<std::string> txt);    // announced again
     // A goodbye for one service, silence about it for WITHDRAW_S, then announced again: what a reboot looks like to a
-    // browser.  Music Assistant redials a player it lost without a goodbye only on a new mDNS service (main.cpp)
+    // browser.  Music Assistant redials a player it lost without a goodbye only on a new mDNS service (app.cpp, announce_cycle)
     void cycle(int index);
     static constexpr int WITHDRAW_S = 15;
     bool start();

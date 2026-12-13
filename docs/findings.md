@@ -87,7 +87,8 @@ Details in [kernel.md](kernel.md). What cost time:
 - **The headphone output unmuted for a moment at every start.** The jack's switch was read before its input device
   was opened, and a missing switch counts as plugged. The plug switches now open with the mixer's routing.
 - **Home Assistant's timezone was applied on the API's thread** (`setenv`, which is not thread-safe, while the log
-  reads the zone from every thread). It now waits for the main loop.
+  reads the zone from every thread). It now waits for the main loop, and one lock covers every `localtime_r` of the
+  daemon's and the change of `TZ` (musl's `tzset` reads the string `setenv` frees).
 
 ## Bluetooth
 

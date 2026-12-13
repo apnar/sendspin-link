@@ -18,5 +18,4 @@ struct Status {
     int wifi_signal = 0;         // dBm while on Wi-Fi
     float soc_temp = NAN;        // °C (mainline kernel)
     std::string wifi_security;   // WPA3, WPA2, Open while on Wi-Fi
-    std::string clock_source;    // "Home Assistant", "NTP" ("" where the daemon does not keep the clock)
 };

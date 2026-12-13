@@ -95,7 +95,22 @@ from several projects. Each phase keeps behaviour identical and is tested before
 | 5 | Borrowed code: THIRD-PARTY rows (Improv port, persistence provider, Bluetooth firmware), origin headers on ported files, the persistence provider out of sendspin-cpp's examples, sendspin-cpp pinned, upstream reports for the bugs worked around, kernel patch 7001 split, dev-only kernel tools apart | done; the upstream reports are drafts in `upstream.md`, not filed |
 | 2 | Settings defined once: one table drives apply, save, the Home Assistant entities, state and commands; a test ties it to the settings page | done |
 | 3 | `main()` broken up: an `App` with `ha_bridge`, `web_handlers`, `net_control`, `system_info`, `setup_hooks`; the main loop's statics become members; a platform interface for most `SL_LINK_HW` blocks | done (main.cpp 1647 lines to 24; `SL_LINK_HW` blocks from 29 to 5) |
-| 4 | Module hygiene: `LinkHw` split (mixer, inputs, LEDs, controls), WPA key derivation in its own file with test vectors, ESPHome clients joinable with per-client send queues, one stop signal for the poll loops, one error-string convention | done; Bluetooth management commands cannot be tagged (the protocol has no request id): the drain before each command stays |
+| 4 | Module hygiene: `LinkHw` split (mixer, inputs, LEDs, controls), WPA key derivation in its own file with test vectors, ESPHome clients joinable, sends that never wait (a client that stops reading is closed, instead of per-client queues), one stop signal for the poll loops, one error-string convention | done; Bluetooth management commands cannot be tagged (the protocol has no request id): the drain before each command stays |
 | 6 | Scripts: `link-net`'s failure-reason mapping and `wpa_cli` calls factored, a `status` command, a host test harness, shellcheck | done |
 | 7 | Comments and docs: dated history out of code comments into `findings.md`, `daemon.md` for the new layout | done |
 | 8 | Hardware retest on the Link (boot, playback, line-in, knob, button, lights, entities against the snapshot, settings page, network trial, phone setup, 10-second reset) | done 2026-12-13 for what needs no hands: the new kernel (no `/dev/mem`) through a software reboot, playback and line-in, both snapshots, settings saved from the page and Home Assistant, a Wi-Fi trial (WPA3, the signal through `link-net status`) reverted unconfirmed; open: the knob, the button and the lights, the 10-second hold, a phone's setup |
+
+### Review of the refactoring (2026-12-13)
+
+An independent review of be5b00b..4e482a2 before they were pushed. No critical findings; all fixed in the next
+commit except where noted.
+
+| Severity | Finding | Status |
+|---|---|---|
+| high | The host snapshots described the build machine (its thermal zone and cpufreq): CI would have failed | fixed: the PC build shows neither; the host snapshot holds the default settings' values too |
+| medium | The link-net test relied on the PATH: under busybox ash (which runs its applets first) it changed the host | fixed: with a test root, link-net refuses to run unless every tool that changes the system is a stub |
+| medium | The timezone change still raced the log's localtime_r (musl's tzset reads the string setenv frees) | fixed: one lock around every localtime_r and the change |
+| medium | Home Assistant's time was asked again only on its pings, which a busy link does not get | fixed: the main loop asks each connection every 6 h |
+| low | link-net test timing margins; "at once" not timed; one dropped client logged once a message; a shutdown race on the API pointer; a capture could outlast its time; base64 not strict; two scripts outside shellcheck; snapshots without `disabled_by_default` | fixed |
+| nit | Stale `main.cpp` references, a dead status field, two dates, a misplaced comment, an ambiguous JSON overload, the waker's eventfd failure, warnings for successful Wi-Fi tests, an unpinned zig and ruff in CI | fixed |
+| note | `link-net`'s security: `*SAE*` (FT-SAE now WPA3) instead of `SAE*` | kept (intended) |

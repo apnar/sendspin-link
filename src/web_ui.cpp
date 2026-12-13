@@ -114,7 +114,7 @@ bool WebUi::start() {
 void WebUi::run() {
     while (run_.load()) {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
-        if (poll(p, 2, -1) <= 0 || !(p[0].revents & POLLIN)) continue;
+        if (poll(p, 2, wake_.timeout_ms()) <= 0 || !(p[0].revents & POLLIN)) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
@@ -191,7 +191,7 @@ void WebUi::serve(int fd) {
         std::string auth = hdr["authorization"], got;
         if (sl::lower(auth.substr(0, 6)) == "basic ") {
             std::string cred;
-            if (!sl::b64_decode(auth.substr(6), &cred)) cred.clear();
+            if (!sl::b64_decode(sl::trim(auth.substr(6)), &cred)) cred.clear();
             if (size_t c = cred.find(':'); c != std::string::npos) got = cred.substr(c + 1);
         }
         if (!same(got, pw)) {

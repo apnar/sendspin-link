@@ -262,7 +262,7 @@ void App::refresh_status() {
         s.level = cap_->level_dbfs();
         s.streaming = cap_->streaming();
     }
-    s.input = cap_ ? Hw::name(hw_.input()) : "off";
+    if (ON_LINK) s.input = cap_ ? Hw::name(hw_.input()) : "off";
     s.headphones = hw_.headphones();
     s.iface = net_.iface();
     s.wifi_signal = net_.wifi_signal();

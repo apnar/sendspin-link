@@ -27,7 +27,12 @@ void write(Level l, const char* tag, const char* fmt, ...) {
     clock_gettime(CLOCK_REALTIME, &ts);
     tm t{};
     // a wall clock before 2025 is the one the Link starts with, not the time: seconds since boot instead
-    if (ts.tv_sec > 1735689600 && localtime_r(&ts.tv_sec, &t)) {
+    bool local;
+    {
+        std::lock_guard<std::mutex> l(zone_mutex());
+        local = ts.tv_sec > 1735689600 && localtime_r(&ts.tv_sec, &t);
+    }
+    if (local) {
         n = strftime(line, sizeof line, "%m-%d %H:%M:%S", &t);
         n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, ".%03ld ", ts.tv_nsec / 1000000));
     } else {
@@ -55,6 +60,11 @@ void write(Level l, const char* tag, const char* fmt, ...) {
         }
         off += static_cast<size_t>(w);
     }
+}
+
+std::mutex& zone_mutex() {
+    static std::mutex m;
+    return m;
 }
 
 std::string err(int e) { return std::generic_category().message(e); }

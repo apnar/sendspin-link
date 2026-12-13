@@ -19,6 +19,8 @@ public:
     Waker& operator=(const Waker&) = delete;
 
     int fd() const { return fd_; }
+    // poll's timeout: none, or (no eventfd: poll ignores -1) a quarter second, so a stop is still seen
+    int timeout_ms() const { return fd_ >= 0 ? -1 : 250; }
     void wake() const {
         uint64_t one = 1;
         (void)!::write(fd_, &one, sizeof one);

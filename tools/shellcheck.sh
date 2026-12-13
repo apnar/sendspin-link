@@ -3,5 +3,5 @@
 # as POSIX sh (their shebang says sh).
 cd "$(dirname "$0")/.." || exit 1
 exec shellcheck "$@" linux/overlay/usr/local/bin/* linux/overlay/usr/local/sbin/* linux/overlay/etc/init.d/* \
-    kernel/initramfs/init kernel/*.sh kernel/dev/*.sh linux/build-rootfs.sh fuzz/run.sh tests/host-snapshots.sh tests/link-snapshots.sh tests/link-net/run.sh tests/link-net/stubs/* tools/shellcheck.sh \
+    linux/overlay/sbin/reboot kernel/initramfs/usr/share/udhcpc/default.script kernel/initramfs/init kernel/*.sh kernel/dev/*.sh linux/build-rootfs.sh fuzz/run.sh tests/host-snapshots.sh tests/link-snapshots.sh tests/link-net/run.sh tests/link-net/stubs/* tools/shellcheck.sh \
     cmake/*.sh

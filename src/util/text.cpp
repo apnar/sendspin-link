@@ -77,13 +77,14 @@ std::string b64_encode(const std::string& bytes) {
 bool b64_decode(const std::string& in, std::string* out) {
     uint32_t buf = 0;
     int bits = 0;
+    size_t i = 0, sym = 0;
     std::string o;
-    for (char c : in) {
+    o.reserve(in.size());   // (no reallocation: a key decoded here leaves no copy behind)
+    for (; i < in.size(); i++) {
+        const char c = in[i];
         const char* q = c ? std::strchr(B64, c) : nullptr;
-        if (!q) {
-            if (c == '=' || c == '\n' || c == '\r') break;
-            return false;
-        }
+        if (!q) break;
+        sym++;
         buf = buf << 6 | static_cast<uint32_t>(q - B64);
         bits += 6;
         if (bits >= 8) {
@@ -91,6 +92,11 @@ bool b64_decode(const std::string& in, std::string* out) {
             o += static_cast<char>(buf >> bits & 0xff);
         }
     }
+    // then only the padding a whole group needs, and line ends
+    size_t pad = 0;
+    while (i < in.size() && in[i] == '=') { pad++; i++; }
+    while (i < in.size() && (in[i] == '\n' || in[i] == '\r')) i++;
+    if (i != in.size() || sym % 4 == 1 || (pad && (sym + pad) % 4 != 0) || pad > 2) return false;
     *out = std::move(o);
     return true;
 }

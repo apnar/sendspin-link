@@ -10,7 +10,8 @@
   "max_value": 100.0,
   "step": 1.0,
   "unit_of_measurement": "%",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -23,7 +24,8 @@
   "max_value": -10.0,
   "step": 1.0,
   "unit_of_measurement": "dBFS",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -37,7 +39,8 @@
   "step": 1.0,
   "unit_of_measurement": "s",
   "device_class": "duration",
-  "mode": 1
+  "mode": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "SwitchInfo",
@@ -45,7 +48,8 @@
   "object_id": "line_in_streaming",
   "name": "Line-in streaming",
   "icon": "mdi:record-player",
-  "category": 1
+  "category": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "BinarySensorInfo",
@@ -54,7 +58,8 @@
   "name": "Input signal",
   "icon": "",
   "category": 0,
-  "device_class": "sound"
+  "device_class": "sound",
+  "disabled_by_default": false
  },
  {
   "kind": "SensorInfo",
@@ -65,7 +70,8 @@
   "category": 2,
   "unit_of_measurement": "dBFS",
   "accuracy_decimals": 0,
-  "state_class": 1
+  "state_class": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "BinarySensorInfo",
@@ -74,19 +80,8 @@
   "name": "Line-in streaming now",
   "icon": "mdi:access-point",
   "category": 0,
-  "device_class": "running"
- },
- {
-  "kind": "SensorInfo",
-  "key": 27,
-  "object_id": "soc_temperature",
-  "name": "SoC temperature",
-  "icon": "mdi:thermometer",
-  "category": 2,
-  "unit_of_measurement": "°C",
-  "device_class": "temperature",
-  "accuracy_decimals": 0,
-  "state_class": 1
+  "device_class": "running",
+  "disabled_by_default": false
  },
  {
   "kind": "ButtonInfo",
@@ -95,6 +90,7 @@
   "name": "Restart",
   "icon": "",
   "category": 1,
-  "device_class": "restart"
+  "device_class": "restart",
+  "disabled_by_default": false
  }
 ]

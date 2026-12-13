@@ -124,6 +124,7 @@ private:
 
     std::unique_ptr<MdnsResponder> announce_;
     std::unique_ptr<EsphomeApi> api_;
+    EsphomeApi* api_raw_ = nullptr;          // the same, for the API's own threads (ha_command)
     std::mutex mdns_txt_mu_;                 // mdns_esphome_txt_ is set after the API thread runs, which may call it
     std::function<void()> mdns_esphome_txt_;
     std::unique_ptr<WebUi> web_;
@@ -144,5 +145,6 @@ private:
     bool told_any_ = false;
     int64_t level_told_ms_ = -100000, signal_told_ms_ = -100000, temp_told_ms_ = -100000;
     int signal_told_ = 0;
+    int64_t next_time_ask_ms_ = 0;
     float temp_told_ = NAN;
 };

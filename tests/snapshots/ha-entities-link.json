@@ -11,7 +11,8 @@
    "RCA",
    "Optical",
    "Coaxial"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "SelectInfo",
@@ -23,7 +24,8 @@
   "options": [
    "Optical first",
    "Coaxial first"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "SelectInfo",
@@ -35,7 +37,8 @@
   "options": [
    "Volume-controlled",
    "Fixed line level"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -48,7 +51,8 @@
   "max_value": 100.0,
   "step": 1.0,
   "unit_of_measurement": "%",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -61,7 +65,8 @@
   "max_value": 100.0,
   "step": 1.0,
   "unit_of_measurement": "%",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -74,7 +79,8 @@
   "max_value": -10.0,
   "step": 1.0,
   "unit_of_measurement": "dBFS",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -88,7 +94,8 @@
   "step": 1.0,
   "unit_of_measurement": "s",
   "device_class": "duration",
-  "mode": 1
+  "mode": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -100,7 +107,8 @@
   "min_value": 1.0,
   "max_value": 10.0,
   "step": 1.0,
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "SelectInfo",
@@ -113,7 +121,8 @@
    "Play / pause",
    "Mute / unmute",
    "Nothing"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -126,7 +135,8 @@
   "max_value": 100.0,
   "step": 1.0,
   "unit_of_measurement": "%",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "SwitchInfo",
@@ -134,7 +144,8 @@
   "object_id": "show_volume_on_ring",
   "name": "Show volume on the ring",
   "icon": "mdi:circle-slice-5",
-  "category": 1
+  "category": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "SwitchInfo",
@@ -142,7 +153,8 @@
   "object_id": "line_in_streaming",
   "name": "Line-in streaming",
   "icon": "mdi:record-player",
-  "category": 1
+  "category": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "SelectInfo",
@@ -155,7 +167,8 @@
    "Low-pass (Link crossover)",
    "Full range",
    "Off"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -169,7 +182,8 @@
   "step": 5.0,
   "unit_of_measurement": "Hz",
   "device_class": "frequency",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "NumberInfo",
@@ -182,7 +196,8 @@
   "max_value": 12.0,
   "step": 1.0,
   "unit_of_measurement": "dB",
-  "mode": 2
+  "mode": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "SelectInfo",
@@ -194,7 +209,8 @@
   "options": [
    "Normal",
    "Inverted"
-  ]
+  ],
+  "disabled_by_default": false
  },
  {
   "kind": "SwitchInfo",
@@ -202,7 +218,8 @@
   "object_id": "rca_high_pass",
   "name": "RCA high-pass at the crossover",
   "icon": "mdi:filter",
-  "category": 1
+  "category": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "BinarySensorInfo",
@@ -211,7 +228,8 @@
   "name": "Input signal",
   "icon": "",
   "category": 0,
-  "device_class": "sound"
+  "device_class": "sound",
+  "disabled_by_default": false
  },
  {
   "kind": "SensorInfo",
@@ -222,7 +240,8 @@
   "category": 2,
   "unit_of_measurement": "dBFS",
   "accuracy_decimals": 0,
-  "state_class": 1
+  "state_class": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "TextSensorInfo",
@@ -230,7 +249,8 @@
   "object_id": "current_input",
   "name": "Current input",
   "icon": "mdi:import",
-  "category": 0
+  "category": 0,
+  "disabled_by_default": false
  },
  {
   "kind": "BinarySensorInfo",
@@ -239,7 +259,8 @@
   "name": "Headphones",
   "icon": "",
   "category": 2,
-  "device_class": "plug"
+  "device_class": "plug",
+  "disabled_by_default": false
  },
  {
   "kind": "BinarySensorInfo",
@@ -248,7 +269,8 @@
   "name": "Line-in streaming now",
   "icon": "mdi:access-point",
   "category": 0,
-  "device_class": "running"
+  "device_class": "running",
+  "disabled_by_default": false
  },
  {
   "kind": "TextSensorInfo",
@@ -256,7 +278,8 @@
   "object_id": "connection",
   "name": "Connection",
   "icon": "mdi:lan-connect",
-  "category": 2
+  "category": 2,
+  "disabled_by_default": false
  },
  {
   "kind": "SensorInfo",
@@ -268,7 +291,8 @@
   "unit_of_measurement": "dBm",
   "device_class": "signal_strength",
   "accuracy_decimals": 0,
-  "state_class": 1
+  "state_class": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "SensorInfo",
@@ -280,7 +304,8 @@
   "unit_of_measurement": "°C",
   "device_class": "temperature",
   "accuracy_decimals": 0,
-  "state_class": 1
+  "state_class": 1,
+  "disabled_by_default": false
  },
  {
   "kind": "ButtonInfo",
@@ -289,6 +314,7 @@
   "name": "Restart",
   "icon": "",
   "category": 1,
-  "device_class": "restart"
+  "device_class": "restart",
+  "disabled_by_default": false
  }
 ]

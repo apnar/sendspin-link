@@ -7,6 +7,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   link:
     runs-on: ubuntu-24.04
@@ -15,7 +18,9 @@ jobs:
         with: { submodules: recursive }
       - name: zig 0.13.0
         run: |
-          curl -sSfL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          curl -sSfL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
           echo "ZIG=$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" >> "$GITHUB_ENV"
       - name: build
         run: |
@@ -72,4 +77,4 @@ jobs:
       - name: link-net (stubbed tools, a folder for /)
         run: tests/link-net/run.sh
       - name: ruff
-        run: pipx run ruff check .
+        run: pipx run ruff==0.17.7 check .

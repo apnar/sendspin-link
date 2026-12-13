@@ -28,7 +28,8 @@ void App::start_api() {
         d.web_port = static_cast<uint16_t>(opt_.web_port);
         return d;
     };
-    ah.entities = [] { return ha_entities(ON_LINK, ON_LINK, !std::isnan(soc_temp())); };
+    // (the SoC's temperature on the Link alone: a PC's own thermal zone is no business of Home Assistant's here)
+    ah.entities = [] { return ha_entities(ON_LINK, ON_LINK, ON_LINK && !std::isnan(soc_temp())); };
     ah.state = [this](uint32_t key) { return ha_state(key); };
     ah.command = [this](uint32_t key, const EsphomeApi::State& v) { ha_command(key, v); };
     ah.sendspin_client_id = [this] { return client_id_; };
@@ -41,6 +42,7 @@ void App::start_api() {
         ah.time = [this](uint32_t epoch, const std::string& tz) { clock_.from_ha(epoch, tz); };
     }
     api_ = std::make_unique<EsphomeApi>(static_cast<uint16_t>(opt_.esphome_port), opt_.state + "/esphome-key", ah);
+    api_raw_ = api_.get();
     api_->on_key_changed = [this] {   // set before the thread starts
         std::lock_guard<std::mutex> l(mdns_txt_mu_);
         if (mdns_esphome_txt_) mdns_esphome_txt_();
@@ -114,7 +116,9 @@ void App::ha_command(uint32_t key, const EsphomeApi::State& v) {
         err = change_settings(form, nullptr);
     }
     if (!err.empty()) LOGW("esphome", "a command refused: %s", one_line(err).c_str());
-    if (api_) api_->publish(key);      // the state Home Assistant shows: the new one, or the old one back
+    // the state Home Assistant shows: the new one, or the old one back (api_raw_: this runs on the API's own threads,
+    // which its destructor joins while api_ is already reset)
+    api_raw_->publish(key);
 }
 
 // Status changes to Home Assistant (outside cfg_mu_: the states take it).  The level at most every 10 s and only by
@@ -161,4 +165,8 @@ void App::publish_status() {
     told_.level = level;
     told_any_ = true;
     for (uint32_t k : keys) api_->publish(k);
+    if (ON_LINK && now >= next_time_ask_ms_) {   // (ask_time_all asks each connection at most every 6 h)
+        next_time_ask_ms_ = now + 60000;
+        api_->ask_time_all();
+    }
 }

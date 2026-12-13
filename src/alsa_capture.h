@@ -49,7 +49,7 @@ private:
 
     static constexpr int CARD = 0;
     // The ADC's and the CS8422's (its SRC's) own delay before the samples reach ALSA: the measured round trip
-    // (sendspin-link -L, 1.745 ms) less the DAC's 0.3 ms taken in main.cpp; each period's capture time is moved
+    // (sendspin-link -L, 1.745 ms) less the DAC's 0.3 ms taken in options.cpp; each period's capture time is moved
     // that much earlier, so the source's timestamps say when the sound was at the jack
     static constexpr int64_t CAPTURE_LATENCY_US = 1445;
     static constexpr uint32_t PERIOD_FRAMES = RATE / 50;   // 20 ms

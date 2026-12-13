@@ -45,6 +45,13 @@ export PATH=${LINK_NET_PATH:+$LINK_NET_PATH:}/usr/local/bin:/usr/sbin:/usr/bin:/
 # (tests: tests/link-net/run.sh sets LINK_NET_ROOT, a folder that stands for /, and LINK_NET_PATH, stubs of the
 # tools; empty on the Link)
 R=${LINK_NET_ROOT:-}
+# with a test root, every tool that changes the system must be a stub: a shell that runs its own applets before the
+# PATH (busybox ash on a PC) would otherwise rename the host and flush its addresses
+if [ -n "$R" ]; then
+    for t in hostname ip udhcpc pkill wpa_supplicant wpa_cli iw arping ntpd insmod mount umount; do
+        case "$(command -v $t)" in "$LINK_NET_PATH"/*) ;; *) echo "link-net: a test root, but $t is not a stub" >&2; exit 3 ;; esac
+    done
+fi
 C=$R/data/sendspin-linux/network.conf
 W=$R/data/sendspin-linux/wifi
 PENDING=$R/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)

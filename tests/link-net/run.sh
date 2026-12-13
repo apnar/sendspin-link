@@ -2,7 +2,7 @@
 # link-net (linux/overlay/usr/local/bin/link-net) on a PC: a folder stands for /, stubs stand for ip, udhcpc,
 # wpa_supplicant, wpa_cli, iw and the rest (tests/link-net/stubs, which record their calls; nothing on the host is
 # touched).  The trial's logic (apply, confirm, the revert at its end, revert, reset during a trial, a second apply),
-# online's answers, status and the scan's parsing.  About 30 s (the trials run with a 3 s wait).
+# online's answers, status and the scan's parsing.  About 40 s (the trials run with an 8 s wait).
 #   tests/link-net/run.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -12,8 +12,13 @@ check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fails=$((fa
 is() { [ "$1" = "$2" ]; echo $?; }
 
 # A fresh root: the old settings in network.conf, eth0 with a carrier, wlan0 present (the driver "loaded")
+ROOTS=""
+# shellcheck disable=SC2329  # (the EXIT trap calls it)
+cleanup() { for root in $ROOTS; do rm -rf "$root"; done; }
+trap cleanup EXIT
 fresh() {
     R=$(mktemp -d)
+    ROOTS="$ROOTS $R"
     mkdir -p "$R/data/sendspin-linux" "$R/run" "$R/proc" "$R/etc" "$R/stub" "$R/sys/class/net/eth0" "$R/sys/class/net/wlan0"
     ln -s /proc/uptime "$R/proc/uptime"
     echo 1 > "$R/sys/class/net/eth0/carrier"
@@ -21,7 +26,7 @@ fresh() {
     printf 'HOSTNAME=old-name\nADDRESS=192.0.2.50/24\nGATEWAY=192.0.2.1\nCONNECTION=ethernet\nWIFI_SSID=6e6574\n' \
         > "$R/data/sendspin-linux/network.conf"
     printf 'HOSTNAME=new-name\nCONNECTION=auto\n' > "$R/new.conf"
-    export LINK_NET_ROOT="$R" LINK_NET_PATH="$HERE/stubs" LINK_NET_WAIT=3
+    export LINK_NET_ROOT="$R" LINK_NET_PATH="$HERE/stubs" LINK_NET_WAIT=8
 }
 conf() { cat "$R/data/sendspin-linux/network.conf"; }
 markers() { for m in pending confirm reverting revert; do [ -e "$R/run/link-net.$m" ] && printf 'link-net.%s ' $m; done; }
@@ -45,7 +50,7 @@ check $gone "confirm: the previous settings removed"
 # 2. apply and nothing: back to the old settings at the trial's end
 fresh
 "$LN" apply "$R/new.conf" > /dev/null
-sleep 5
+sleep 10
 settle
 check "$(conf | grep -q old-name; echo $?)" "no confirm: the old settings back after the trial"
 check "$(is "$(markers)" "")" "no confirm: no markers left"
@@ -66,7 +71,7 @@ fresh
 "$LN" reset > /dev/null
 check "$(conf | grep -q old-name && ! conf | grep -q ADDRESS= && conf | grep -qx CONNECTION=auto && conf | grep -q WIFI_SSID=6e6574; echo $?)" \
       "reset during a trial: the old settings, DHCP, automatic, Wi-Fi kept"
-sleep 4
+sleep 9
 settle
 check "$(conf | grep -q old-name && ! conf | grep -q ADDRESS=; echo $?)" "reset: the trial's end changes nothing more"
 check "$(is "$(markers)" "")" "reset: no markers left"
@@ -81,7 +86,11 @@ rm "$R/stub/addr-wlan0"
 echo 0 > "$R/sys/class/net/wlan0/carrier"
 printf 'wpa_state=4WAY_HANDSHAKE\n' > "$R/stub/wpa-status"
 printf 'network id / ssid / bssid / flags\n0\tnet\tany\t[CURRENT][TEMP-DISABLED]\n' > "$R/stub/wpa-networks"
-check "$(is "$("$LN" online 5)" "fail the password was not accepted")" "online: a wrong password, at once"
+t0=$(date +%s)
+out=$("$LN" online 10)
+check "$(is "$out" "fail the password was not accepted")" "online: a wrong password"
+took=$(( $(date +%s) - t0 ))
+check "$( [ "$took" -le 3 ] && echo 0 || echo 1)" "... said at once, not at the deadline (${took} s)"
 printf 'wpa_state=SCANNING\n' > "$R/stub/wpa-status"
 : > "$R/stub/wpa-networks"
 check "$(is "$("$LN" online 2)" "fail the network was not found")" "online: no network"

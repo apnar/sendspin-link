@@ -74,7 +74,7 @@ public:
         std::function<std::string()> pairing_token;
         // The time from Home Assistant (GetTimeRequest/Response, whole seconds) and its timezone as a POSIX TZ rule
         // ("" when it sent none).  Asked only over the connection with the device key, when it subscribes and then
-        // every 6 h on its pings, and only while want_time says so: it decides which clock the Link keeps
+        // every 6 h (ask_time_all), and only while want_time says so: it decides which clock the Link keeps
         std::function<bool()> want_time;
         std::function<void(uint32_t epoch, const std::string& tz)> time;
     };
@@ -89,6 +89,7 @@ public:
 
     // A state changed: sent to every client that subscribed (call without holding a lock handlers.state takes)
     void publish(uint32_t key);
+    void ask_time_all();     // main loop, now and then: Home Assistant's time again where it is due
     void publish_all();
     // The entity list changed: ESPHome has no message for that, so the links close and Home Assistant lists again
     void relist();

@@ -18,17 +18,18 @@ std::string hex_encode(const std::string& bytes);    // lower-case
 bool hex_decode(const std::string& hex, std::string* out);
 
 std::string b64_encode(const std::string& bytes);    // standard alphabet, padded
-// Strict: the standard alphabet up to '=' or a line end; any other character is a failure
+// Strict: the standard alphabet, then only the padding a whole group needs and line ends; anything else, or a
+// length no encoder makes, is a failure
 bool b64_decode(const std::string& in, std::string* out);
 
-std::string json_str(const std::string& s);
+std::string json_str(const std::string& s);          // a JSON string literal, quoted and escaped
 
 // Numbers from text, the whole of it (no trailing junk; leading and trailing spaces are allowed)
 bool parse_long(const std::string& s, long* out, int base = 10);
 long to_long(const std::string& s, long dflt);
 double to_double(const std::string& s, double dflt);
 // Whitespace-separated words
-std::vector<std::string> words(const std::string& s);          // a JSON string literal, quoted and escaped
+std::vector<std::string> words(const std::string& s);
 
 // A JSON object, member by member: Json().add("a", 1).add("b", "x").str() == {"a":1,"b":"x"}
 class Json {
@@ -38,6 +39,7 @@ public:
     Json& add(const char* k, bool v) { return raw(k, v ? "true" : "false"); }
     template <typename T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, int> = 0>
     Json& add(const char* k, T v) { return raw(k, std::to_string(v)); }
+    Json& add(const char* k, double v) = delete;   // a number with decimals: say how many
     Json& add(const char* k, double v, int decimals) {
         char b[48];
         std::snprintf(b, sizeof b, "%.*f", decimals, v);

@@ -44,7 +44,7 @@ void usage(const char* p) {
 }  // namespace
 
 // The output's latency: the DAC's own delay below the DMA.  Measured on the Link (sendspin-link -L, line out wired to
-// line in, 2026-12-09): 1.745 ms round trip beyond the driver's figures, the DAC, the ADC and the CS8422's SRC
+// line in): 1.745 ms round trip beyond the driver's figures, the DAC, the ADC and the CS8422's SRC
 // together; 0.3 ms of it taken as the DAC's (a delta-sigma DAC's filter: tenths of a millisecond), the rest the
 // capture's (alsa_capture.h CAPTURE_LATENCY_US).  An estimate of the split, not a measurement of it
 Options::Options() : port(sendspin::SendspinClientConfig::DEFAULT_SERVER_PORT), web_port(DEFAULT_WEB_PORT) {}

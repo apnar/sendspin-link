@@ -60,9 +60,13 @@ void ClockSync::start() {
         size_t e = z.size() > 1 ? z.rfind('\n', z.size() - 2) : std::string::npos;
         if (z.rfind("TZif", 0) == 0 && e != std::string::npos) tz_ = z.substr(e + 1, z.size() - e - 2);
     }
-    // TZ is set on the main thread only (here, before other threads, and in tick()); musl reads it under its own
-    // lock in localtime_r
-    if (!tz_.empty()) { setenv("TZ", tz_.c_str(), 1); tzset(); }   // NOLINT(concurrency-mt-unsafe)
+    // TZ is set on the main thread only (here, before other threads, and in tick()), under the log's zone lock,
+    // which every localtime_r of ours takes too
+    if (!tz_.empty()) {
+        std::lock_guard<std::mutex> z(sl::log::zone_mutex());
+        setenv("TZ", tz_.c_str(), 1);   // NOLINT(concurrency-mt-unsafe)
+        tzset();
+    }
 }
 
 void ClockSync::from_ha(uint32_t epoch, const std::string& tz) {
@@ -112,7 +116,11 @@ void ClockSync::tick(const std::string& mode, bool ha_keyed) {
         std::lock_guard<std::mutex> l(mu_);
         tz.swap(tz_pending_);
     }
-    if (!tz.empty()) { setenv("TZ", tz.c_str(), 1); tzset(); }   // NOLINT(concurrency-mt-unsafe): the main thread
+    if (!tz.empty()) {
+        std::lock_guard<std::mutex> z(sl::log::zone_mutex());
+        setenv("TZ", tz.c_str(), 1);   // NOLINT(concurrency-mt-unsafe): the main thread, under the zone lock
+        tzset();
+    }
     const int64_t now = sl::mono_ms();
     if (now < next_check_ms_) return;
     next_check_ms_ = now + 5000;
@@ -145,7 +153,10 @@ void ClockSync::json(sl::Json& j) const {
     char text[48] = "";
     time_t secs = now.tv_sec;
     tm lt{};
-    if (localtime_r(&secs, &lt)) strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %Z", &lt);
+    {
+        std::lock_guard<std::mutex> z(sl::log::zone_mutex());
+        if (localtime_r(&secs, &lt)) strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %Z", &lt);
+    }
     j.add("clock_text", text).add("clock", static_cast<long long>(now.tv_sec))
         .add("clock_source", manage_ ? (by_ha_ ? "Home Assistant" : "NTP") : "")
         .add("clock_set", static_cast<long long>(set_at_)).add("tz", tz_);

@@ -15,7 +15,7 @@
 //     LINK_SECS in any case (a phone that keeps talking cannot keep it); identify at most once in IDENT_SECS for it;
 //   - a failed switch gives a phone another ONLINE_SECS on a network (to try again), but HELD_SECS on one in all.
 // Set up: Home Assistant adopted the Link, the settings page has a password, or the Link has been on a network
-// before (main.cpp keeps that mark): only a Link that never had a network is open to any phone.
+// before (app_setup.cpp keeps that mark): only a Link that never had a network is open to any phone.
 // The press cannot tell whose phone waits: docs/setup-from-a-phone.md says to press only when your own app asks.
 #pragma once
 

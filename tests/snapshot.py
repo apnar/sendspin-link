@@ -3,8 +3,9 @@
 
     snapshot.py entities HOST PORT [KEYFILE]   Home Assistant's view: every entity (key, object id, name, kind,
                                               options, limits, unit, class, category, icon), sorted by key
-    snapshot.py page URL                       the settings page's JSON: /api/status and /api/settings as shapes
-                                              (key and type; values only where they are fixed by the build)
+    snapshot.py page URL [--values]            the settings page's JSON: /api/status and /api/settings as shapes
+                                              (key and type); --values: the settings' values too (a fresh state
+                                              folder's: the defaults)
     snapshot.py check NAME JSON-FILE ...       compare a fresh dump (stdin) with tests/snapshots/NAME.json
 
 Values that differ between units or over time (addresses, levels, clocks, names) are never stored: only shapes.
@@ -29,7 +30,7 @@ def entities(host, port, keyfile=None):
             d = {"kind": type(e).__name__, "key": e.key, "object_id": e.object_id, "name": e.name,
                  "icon": e.icon, "category": int(e.entity_category)}
             for f in ("options", "min_value", "max_value", "step", "unit_of_measurement", "device_class", "mode",
-                      "accuracy_decimals", "state_class"):
+                      "accuracy_decimals", "state_class", "disabled_by_default"):
                 v = getattr(e, f, None)
                 if v is None or v == "" or v == []:
                     continue
@@ -53,11 +54,13 @@ def shape(v):
     return "null"
 
 
-def page(url):
+def page(url, values=False):
     get = lambda p: json.load(urllib.request.urlopen(url.rstrip("/") + p, timeout=10))
     st, se = get("/api/status"), get("/api/settings")
-    # the settings' keys and the build's capabilities are fixed; their values are the owner's
-    return {"status": shape(st), "settings": {"caps": shape(se["caps"]), "settings": sorted(se["settings"]),
+    # the settings' keys and the build's capabilities are fixed; their values are the owner's, except on a fresh
+    # state folder (values: the defaults, which a refactor must not change either)
+    return {"status": shape(st), "settings": {"caps": shape(se["caps"]),
+                                              "settings": se["settings"] if values else sorted(se["settings"]),
                                               "network": sorted(se.get("network", {}))}}
 
 
@@ -65,7 +68,7 @@ def main():
     if sys.argv[1] == "entities":
         print(json.dumps(entities(*sys.argv[2:]), indent=1, ensure_ascii=False))
     elif sys.argv[1] == "page":
-        print(json.dumps(page(sys.argv[2]), indent=1))
+        print(json.dumps(page(sys.argv[2], values="--values" in sys.argv), indent=1))
     elif sys.argv[1] == "check":
         want = json.load(open(os.path.join(HERE, "snapshots", sys.argv[2] + ".json")))
         got = json.load(sys.stdin)

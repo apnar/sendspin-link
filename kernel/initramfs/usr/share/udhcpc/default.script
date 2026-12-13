@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2154  # interface, ip, subnet, router: udhcpc's environment
 # busybox udhcpc: apply the lease (stay mode only)
 case "$1" in
     bound|renew)

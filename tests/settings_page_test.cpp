@@ -92,7 +92,8 @@ int main() {
                 break;
             case SettingDef::LAST_OR_INT: {
                 Field n = field(page, k);   // a hidden field, set from a mode select and a number
-                std::string num = page.substr(page.find("id=\"" + k + "_n\""), 120);
+                size_t at = page.find("id=\"" + k + "_n\"");
+                std::string num = at == std::string::npos ? "" : page.substr(at, 120);
                 check(n.type == "hidden" && attr("<" + num, "min") == std::to_string(d.lo) &&
                           attr("<" + num, "max") == std::to_string(d.hi),
                       k + ": a hidden field and a number with its limits");

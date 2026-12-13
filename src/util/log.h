@@ -4,6 +4,7 @@
 // sendspin-cpp's own lines ("W connection: ...") carry no time.
 #pragma once
 
+#include <mutex>
 #include <string>
 
 namespace sl::log {
@@ -13,6 +14,10 @@ enum Level { ERROR = 0, WARN = 1, INFO = 2, DEBUG = 3 };
 void set_level(Level l);       // lines above it are dropped (default INFO; -v: DEBUG)
 bool enabled(Level l);
 void write(Level l, const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+
+// The process's timezone: held around localtime_r and around a change of TZ (setenv, tzset), which musl does not
+// make safe against each other (getenv in its tzset reads the string setenv frees)
+std::mutex& zone_mutex();
 
 // errno's text, thread-safe (strerror is not)
 std::string err(int e);

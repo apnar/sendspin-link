@@ -69,17 +69,26 @@ std::string capture(const std::vector<std::string>& args, int secs, size_t max) 
     std::string out;
     const int64_t end = mono_ms() + secs * 1000LL;
     char buf[4096];
+    bool eof = false;
     while (out.size() < max) {
         const int64_t left = end - mono_ms();
         if (left <= 0) break;
         pollfd p{fd[0], POLLIN, 0};
-        if (poll(&p, 1, static_cast<int>(left)) <= 0) break;
+        int r = poll(&p, 1, static_cast<int>(left));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
         ssize_t n = read(fd[0], buf, sizeof buf);
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            eof = n == 0;
+            break;
+        }
         out.append(buf, static_cast<size_t>(n));
     }
     close(fd[0]);
-    if (mono_ms() >= end || out.size() >= max) kill(-pid, SIGKILL);   // its own session: the group goes too
+    // past the time, over the size, or still running with its output closed: it and its session go (waiting for it
+    // could outlast the time); after its end of output, it is waited for as it exits
+    if (!eof) kill(-pid, SIGKILL);
     wait_status(pid);
     if (out.size() > max) out.resize(max);
     return out;

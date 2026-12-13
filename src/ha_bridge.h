@@ -1,6 +1,6 @@
 // sendspin-link: what Home Assistant sees of the Link (esphome_api.h): its entities, and for the settings among them
 // their states and commands, from the settings' table (settings.h, SettingDef).  The status entities' states come
-// from the main loop's status (main.cpp)
+// from the main loop's status (app_ha.cpp)
 #pragma once
 
 #include <map>

@@ -276,7 +276,7 @@ void MdnsResponder::run() {
         if (withdrawn_ >= 0 && back_at < due) due = back_at;
         long ms = std::chrono::duration_cast<std::chrono::milliseconds>(due - clock::now()).count();
         pollfd p[2] = {{fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
-        int r = poll(p, 2, static_cast<int>(ms < 0 ? 0 : ms > 5000 ? 5000 : ms));
+        int r = poll(p, 2, static_cast<int>(ms < 0 ? 0 : ms > 5000 ? 5000 : ms > 250 && wake_.fd() < 0 ? 250 : ms));
         if (r > 0 && (p[1].revents & POLLIN)) wake_.drain();
         if (r <= 0 || !(p[0].revents & POLLIN)) continue;
         uint8_t buf[1500];

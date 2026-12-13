@@ -1,5 +1,5 @@
 // The DAC volumes (src/dac_volume.h): the taper, the line outputs, the headphones, the sub's level and pad and the
-// digital trim beyond the DAC's full scale.  Pinned to the values measured on the Link (2026-12-12: volume 38 gives
+// digital trim beyond the DAC's full scale.  Pinned to the values measured on the Link (volume 38 gives
 // AOUT1 215 and AOUT3 221 with the sub on at 0 dB)
 #include "dac_volume.h"
 

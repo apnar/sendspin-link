@@ -41,7 +41,7 @@ enum : unsigned {
 enum { SS_FEAT_PAIRING_TOKEN = 1 };
 enum { SS_TOKEN_NOT_READY = 0, SS_TOKEN_OK = 1, SS_TOKEN_ENCRYPTION_REQUIRED = 2, SS_TOKEN_DISABLED = 3 };
 constexpr int MAX_CLIENTS = 4;
-constexpr int64_t TIME_ASK_MS = 6LL * 3600 * 1000;     // Home Assistant pings every ~20 s; the time every 6 h of them
+constexpr int64_t TIME_ASK_MS = 6LL * 3600 * 1000;     // the time again every 6 h of a connection (ask_time_all)
 
 constexpr size_t MAX_MESSAGE = 16384;    // what Home Assistant sends us is small; more is not a client of ours
 
@@ -97,6 +97,7 @@ bool next(const uint8_t** p, const uint8_t* end, Field* f) {
 // ---- base64 (the key as Home Assistant sends and the file keeps it): exactly n bytes, else false
 bool b64_key(const std::string& in, uint8_t* out, size_t n) {
     std::string raw;
+    raw.reserve(in.size());   // (no reallocation: no copy of the key left behind unwiped)
     bool ok = sl::b64_decode(in, &raw) && raw.size() == n;
     if (ok) std::memcpy(out, raw.data(), n);
     std::fill(raw.begin(), raw.end(), '\0');
@@ -158,6 +159,7 @@ struct EsphomeApi::Client {
     bool enc = false;           // Noise frames
     bool keyed = false;         // with the device key (not the zero PSK of adoption)
     int64_t time_asked = 0;     // when the time was last asked for on this connection (now_ms)
+    bool dead = false;          // a send failed: the connection is being closed, nothing more goes to it (mu_)
     NoiseCipherState* tx = nullptr;
     NoiseCipherState* rx = nullptr;
     ~Client() {
@@ -289,7 +291,7 @@ void EsphomeApi::relist() {
 void EsphomeApi::accept_run() {
     while (run_.load()) {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
-        if (poll(p, 2, -1) <= 0 || !(p[0].revents & POLLIN)) continue;
+        if (poll(p, 2, wake_.timeout_ms()) <= 0 || !(p[0].revents & POLLIN)) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd < 0) continue;
         int one = 1;
@@ -418,7 +420,7 @@ bool EsphomeApi::handshake(Client& c) {
 
 // lock held
 void EsphomeApi::send(Client& c, unsigned type, const std::string& body) {
-    if (c.fd < 0) return;
+    if (c.fd < 0 || c.dead) return;
     bool ok;
     if (c.enc) {
         // inside: type and length big-endian, then the message; the cipher adds its 16-byte tag
@@ -444,6 +446,7 @@ void EsphomeApi::send(Client& c, unsigned type, const std::string& body) {
         ok = write_full(c.fd, h.b.data(), h.b.size(), true);
     }
     if (!ok) {
+        c.dead = true;
         LOGW("esphome", "a client stopped reading: closing it");
         ::shutdown(c.fd, SHUT_RDWR);   // its reader cleans up
     }
@@ -475,6 +478,15 @@ void EsphomeApi::publish(uint32_t key) {
         for (auto& c : clients_) if (c->states) send(*c, type, m);
         return;
     }
+}
+
+// The time again from each keyed connection whose last answer is 6 h old.  Not tied to Home Assistant's pings: its
+// client pings only a link that is quiet on our side, which one that publishes states never is
+void EsphomeApi::ask_time_all() {
+    if (!h_.want_time || !h_.want_time()) return;
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto& c : clients_)
+        if (c->established) ask_time(*c, false);
 }
 
 void EsphomeApi::publish_all() {

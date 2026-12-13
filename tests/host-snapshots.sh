@@ -13,7 +13,7 @@ i=0; until "$PY" -c "import socket; socket.create_connection(('127.0.0.1', 16063
     i=$((i + 1)); [ $i -lt 50 ] || { echo "daemon did not start"; cat "$D/log"; exit 1; }; sleep 0.1
 done
 "$PY" tests/snapshot.py entities 127.0.0.1 16063 >"$D/ent.json"
-"$PY" tests/snapshot.py page http://127.0.0.1:18091 >"$D/page.json"
+"$PY" tests/snapshot.py page http://127.0.0.1:18091 --values >"$D/page.json"
 if [ "${1:-}" = update ]; then
     cp "$D/ent.json" tests/snapshots/ha-entities-host.json; cp "$D/page.json" tests/snapshots/page-host.json
     echo "host snapshots updated"

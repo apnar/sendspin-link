@@ -130,7 +130,7 @@ std::string NetControl::test_json(const std::map<std::string, std::string>& form
     if (!nl.owns_lock()) return answer(false, PHONE_BUSY);
     std::string out = test_run(n);
     bool ok = out.rfind("ok ", 0) == 0;
-    LOGW("wifi", "test of a network: %s", out.empty() ? "no answer" : out.c_str());
+    sl::log::write(ok ? sl::log::INFO : sl::log::WARN, "wifi", "test of a network: %s", out.empty() ? "no answer" : out.c_str());
     return answer(ok, out.empty() ? "no answer" : out.substr(ok ? 3 : 5));
 }
 
@@ -183,8 +183,10 @@ bool NetControl::join(const std::string& ssid, const std::string& pass, std::str
     }
     if (sl::net::linknet_iface() != "wlan0") {
         std::string out = test_run(n);
-        LOGW("wifi", "test of the network a phone sent: %s", out.empty() ? "no answer" : out.c_str());
-        if (out.rfind("ok ", 0) != 0) {
+        const bool ok = out.rfind("ok ", 0) == 0;
+        sl::log::write(ok ? sl::log::INFO : sl::log::WARN, "wifi", "test of the network a phone sent: %s",
+                       out.empty() ? "no answer" : out.c_str());
+        if (!ok) {
             *why = out.empty() ? "no answer" : out.rfind("fail ", 0) == 0 ? out.substr(5) : out;
             return false;
         }
@@ -201,7 +203,8 @@ bool NetControl::join(const std::string& ssid, const std::string& pass, std::str
         return false;
     }
     std::string out = sl::proc::last_line(sl::proc::capture({LINK_NET, "online", "60"}, 75));
-    LOGW("network", "the phone's network: %s", out.empty() ? "no answer" : out.c_str());
+    sl::log::write(out.rfind("ok ", 0) == 0 ? sl::log::INFO : sl::log::WARN, "network", "the phone's network: %s",
+                   out.empty() ? "no answer" : out.c_str());
     if (out.rfind("ok ", 0) != 0 || sl::proc::run({LINK_NET, "confirm"}) != 0) {
         sl::proc::run({LINK_NET, "revert"});
         LOGI("network", "back to the previous settings");

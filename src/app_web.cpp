@@ -87,7 +87,7 @@ std::string App::status_json() {
         .add("headphones", st.headphones).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
         .add("iface", st.iface);
     clock_.json(j);
-    if (std::string sys = system_json(); !sys.empty()) j.raw("system", sys);
+    if (std::string sys = ON_LINK ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);
     if (st.iface == "wlan0")
         j.add("wifi_ssid", net_.load().wifi_ssid).add("wifi_signal", st.wifi_signal).add("wifi_security", st.wifi_security);

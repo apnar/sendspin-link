@@ -64,7 +64,7 @@ bool LinkControls::take_long_hold(int ms) {
 void LinkControls::run() {
     pollfd fds[3] = {{knob_fd_, POLLIN, 0}, {keys_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
     while (run_.load()) {
-        if (poll(fds, 3, -1) <= 0) continue;
+        if (poll(fds, 3, wake_.timeout_ms()) <= 0) continue;
         for (int k = 0; k < 2; k++) {
             if (fds[k].fd < 0 || !(fds[k].revents & POLLIN)) continue;
             input_event ev[16];
