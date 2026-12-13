@@ -12,11 +12,11 @@ while true; do
     pid=$(pidof sendspin-link) || continue
     now=$(cut -d. -f1 /proc/uptime)
     # a daemon younger than a minute (just started, still connecting) is left alone
-    started=$(( $(cut -d' ' -f22 /proc/$pid/stat 2>/dev/null || echo 0) / 100 ))
+    started=$(( $(cut -d' ' -f22 /proc/"$pid"/stat 2>/dev/null || echo 0) / 100 ))
     [ $((now - started)) -lt 60 ] && continue
     beat=$(cat $F 2>/dev/null || echo 0)
     if [ $((now - beat)) -gt 60 ]; then
         echo "link-alive: sendspin-link $pid silent for $((now - beat)) s: restarted" | tee /dev/kmsg >> /data/local/sendspin-link/log
-        kill -9 $pid
+        kill -9 "$pid"
     fi
 done

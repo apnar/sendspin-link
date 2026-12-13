@@ -69,7 +69,7 @@ if [ ! -x "$O/kexec" ]; then
     [ -f "$D/$KEXEC.tar.xz" ] ||
         curl -fsSL -o "$D/$KEXEC.tar.xz" "https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/$KEXEC.tar.xz"
     sha_from https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/sha256sums.asc "$KEXEC.tar.xz"
-    rm -rf "$D/$KEXEC" && tar -xJf "$D/$KEXEC.tar.xz" -C "$D"
+    rm -rf "${D:?}/${KEXEC:?}" && tar -xJf "$D/$KEXEC.tar.xz" -C "$D"
     (cd "$D/$KEXEC" &&
      ./configure --host=aarch64-linux-gnu --build=x86_64-linux-gnu --without-zlib --without-lzma --without-xen \
          BUILD_CC=gcc LDFLAGS=-static > ../kexec-configure.log 2>&1 &&

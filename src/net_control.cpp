@@ -229,17 +229,13 @@ void NetControl::poll() {
     const int64_t now = sl::mono_ms();
     if (was == "wlan0" && now - wifi_read_ms_ < 5000) return;
     wifi_read_ms_ = now;
-    // wpa_supplicant's key management: WPA3, WPA2 or Open
-    std::string out = sl::proc::capture({"/sbin/wpa_cli", "-p", "/run/wpa_supplicant", "-i", "wlan0", "status"}, 5);
-    std::string km;
-    for (const auto& line : sl::words(out))
-        if (line.rfind("key_mgmt=", 0) == 0) km = line.substr(9);
-    wifi_security_ = km.empty() ? "" : km.find("SAE") != std::string::npos ? "WPA3" : km == "NONE" ? "Open" : "WPA2";
-    // iw: "signal: -44 dBm"
-    out = sl::proc::capture({"/usr/sbin/iw", "dev", "wlan0", "link"}, 5);
-    size_t at = out.find("signal:");
-    std::vector<std::string> w = at == std::string::npos ? std::vector<std::string>{} : sl::words(out.substr(at + 7));
-    wifi_signal_ = w.empty() ? 0 : static_cast<int>(sl::to_long(w[0], 0));
+    // link-net status: "iface=", "wpa_state=", "security=", "signal=" lines
+    wifi_security_.clear();
+    wifi_signal_ = 0;
+    for (const auto& line : sl::words(sl::proc::capture({LINK_NET, "status"}, 5))) {
+        if (line.rfind("security=", 0) == 0) wifi_security_ = line.substr(9);
+        else if (line.rfind("signal=", 0) == 0) wifi_signal_ = static_cast<int>(sl::to_long(line.substr(7), 0));
+    }
 }
 
 std::string NetControl::hostname_changed() const {

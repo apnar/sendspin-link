@@ -1,4 +1,6 @@
 #!/bin/sh
+# shellcheck disable=SC2086  # every unquoted expansion here is a path of this script's own ($R and the fixed names
+#                              under it: no spaces), a number or an interface name
 # link-net: the Echo Link's network, from /data/sendspin-linux/network.conf (on userdata, so a new rootfs keeps it)
 #
 #   link-net up              the interface, its address, the host name and the time servers as the file says
@@ -14,6 +16,8 @@
 #   link-net reset           the recovery (a long hold of the action button): DHCP and "automatic" again, at once
 #                            and with no trial; host name, time servers and the Wi-Fi network kept
 #   link-net ntp             ntpd again (the daemon, when Home Assistant gives the clock back)
+#   link-net status          the connection: "iface=", and on Wi-Fi "wpa_state=", "security=" (WPA3, WPA2, Open),
+#                            "signal=" (dBm) lines
 #   link-net scan            Wi-Fi networks in range: "<signal dBm>\t<MHz>\t<open|wpa2|wpa3>\t<SSID>" lines
 #   link-net wifi-test SSIDHEX PSK|-|@/run/link-net.wifitest [PASSHEX]   join that network beside the active
 #                            interface and say whether it worked (the file: key and passphrase on two lines, removed)
@@ -37,22 +41,26 @@
 # has, to /data/sendspin-linux/wifi/firmware.  Loaded only when Wi-Fi is wanted (or scanned for), never unloaded.
 # Alpine's wpa_supplicant joins with it: WPA2-PSK and WPA3 (SAE, with PMF); with the passphrase known a network is
 # offered both ways and wpa_supplicant takes the strongest the access point allows.
-export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-C=/data/sendspin-linux/network.conf
-W=/data/sendspin-linux/wifi
-PENDING=/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
-CONFIRMED=/run/link-net.confirm    # "link-net confirm" renames PENDING to this; the trial's end time inside
-REVERTING=/run/link-net.reverting  # the trial renames PENDING to this when it goes back (confirm can no longer win)
-REVERT_NOW=/run/link-net.revert    # "link-net revert" puts the trial's end time here: it goes back at once
-IFACE=/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
-LOCK=/run/link-net.lock
-WIFI_FAILED=/run/link-net.wifi-failed  # the uptime second Wi-Fi last failed to load (the watcher backs off 5 min)
-WAIT=90
+export PATH=${LINK_NET_PATH:+$LINK_NET_PATH:}/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# (tests: tests/link-net/run.sh sets LINK_NET_ROOT, a folder that stands for /, and LINK_NET_PATH, stubs of the
+# tools; empty on the Link)
+R=${LINK_NET_ROOT:-}
+C=$R/data/sendspin-linux/network.conf
+W=$R/data/sendspin-linux/wifi
+PENDING=$R/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
+CONFIRMED=$R/run/link-net.confirm    # "link-net confirm" renames PENDING to this; the trial's end time inside
+REVERTING=$R/run/link-net.reverting  # the trial renames PENDING to this when it goes back (confirm can no longer win)
+REVERT_NOW=$R/run/link-net.revert    # "link-net revert" puts the trial's end time here: it goes back at once
+IFACE=$R/run/link-net.iface          # the interface in use: eth0 or wlan0 (the daemon shows it)
+LOCK=$R/run/link-net.lock
+WIFI_FAILED=$R/run/link-net.wifi-failed  # the uptime second Wi-Fi last failed to load (the watcher backs off 5 min)
+WAIT=${LINK_NET_WAIT:-90}
 
-uptime_s() { cut -d. -f1 /proc/uptime; }
+uptime_s() { cut -d. -f1 $R/proc/uptime; }
 
 load() {
     HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
+    # shellcheck source=/dev/null  # (the settings, KEY=value)
     [ -f $C ] && . $C
 }
 
@@ -61,7 +69,7 @@ wanted() {
     case "$CONNECTION" in
         ethernet) echo eth0 ;;
         wifi) echo wlan0 ;;
-        *) if [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0; else echo wlan0; fi ;;
+        *) if [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0; else echo wlan0; fi ;;
     esac
 }
 
@@ -69,16 +77,16 @@ wanted() {
 # Fire OS from last, else the other)
 wifi_files() {
     [ -s $W/firmware/WIFI_RAM_CODE_MT7668.bin ] && return 0
-    slot=$(sed -n 's/.*androidboot.slot_suffix=_\([ab]\).*/\1/p' /proc/cmdline)
+    slot=$(sed -n 's/.*androidboot.slot_suffix=_\([ab]\).*/\1/p' $R/proc/cmdline)
     for s in ${slot:-b} $([ "$slot" = a ] && echo b || echo a); do
-        dev=$(grep -l "^PARTNAME=system_$s\$" /sys/class/block/*/uevent 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
+        dev=$(grep -l "^PARTNAME=system_$s\$" $R/sys/class/block/*/uevent 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
         [ -n "$dev" ] || continue
-        mkdir -p /run/fireos-system
-        mount -t ext4 -o ro,noatime /dev/$dev /run/fireos-system 2>/dev/null || continue
+        mkdir -p $R/run/fireos-system
+        mount -t ext4 -o ro,noatime /dev/$dev $R/run/fireos-system 2>/dev/null || continue
         rm -rf $W.tmp && mkdir -p $W.tmp/firmware
-        cp /run/fireos-system/system/vendor/firmware/*7668* /run/fireos-system/system/vendor/firmware/*76x8* \
-           /run/fireos-system/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
-        umount /run/fireos-system
+        cp $R/run/fireos-system/system/vendor/firmware/*7668* $R/run/fireos-system/system/vendor/firmware/*76x8* \
+           $R/run/fireos-system/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
+        umount $R/run/fireos-system
         if [ -s $W.tmp/firmware/WIFI_RAM_CODE_MT7668.bin ]; then
             echo "system_$s" > $W.tmp/from
             mkdir -p $W && rm -rf $W/firmware && mv $W.tmp/firmware $W/firmware && mv $W.tmp/from $W/from && rm -rf $W.tmp
@@ -105,8 +113,8 @@ wifi_failed_age() {
 idme() {
     # lk puts each field in the device tree as a node: idme/<name>/value (it was read as a file: tr failed on the
     # directory, the MAC came back empty and Wi-Fi ran on the driver's placeholder address, 2026-12-12)
-    if [ -f /proc/device-tree/idme/$1/value ]; then tr -d '\0' < /proc/device-tree/idme/$1/value; return; fi
-    dev=/dev/mmcblk0boot1 off=16 n=0
+    if [ -f $R/proc/device-tree/idme/$1/value ]; then tr -d '\0' < $R/proc/device-tree/idme/$1/value; return; fi
+    dev=$R/dev/mmcblk0boot1 off=16 n=0
     [ "$(head -c 8 $dev 2>/dev/null)" = beefdeed ] || return 1
     while [ $n -lt 64 ]; do
         nm=$(dd if=$dev bs=1 skip=$off count=16 2>/dev/null | tr -d '\0')
@@ -120,29 +128,29 @@ idme() {
 
 # ... and loaded once
 wifi_load() {
-    [ -e /sys/class/net/wlan0 ] && return 0
+    [ -e $R/sys/class/net/wlan0 ] && return 0
     wifi_files || return 1
-    mkdir -p /lib/firmware
-    for f in $W/firmware/*; do ln -sf "$f" /lib/firmware/; done
-    M=/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
+    mkdir -p $R/lib/firmware
+    for f in "$W"/firmware/*; do ln -sf "$f" $R/lib/firmware/; done
+    M=$R/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
     [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
     # the driver cannot change its address once up, and would use a placeholder shared by every unit: the unit's
     # own (IDME mac_addr, the one Fire OS uses) goes in through wifi.cfg
     mac=$(idme mac_addr | tr A-F a-f | sed -n 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/p')
     if [ -n "$mac" ]; then
-        { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > /run/wifi.cfg
-        ln -sf /run/wifi.cfg /lib/firmware/wifi.cfg
+        { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > $R/run/wifi.cfg
+        ln -sf $R/run/wifi.cfg $R/lib/firmware/wifi.cfg
     fi
     insmod $M || { echo "wifi: the driver would not load" >&2; return 1; }
     i=0
-    while [ $i -lt 30 ] && [ ! -e /sys/class/net/wlan0 ]; do sleep 1; i=$((i + 1)); done
-    [ -e /sys/class/net/wlan0 ] || { echo "wifi: no wlan0" >&2; return 1; }
+    while [ $i -lt 30 ] && [ ! -e $R/sys/class/net/wlan0 ]; do sleep 1; i=$((i + 1)); done
+    [ -e $R/sys/class/net/wlan0 ] || { echo "wifi: no wlan0" >&2; return 1; }
     # the driver hears the regulatory domain only when it changes after its probe, and its firmware scans no
     # channel until it has; cfg80211 could not read regulatory.db when it started (no root yet)
     iw reg reload 2>/dev/null
     iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
     sleep 1
-    echo "wifi: wlan0 after ${i} s ($(cat /sys/class/net/wlan0/address))"
+    echo "wifi: wlan0 after ${i} s ($(cat $R/sys/class/net/wlan0/address))"
 }
 
 # wlan0's signal in dBm (iw: the kernel has no wireless extensions, so no /proc/net/wireless)
@@ -150,15 +158,41 @@ wifi_signal() {
     iw dev wlan0 link 2>/dev/null | awk '/signal:/ { print int($2) }'
 }
 
+# wpa_cli on wlan0 through the control sockets in DIR (the connection's, $R/run/wpa_supplicant, or a test's)
+wpa() { d=$1; shift; wpa_cli -p "$d" -i wlan0 "$@" 2>/dev/null; }
+
+# A join's progress: track_state adds a state wpa_supplicant is in to $seen; why_failed says, from $seen, why it
+# never got there; set_aside: wpa_supplicant has put the network aside after failed attempts (a wrong key, a
+# refusal), which is the answer at once (its retries starve Bluetooth on the shared radio, and a phone setting the
+# Link up would lose its link)
+track_state() {
+    case "$1" in AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) seen="$seen $1" ;; esac
+}
+why_failed() {
+    case "$seen" in
+        *4WAY_HANDSHAKE*) echo "the password was not accepted" ;;
+        *ASSOC*) echo "the network did not let the Link join" ;;
+        # WPA3 checks the password in its authentication exchange (SAE), before association
+        *AUTHENTICATING*) echo "the password was not accepted, or the network refused the Link" ;;
+        *) echo "the network was not found" ;;
+    esac
+}
+set_aside() { wpa "$1" list_networks | grep -q TEMP-DISABLED; }
+
+# The security of a connection, from wpa_supplicant's key management: WPA3, WPA2, Open ("" none)
+security_of() {
+    case "$1" in "") ;; *SAE*) echo WPA3 ;; NONE) echo Open ;; *) echo WPA2 ;; esac
+}
+
 # Every wpa_supplicant (the connection's and a test's one a killed wifi-test left behind: it daemonises out of the
 # test's process group), and the test's files
 wpa_stop() {
-    [ -f /run/wpa_supplicant.pid ] && kill "$(cat /run/wpa_supplicant.pid)" 2>/dev/null
+    [ -f $R/run/wpa_supplicant.pid ] && kill "$(cat $R/run/wpa_supplicant.pid)" 2>/dev/null
     pkill -x wpa_supplicant 2>/dev/null
-    rm -f /run/wpa_supplicant.pid
+    rm -f $R/run/wpa_supplicant.pid
     i=0; while pidof wpa_supplicant > /dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
     pkill -9 -x wpa_supplicant 2>/dev/null
-    rm -rf /run/wpa-test /run/wpa-test.conf /run/wpa-test.pid /run/wpa-test.ip /run/wpa-test.dhcp
+    rm -rf $R/run/wpa-test $R/run/wpa-test.conf $R/run/wpa-test.pid $R/run/wpa-test.ip $R/run/wpa-test.dhcp
 }
 
 # The global lines of a wpa_supplicant.conf: its control socket directory, and SAE either way (hunting-and-pecking
@@ -179,6 +213,8 @@ wpa_net() {
             # WPA2 or WPA3, whichever the network offers (both: SAE); PMF where the network has it (WPA3 needs it)
             echo "    key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE"
             echo "    psk=$2"
+            # the hex passphrase back to bytes: printf's \xHH escapes (the format is built from hex digits alone)
+            # shellcheck disable=SC2059
             printf '    sae_password="%s"\n' "$(printf "$(echo "$3" | sed 's/../\\x&/g')")"
             echo "    ieee80211w=1"
         else
@@ -194,13 +230,13 @@ wpa_net() {
 up() {
     load
     hostname "$HOSTNAME"
-    echo "$HOSTNAME" > /run/hostname
+    echo "$HOSTNAME" > $R/run/hostname
     ip link set lo up
     ip link set eth0 up                       # also for its carrier (auto mode reads it)
     # a cable needs ~2-3 s to negotiate after the port comes up: in auto mode with Wi-Fi set, wait for its
     # carrier (up to 5 s) before choosing, or a boot with the cable in picks Wi-Fi
     if [ "$CONNECTION" = auto ] && [ -n "$WIFI_SSID" ]; then
-        i=0; while [ $i -lt 25 ] && [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do sleep 0.2; i=$((i + 1)); done
+        i=0; while [ $i -lt 25 ] && [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do sleep 0.2; i=$((i + 1)); done
     fi
     IF=$(wanted)
     if [ "$IF" = wlan0 ]; then
@@ -210,29 +246,29 @@ up() {
     # the interface in use from here on (scan and wifi-test read it under the same lock; DHCP below can take long)
     echo $IF > $IFACE
     # the regulatory country, when it changed while the driver was loaded (at load wifi_load sets it)
-    if [ -e /sys/class/net/wlan0 ]; then
+    if [ -e $R/sys/class/net/wlan0 ]; then
         cur=$(iw reg get 2>/dev/null | sed -n 's/^country \([A-Z0-9][A-Z0-9]\):.*/\1/p' | head -1)
         [ "$cur" = "${WIFI_COUNTRY:-US}" ] || iw reg set "${WIFI_COUNTRY:-US}" 2>/dev/null
     fi
     pkill -x udhcpc 2>/dev/null
     wpa_stop
     for i in eth0 wlan0; do
-        [ -e /sys/class/net/$i ] || continue
+        [ -e $R/sys/class/net/$i ] || continue
         ip addr flush dev $i
         ip route flush dev $i 2>/dev/null
     done
     if [ "$IF" = wlan0 ]; then
         ip link set wlan0 up
-        ( umask 077; { wpa_head /run/wpa_supplicant; wpa_net "$WIFI_SSID" "$WIFI_PSK" "$WIFI_PASS"; } > /run/wpa_supplicant.conf )
-        wpa_supplicant -B -s -i wlan0 -D nl80211 -c /run/wpa_supplicant.conf -P /run/wpa_supplicant.pid 9>&- ||
+        ( umask 077; { wpa_head $R/run/wpa_supplicant; wpa_net "$WIFI_SSID" "$WIFI_PSK" "$WIFI_PASS"; } > $R/run/wpa_supplicant.conf )
+        wpa_supplicant -B -s -i wlan0 -D nl80211 -c $R/run/wpa_supplicant.conf -P $R/run/wpa_supplicant.pid 9>&- ||
             echo "network: wpa_supplicant did not start" >&2
-    elif [ -e /sys/class/net/wlan0 ]; then
+    elif [ -e $R/sys/class/net/wlan0 ]; then
         ip link set wlan0 down
     fi
     if [ -n "$ADDRESS" ]; then
         ip addr add "$ADDRESS" dev $IF
         [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY" dev $IF
-        echo "nameserver ${DNS:-$GATEWAY}" > /etc/resolv.conf
+        echo "nameserver ${DNS:-$GATEWAY}" > $R/etc/resolv.conf
         # the address may have been the other interface's a moment ago: tell the network its new MAC at once
         # (gratuitous ARP), or other hosts keep sending to the old one until their ARP entry ages out
         ( sleep 1; arping -q -U -c 3 -I $IF "${ADDRESS%/*}" ) > /dev/null 2>&1 9>&- &
@@ -248,7 +284,7 @@ up() {
 # ntpd with the settings' servers, unless Home Assistant keeps the clock (the daemon's time_source: /run/time-ha)
 ntp_start() {
     pkill -x ntpd 2>/dev/null
-    [ -e /run/time-ha ] && return 0
+    [ -e $R/run/time-ha ] && return 0
     S=""; for s in $NTP; do S="$S -p $s"; done
     ntpd $S 9>&-                              # the clock starts wherever the RTC is; Sendspin keeps its own time
 }
@@ -259,7 +295,8 @@ locked_up() { ( flock 9; up ) 9> $LOCK; }
 
 # Scan results of `iw dev wlan0 scan`, one line a network (the strongest of each name)
 scan_parse() {
-    awk '
+    # (bytes, not characters: busybox awk's %c is a byte anyway; GNU awk in a UTF-8 locale would encode it again)
+    LC_ALL=C awk '
         # iw writes a space at either end, a backslash and every byte outside printable ASCII as \xNN: those back to
         # bytes (UTF-8 names whole again), but control bytes stay escaped (a tab would split the line)
         function unesc(s,   out, h, v) {
@@ -351,7 +388,7 @@ apply)
             [ "$(cat $REVERT_NOW 2>/dev/null)" = "$end" ] && rm -f $REVERT_NOW   # (reset took the trial away)
             echo "link-net: confirmed"
         fi
-    ) < /dev/null >> /run/link-net.log 2>&1 &
+    ) < /dev/null >> $R/run/link-net.log 2>&1 &
     ;;
 reset)
     # a trial running is dropped, not kept: the reset starts from the settings before it (a phone's network on trial
@@ -379,6 +416,17 @@ ntp)
     load
     ntp_start
     ;;
+status)
+    # The connection, for the daemon's status: key=value lines (iface; on Wi-Fi also wpa_state, security, signal)
+    IF=$(cat $IFACE 2>/dev/null)
+    echo "iface=$IF"
+    if [ "$IF" = wlan0 ]; then
+        st=$(wpa $R/run/wpa_supplicant status)
+        echo "wpa_state=$(echo "$st" | sed -n 's/^wpa_state=//p')"
+        echo "security=$(security_of "$(echo "$st" | sed -n 's/^key_mgmt=//p')")"
+        echo "signal=$(wifi_signal)"
+    fi
+    ;;
 confirm)
     mv $PENDING $CONFIRMED 2> /dev/null || { echo "link-net: no trial running (or it is going back already)" >&2; exit 1; }
     ;;
@@ -401,30 +449,20 @@ online)
     while [ "$(uptime_s)" -lt "$end" ]; do
         [ -n "$tend" ] && [ "$(cat $PENDING 2>/dev/null)" != "$tend" ] && { echo "fail the trial ended first"; exit 0; }
         IF=$(cat $IFACE 2>/dev/null)
-        if [ -n "$IF" ] && [ "$(cat /sys/class/net/$IF/carrier 2>/dev/null)" = 1 ]; then
+        if [ -n "$IF" ] && [ "$(cat $R/sys/class/net/$IF/carrier 2>/dev/null)" = 1 ]; then
             ip=$(ip -4 -o addr show dev "$IF" 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4; exit }')
             [ -n "$ip" ] && { echo "ok $IF $ip"; exit 0; }
         fi
         if [ "$IF" = wlan0 ]; then
-            st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
-            case "$st" in AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) seen="$seen $st" ;; esac
-            # wpa_supplicant sets a network aside after failed attempts (a wrong key, a refusal): that is the answer.
-            # At once, not at the deadline: its retries starve Bluetooth on the shared radio, and a phone setting
-            # the Link up would lose its link
-            wpa_cli -p /run/wpa_supplicant -i wlan0 list_networks 2>/dev/null | grep -q TEMP-DISABLED && break
+            track_state "$(wpa $R/run/wpa_supplicant status | sed -n 's/^wpa_state=//p')"
+            set_aside $R/run/wpa_supplicant && break
         fi
         sleep 0.5
     done
     if [ -z "$IF" ]; then echo "fail the trial ended first"
     elif [ "$IF" != wlan0 ]; then echo "fail the cable is in: the Link stays on Ethernet, and it has no address there"
     else
-        case "$seen" in
-            *COMPLETED*) echo "fail joined, but no DHCP lease" ;;
-            *4WAY_HANDSHAKE*) echo "fail the password was not accepted" ;;
-            *ASSOC*) echo "fail the network did not let the Link join" ;;
-            *AUTHENTICATING*) echo "fail the password was not accepted, or the network refused the Link" ;;
-            *) echo "fail the network was not found" ;;
-        esac
+        case "$seen" in *COMPLETED*) echo "fail joined, but no DHCP lease" ;; *) echo "fail $(why_failed)" ;; esac
     fi
     ;;
 scan)
@@ -444,15 +482,15 @@ scan)
 wifi-test)
     SSID="$2" PSK="$3" PASS="$4"
     # "@FILE": the key and the passphrase (hex) on its two lines, so they are not on a command line; read, removed
-    if [ "$PSK" = @/run/link-net.wifitest ]; then
-        F=/run/link-net.wifitest; PSK=$(sed -n 1p $F 2>/dev/null); PASS=$(sed -n 2p $F 2>/dev/null); rm -f $F
+    if [ "$PSK" = @$R/run/link-net.wifitest ]; then
+        F=$R/run/link-net.wifitest; PSK=$(sed -n 1p $F 2>/dev/null); PASS=$(sed -n 2p $F 2>/dev/null); rm -f $F
     fi
     case "$SSID" in ""|*[!0-9a-fA-F]*) echo "fail the network name is missing"; exit 0 ;; esac
     ( timeout 60 flock 9 || { echo "fail the Link is busy with a network change: try again in a minute"; exit 0; }
     load                                    # the country for a first driver load (sets WIFI_*, not SSID/PSK/PASS)
     if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
         if [ "$SSID" = "$WIFI_SSID" ]; then
-            st=$(wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null)
+            st=$(wpa $R/run/wpa_supplicant status)
             echo "$st" | grep -q wpa_state=COMPLETED || { echo "fail not joined yet ($(echo "$st" | sed -n 's/^wpa_state=//p'))"; exit 0; }
             sig=$(wifi_signal)
             echo "ok signal=$sig freq=$(echo "$st" | sed -n 's/^freq=//p') ip=$(echo "$st" | sed -n 's/^ip_address=//p') (in use)"
@@ -463,7 +501,7 @@ wifi-test)
     fi
       wifi_load > /dev/null || { echo "fail no Wi-Fi driver"; exit 0; }
       ip link set wlan0 up
-      T=/run/wpa-test
+      T=$R/run/wpa-test
       # a test killed before (it daemonises out of the caller's timeout): its supplicant and files go first
       [ -f $T.pid ] && kill "$(cat $T.pid)" 2>/dev/null
       pkill -f "wpa_supplicant .*-c $T.conf" 2>/dev/null
@@ -474,32 +512,28 @@ wifi-test)
       state="" seen=""
       i=0
       while [ $i -lt 25 ]; do
-          state=$(wpa_cli -p $T -i wlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p')
-          case "$state" in COMPLETED) break ;; AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen="$seen $state" ;; esac
-          # set aside after failed attempts (a wrong key, a refusal): the answer, at once (as "online" below: the
-          # retries starve Bluetooth on the shared radio, and a phone setting the Link up would lose its link)
-          wpa_cli -p $T -i wlan0 list_networks 2>/dev/null | grep -q TEMP-DISABLED && break
+          state=$(wpa $T status | sed -n 's/^wpa_state=//p')
+          [ "$state" = COMPLETED ] && break
+          track_state "$state"
+          set_aside $T && break
           sleep 1; i=$((i + 1))
       done
       if [ "$state" = COMPLETED ]; then
           sig=$(wifi_signal)
-          st=$(wpa_cli -p $T -i wlan0 status 2>/dev/null)
+          st=$(wpa $T status)
           freq=$(echo "$st" | sed -n 's/^freq=//p')
-          case "$(echo "$st" | sed -n 's/^key_mgmt=//p')" in SAE*) sec=wpa3 ;; NONE|"") sec=open ;; *) sec=wpa2 ;; esac
+          sec=$(security_of "$(echo "$st" | sed -n 's/^key_mgmt=//p')" | tr '[:upper:]' '[:lower:]')
+          [ -n "$sec" ] || sec=open
           # a lease asked for and not kept: the address may be the active interface's own (a reservation per MAC)
+          # (udhcpc's script: its $1 and $ip, not ours)
+          # shellcheck disable=SC2016
           printf '#!/bin/sh\n[ "$1" = bound ] && echo "$ip" > %s.ip\nexit 0\n' $T > $T.dhcp && chmod +x $T.dhcp
           rm -f $T.ip
           udhcpc -i wlan0 -n -q -t 4 -T 2 -s $T.dhcp > /dev/null 2>&1 9>&-
           ip=$(cat $T.ip 2>/dev/null)
           if [ -n "$ip" ]; then echo "ok signal=$sig freq=$freq ip=$ip security=$sec"; else echo "fail joined (signal $sig dBm), but no DHCP lease"; fi
       else
-          case "$seen" in
-              *4WAY_HANDSHAKE*) echo "fail the password was not accepted" ;;
-              *ASSOC*) echo "fail the network did not let the Link join" ;;
-              # WPA3 checks the password in its authentication exchange (SAE), before association
-              *AUTHENTICATING*) echo "fail the password was not accepted, or the network refused the Link" ;;
-              *) echo "fail the network was not found" ;;
-          esac
+          echo "fail $(why_failed)"
       fi
       kill "$(cat $T.pid 2>/dev/null)" 2>/dev/null
       sleep 0.5
@@ -508,7 +542,7 @@ wifi-test)
     ) 9> $LOCK
     ;;
 *)
-    echo "usage: link-net up | watch | apply NEWFILE | confirm | revert | online [SECS] | reset | ntp | scan | wifi-test SSIDHEX PSK|-" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | revert | online [SECS] | reset | ntp | status | scan | wifi-test SSIDHEX PSK|-" >&2
     exit 2
     ;;
 esac

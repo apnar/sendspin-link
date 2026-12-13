@@ -1,0 +1,8 @@
+#!/bin/sh
+# stub: "status" and "list_networks" from $LINK_NET_ROOT/stub/wpa-status and wpa-networks
+for a; do last=$a; done
+case "$last" in
+    status) cat "$LINK_NET_ROOT/stub/wpa-status" 2>/dev/null ;;
+    list_networks) cat "$LINK_NET_ROOT/stub/wpa-networks" 2>/dev/null ;;
+esac
+exit 0

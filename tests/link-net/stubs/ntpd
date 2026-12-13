@@ -1,0 +1,4 @@
+#!/bin/sh
+# stub: records the call (tests/link-net/run.sh)
+echo "ntpd $*" >> "$LINK_NET_ROOT/calls"
+exit 0

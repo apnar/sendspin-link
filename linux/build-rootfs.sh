@@ -16,25 +16,26 @@ MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
 APK_STATIC=apk-tools-static-3.0.11-r0.apk
 PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw wireless-regdb"
-D=$H/dl R=$H/rootfs O=$H/out
-mkdir -p $D $O
-[ -f $D/$MINI ] || curl -fsSL -o $D/$MINI https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/$MINI
+D="$H"/dl R="$H"/rootfs O="$H"/out
+mkdir -p "$D" "$O"
+[ -f "$D"/"$MINI" ] || curl -fsSL -o "$D"/"$MINI" https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/"$MINI"
 echo "$MINI_SHA  $D/$MINI" | sha256sum -c -
-if [ ! -x $D/apk-static/sbin/apk.static ]; then
-    curl -fsSL -o $D/$APK_STATIC https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64/$APK_STATIC
-    mkdir -p $D/apk-static && tar -xzf $D/$APK_STATIC -C $D/apk-static 2>/dev/null
+if [ ! -x "$D"/apk-static/sbin/apk.static ]; then
+    curl -fsSL -o "$D"/"$APK_STATIC" https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64/"$APK_STATIC"
+    mkdir -p "$D"/apk-static && tar -xzf "$D"/"$APK_STATIC" -C "$D"/apk-static 2>/dev/null
 fi
-rm -rf $R && mkdir -p $R && tar -xzf $D/$MINI -C $R
-K=$R/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub
-openssl dgst -sha256 -verify $K -signature $D/apk-static/sbin/apk.static.SIGN.RSA.sha256.alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub \
-    $D/apk-static/sbin/apk.static
-printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' $ALPINE $ALPINE > $R/etc/apk/repositories
+rm -rf "$R" && mkdir -p "$R" && tar -xzf "$D"/"$MINI" -C "$R"
+K="$R"/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub
+openssl dgst -sha256 -verify "$K" -signature "$D"/apk-static/sbin/apk.static.SIGN.RSA.sha256.alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub \
+    "$D"/apk-static/sbin/apk.static
+printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' "$ALPINE" "$ALPINE" > "$R"/etc/apk/repositories
 # --no-scripts: they would run armv7 binaries here; these packages need none
-$D/apk-static/sbin/apk.static --root $R --arch armv7 --keys-dir $R/etc/apk/keys --no-scripts --update-cache add $PACKAGES
-cp -a --remove-destination $H/overlay/. $R/   # replaces busybox symlinks (sbin/reboot) instead of writing through them
-install -d -m 700 $R/root/.ssh
-install -m 600 "$SSH_KEY" $R/root/.ssh/authorized_keys
-install -m 755 $H/../build-link/sendspin-link.stripped $R/usr/local/bin/sendspin-link
-mkdir -p $R/data $R/run $R/tmp
-tar --numeric-owner -C $R -cf $O/rootfs.tar .
-ls -la $O/rootfs.tar
+# shellcheck disable=SC2086  # PACKAGES: a list
+"$D"/apk-static/sbin/apk.static --root "$R" --arch armv7 --keys-dir "$R"/etc/apk/keys --no-scripts --update-cache add $PACKAGES
+cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (sbin/reboot) instead of writing through them
+install -d -m 700 "$R"/root/.ssh
+install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
+install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
+mkdir -p "$R"/data "$R"/run "$R"/tmp
+tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .
+ls -la "$O"/rootfs.tar

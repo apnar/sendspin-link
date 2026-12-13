@@ -36,6 +36,7 @@ old=
 [ -s /run/link-image-args ] && old=$(cat /run/link-image-args)
 set -f
 keep=
+# shellcheck disable=SC2013  # (the command line's words)
 for t in $(cat /proc/cmdline); do
     k=${t%%=*}
     case "$k" in crashkernel|panic|panic_on_oops|softlockup_panic|link.crashstay) continue ;; esac

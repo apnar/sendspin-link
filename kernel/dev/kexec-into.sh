@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2086,SC2029  # K: ssh options (several words); the remote commands expand here on purpose
 # Start a newly built kernel on the running mainline Link through kexec: no bootloader, no button.
 #   kexec-into.sh [--dtb]     --dtb: the freshly built DTB instead of the running one (which lk filled in); it is
 #                             loaded with kexec -c (kexec_load), since kexec_file_load on arm64 ignores a DTB

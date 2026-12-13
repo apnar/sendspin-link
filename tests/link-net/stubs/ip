@@ -1,0 +1,8 @@
+#!/bin/sh
+# stub: records the call; "ip -4 -o addr show dev IF" answers from $LINK_NET_ROOT/stub/addr-IF
+echo "ip $*" >> "$LINK_NET_ROOT/calls"
+if [ "$1" = -4 ] && [ "$3" = addr ] && [ "$4" = show ]; then
+    f="$LINK_NET_ROOT/stub/addr-$6"
+    [ -s "$f" ] && echo "3: $6    inet $(cat "$f")/24 brd 192.0.2.255 scope global $6"
+fi
+exit 0

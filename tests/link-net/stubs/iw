@@ -1,0 +1,8 @@
+#!/bin/sh
+# stub: "iw dev wlan0 link" (signal from $LINK_NET_ROOT/stub/signal), "iw dev wlan0 scan" ($LINK_NET_ROOT/stub/scan)
+echo "iw $*" >> "$LINK_NET_ROOT/calls"
+case "$*" in
+    "dev wlan0 link") echo "Connected to 00:11:22:33:44:55 (on wlan0)"; echo "	signal: $(cat "$LINK_NET_ROOT/stub/signal" 2>/dev/null || echo -50) dBm" ;;
+    "dev wlan0 scan") cat "$LINK_NET_ROOT/stub/scan" ;;
+esac
+exit 0

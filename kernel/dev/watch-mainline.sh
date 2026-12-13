@@ -9,7 +9,7 @@ export LINK_IP
 mkdir -p "$OUT"
 ev() { echo "$(date +%T) $*" | tee -a "$OUT/events.log"; }
 ev "watching (logs in $OUT)"
-seen_usb= seen_eth= cap_pid=
+seen_usb="" seen_eth="" cap_pid=""
 while :; do
     if lsusb -d 0525:a4aa >/dev/null 2>&1; then
         if [ -z "$seen_usb" ]; then seen_usb=1; ev "USB gadget up: $(lsusb -d 0525:a4aa)"; fi
@@ -38,9 +38,10 @@ while :; do
     elif [ -n "$seen_usb" ]; then
         seen_usb=; ev "USB gadget gone"; kill "$cap_pid" 2>/dev/null; cap_pid=
     fi
-    if [ -n "$LINK_IP" ] && ping -c1 -W1 $LINK_IP >/dev/null 2>&1; then
+    if [ -n "$LINK_IP" ] && ping -c1 -W1 "$LINK_IP" >/dev/null 2>&1; then
         # which system: the MAC that answered and the SSH banner (a watchdog reset may have booted something else)
-        [ -z "$seen_eth" ] && { seen_eth=1; ev "$LINK_IP answers: $(ip neigh show $LINK_IP | awk '{print $5}'), ssh: $(timeout 3 bash -c 'exec 3<>/dev/tcp/$LINK_IP/22; head -n1 <&3' 2>/dev/null | tr -d '\r\n')"; }
+        # shellcheck disable=SC2016  # (bash -c reads the exported LINK_IP itself)
+        [ -z "$seen_eth" ] && { seen_eth=1; ev "$LINK_IP answers: $(ip neigh show "$LINK_IP" | awk '{print $5}'), ssh: $(timeout 3 bash -c 'exec 3<>/dev/tcp/$LINK_IP/22; head -n1 <&3' 2>/dev/null | tr -d '\r\n')"; }
     elif [ -n "$seen_eth" ]; then
         seen_eth=; ev "$LINK_IP stopped answering"
     fi

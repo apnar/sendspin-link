@@ -16,11 +16,13 @@ for p in patches/*.patch; do
     st="$K/.applied-$(basename "$p")"
     [ -e "$st" ] && continue
     if patch -d "$K" -p1 -R --dry-run -s -f < "$p" >/dev/null 2>&1; then :      # already in the tree
-    else patch -d "$K" -p1 -s -N --dry-run < "$p" >/dev/null && patch -d "$K" -p1 -s -N < "$p" || { echo "patch $p does not apply" >&2; exit 1; }
+    elif ! { patch -d "$K" -p1 -s -N --dry-run < "$p" >/dev/null && patch -d "$K" -p1 -s -N < "$p"; }; then
+        echo "patch $p does not apply" >&2; exit 1
     fi
     touch "$st"
 done
 cp dts/mt8167-echo-link.dts "$K/arch/arm64/boot/dts/mediatek/"
+# shellcheck disable=SC2016  # (make's syntax, written as it is)
 grep -q mt8167-echo-link.dtb "$K/arch/arm64/boot/dts/mediatek/Makefile" ||
     echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8167-echo-link.dtb' >> "$K/arch/arm64/boot/dts/mediatek/Makefile"
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
@@ -42,9 +44,11 @@ grep -E "error|warning:" "$O/build-image.log" || true
 M="$O/drivers/net/wireless/mediatek/mt7668/wlan_mt76x8_sdio.ko"
 # and Bluetooth's (the core, MediaTek's helpers, the SDIO driver: link-bt loads them in this order)
 BT="$O/net/bluetooth/bluetooth.ko $O/drivers/bluetooth/btmtk.ko $O/drivers/bluetooth/btmtksdio.ko"
+# shellcheck disable=SC2086  # BT: three files
 rm -f "$M" $BT "$O/link-modules/"*.ko
 make -C "$K" O="$O" -j"$(nproc)" modules > "$O/build-modules.log" 2>&1 ||
     { grep -E "error:|Error " "$O/build-modules.log" | head -30; echo "build.sh: the module build failed" >&2; exit 1; }
 for m in "$M" $BT; do [ -s "$m" ] || { echo "build.sh: no $m" >&2; exit 1; }; done
+# shellcheck disable=SC2086
 mkdir -p "$O/link-modules" && cp "$M" $BT "$O/link-modules/"
 ls -la "$O/arch/arm64/boot/Image" "$O/arch/arm64/boot/Image.gz" "$O/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb"

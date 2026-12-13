@@ -9,14 +9,18 @@ while [ -e /run/sendspin-link.hold ]; do sleep 1; done
 # No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop
 [ -e /proc/asound/card0 ] || { sleep 60; exit 0; }
 L=$S/log
-[ -f $L ] && [ $(stat -c %s $L) -gt 1048576 ] && mv $L $L.1
+[ -f "$L" ] && [ "$(stat -c %s "$L")" -gt 1048576 ] && mv "$L" "$L.1"
 echo "=== start (Linux) $(date)" >> $L
 # The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
 NAME="Echo Link" HOSTNAME=echo-link
+# shellcheck source=/dev/null
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
 # Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>
 # <wait> <ident> [<link> <held>]")
-[ -f /run/sendspin-link.improv-times ] && export SL_IMPROV_TIMES="$(cat /run/sendspin-link.improv-times)"
+if [ -f /run/sendspin-link.improv-times ]; then
+    SL_IMPROV_TIMES="$(cat /run/sendspin-link.improv-times)"
+    export SL_IMPROV_TIMES
+fi
 # The line-in's PCM device, by its name on the "echo-link" card
 CAP=$(sed -n 's/^00-\([0-9]*\): Line In Capture.*/\1/p' /proc/asound/pcm | sed 's/^0*\([0-9]\)/\1/')
 exec /usr/local/bin/sendspin-link -n "$NAME" -H "$HOSTNAME" -d $S ${CAP:+-c $CAP} >> $L 2>&1

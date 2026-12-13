@@ -1,0 +1,4 @@
+#!/bin/sh
+# stub: records the call (tests/link-net/run.sh)
+echo "sync $*" >> "$LINK_NET_ROOT/calls"
+exit 0

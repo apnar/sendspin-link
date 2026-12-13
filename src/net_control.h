@@ -40,7 +40,7 @@ public:
     // The 10 s hold: DHCP and automatic, a trial dropped
     void reset();
 
-    // Main loop: the interface in use, and on Wi-Fi its signal and security (iw and wpa_cli run outside any lock; at
+    // Main loop: the interface in use, and on Wi-Fi its signal and security (link-net status, outside any lock; at
     // most every 5 s)
     void poll();
     const std::string& iface() const { return iface_; }

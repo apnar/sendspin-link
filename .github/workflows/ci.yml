@@ -1,5 +1,5 @@
 # Builds, tests and lints every push and pull request: the daemon for the Link (zig, static armv7 musl) and the PC,
-# the unit tests, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
+# the unit tests, link-net's trial logic, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
 # settings page see, a minute of each fuzzer, clang-tidy, shellcheck and ruff.  (The kernel and the Alpine root
 # are not built here: both download hundreds of MB.)
 name: ci
@@ -69,5 +69,7 @@ jobs:
           clang-tidy -p build-tidy --warnings-as-errors='*' src/*.cpp src/util/*.cpp
       - name: shellcheck
         run: tools/shellcheck.sh
+      - name: link-net (stubbed tools, a folder for /)
+        run: tests/link-net/run.sh
       - name: ruff
         run: pipx run ruff check .
