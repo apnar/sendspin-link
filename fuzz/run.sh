@@ -1,5 +1,5 @@
 #!/bin/sh
-# fuzz/run.sh TARGET [SECONDS [JOBS]]: run one harness (http, esphome, mdns, settings) from build-fuzz.  The working
+# fuzz/run.sh TARGET [SECONDS [JOBS]]: run one harness (http, esphome, mdns, settings, gatt) from build-fuzz.  The working
 # corpus grows in build-fuzz/corpus-TARGET (seeded from fuzz/corpus/TARGET), crashes land in build-fuzz/crash-TARGET/.
 set -e
 T=$1 S=${2:-300} J=${3:-1}

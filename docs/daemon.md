@@ -171,9 +171,10 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 # libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt improv_test
+cmake --build build-fuzz --target fuzz_http fuzz_esphome fuzz_mdns fuzz_settings fuzz_gatt improv_test crossover_test
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
 build-fuzz/fuzz/improv_test        # Improv's rules with a stand-in radio (about a minute)
+build-fuzz/fuzz/crossover_test     # the sub out's crossover: flat sum, silence when off, headroom, glides
 
 # clang-tidy (.clang-tidy), from a native build of the Link target for its compile database
 cmake -S . -B build-tidy -DSL_TARGET=link -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
@@ -187,6 +188,7 @@ clang-tidy -p build-tidy src/*.cpp
 | `fuzz_esphome` | raw connections to the ESPHome API: plaintext frames and every message handler (no key yet), or the Noise handshake (with a key) | |
 | `fuzz_mdns` | received mDNS packets | every answer is a well-formed response |
 | `fuzz_settings` | settings and network forms, every byte | each saved file reads back to the same settings; nothing bound for `network.conf` (sourced by shell) holds a shell metacharacter |
+| `fuzz_gatt` | a run of ATT PDUs from a phone in Bluetooth range (up to and past the 517-byte MTU) through the GATT server into Improv, then every notification; the input as an Improv packet's strings | no response or notification exceeds the MTU; notifications are well formed |
 
 Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What they found (2026-12-10):
 

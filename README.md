@@ -13,17 +13,22 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 - a **Sendspin source**: whatever is plugged into its inputs (a turntable, a radio, a TV) becomes a **Live Input**
   in Music Assistant that you can play on any speaker or group in the house;
 - a proper device again: the **knob** sets the volume (shown on its ring of LEDs), the **action button** plays and
-  pauses, and it announces itself on the network;
+  pauses, the **lights** say what it is doing ([The lights](#the-lights)), and it announces itself on the network;
+- a **sub out** that works: the Link's own crossover feeds its SUB OUT jack (mono, low-passed), with an optional
+  matching high-pass on the RCA outputs;
 - part of **Home Assistant**: it shows up as an ESPHome device, its settings and status are entities, and Music
   Assistant **pairs with it by itself**, nothing to copy;
 - configurable from a **settings page** in the browser: inputs and their priority, RCA outputs fixed or
-  volume-controlled, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or WPA3).
+  volume-controlled, the sub out, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or
+  WPA3);
+- set up **from a phone** when it has no network: it offers Improv Wi-Fi over Bluetooth, and the Home Assistant
+  app puts it on your Wi-Fi.
 
 It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
-knob and Wi-Fi: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only the Wi-Fi
-chip's firmware, copied from the Link's own system partition). Everything about
-the hardware was found on a running Link, in its firmware and in Amazon's GPL source, and is written down in
-[`docs/`](docs/).
+knob, Wi-Fi and Bluetooth: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only
+the Wi-Fi and Bluetooth chip's firmware, copied from the Link's own system partition or Amazon's update file).
+Everything about the hardware was found on a running Link, in its firmware and in Amazon's GPL source, and is
+written down in [`docs/`](docs/).
 
 > [!WARNING]
 > This is a development project, brought up on one Echo Link. It needs the Link's case open, a computer attached
@@ -36,23 +41,23 @@ the hardware was found on a running Link, in its firmware and in Amazon's GPL so
 | | |
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
-| Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
+| Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, Wi-Fi, Bluetooth LE, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
 | Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
-| Reboots | **work**: a software reboot restarts through kexec, back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
+| Reboots | **work**: a software reboot restarts through kexec into the image in `swdl` (with that image's kernel arguments), back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
 | Optical/coax outputs | **work** (verified by loopback), unattenuated |
-| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs |
+| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Not yet checked by ear on a subwoofer |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
-| Volume knob, action button, LED ring | **work** |
+| Volume knob, action button, LED ring | **work**: volume, play/pause (or mute), a 10 s hold to reset the network, lights for start-up, volume, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
-| Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi country, optional password; CPU, temperature and throttling readings |
+| Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, sub out, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi scan, test and country, the phone setup on or off, optional password; CPU, temperature and throttling readings |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
-| Setup from a phone | **works**: a Link without a network offers Improv Wi-Fi over Bluetooth LE; the Home Assistant app (or Home Assistant through a Bluetooth proxy) puts it on your Wi-Fi ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)) |
+| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). The Home Assistant phone apps are not yet tried |
 | Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
@@ -81,8 +86,9 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 ## How it fits together
 
 ```
- Music Assistant ──Sendspin (WebSocket, Noise-encrypted)──▶ sendspin-link ──ALSA PCM0──▶ CS42526 DACs ──▶ RCA out
-        ▲                                                      │    ▲               └─▶ CS8406 ──▶  headphones
+ Music Assistant ──Sendspin (WebSocket, Noise-encrypted)──▶ sendspin-link ──ALSA PCM0──▶ CS42526 DACs ──▶ RCA out,
+        ▲                                                      │  (crossover)        │                 SUB OUT,
+        │                                                      │    ▲               └─▶ CS8406       headphones
         │                                                      │    │                   optical/coax out
         │                                                      │    └──ALSA PCM1◀── CS8422 (SRC, input select)
         └──────── Live Input (source@v1, FLAC 48 kHz) ◀────────┘                       ▲     ▲      ▲
@@ -91,26 +97,32 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 
  Home Assistant ──ESPHome native API (Noise)──▶ sendspin-link ◀──HTTP── browser (settings page)
         └── hands the Sendspin pairing token to Music Assistant, which pairs by itself
+ phone app / Bluetooth proxy ──Improv over BLE (no network only)──▶ sendspin-link ──▶ link-net (Wi-Fi, on trial)
 ```
 
 - **sendspin-link** ([docs/daemon.md](docs/daemon.md)): one C++ daemon on the official
   [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) library (player, source and controller roles), talking
   only to the kernel: raw ALSA ioctls for output, capture and the mixer, sysfs for the LEDs, evdev for the knob,
   the button and the plug switches, its own small mDNS responder (`_sendspin._tcp` and `_esphomelib._tcp`). It also serves
-  the settings page and the ESPHome API itself. One static binary.
+  the settings page and the ESPHome API itself, runs the sub out's crossover, and serves the Improv setup over
+  Bluetooth through the kernel's management interface (no BlueZ). One static binary.
 - **Settings** ([docs/settings.md](docs/settings.md)): the page, its files on userdata, the network's
   try-then-confirm changes, the password, the JSON API.
 - **Home Assistant** ([docs/home-assistant.md](docs/home-assistant.md)): the ESPHome device, its entities, the
   encryption key Home Assistant sets, Music Assistant's pairing through it.
+- **Setup from a phone** ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)): when the setup is offered,
+  who may use it, the button, the time limits, and how a new network is tried before it is kept.
 - **The kernel** ([docs/kernel.md](docs/kernel.md)): Linux 6.18 LTS with patches for the Link (device tree, audio
-  front end and codecs, LEDs, Wi-Fi, thermal), its initramfs and the boot image builder.
+  front end and codecs, LEDs, Wi-Fi, Bluetooth, thermal), its initramfs and the boot image builder.
 - **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script (the watchdog, the
-  network), the kexec reboot, Dropbear for SSH.
+  network, the filesystem check), the kexec reboot, the network reset, Dropbear for SSH.
 - **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): the preloader patcher and the entry trampoline, working
   from your own Link's dumps; nothing of Amazon's is in this repository.
 - **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, the sound card's wiring, input
   selection, LED layout, the knob.
 - **Findings** ([docs/findings.md](docs/findings.md)): what was learned, including the dead ends.
+- **Roadmap** ([docs/roadmap.md](docs/roadmap.md)): what is open, and the findings of the code reviews and how
+  each was handled.
 
 ## Using it
 
@@ -118,10 +130,13 @@ Day to day, once installed:
 
 - **After a power cut**: both cables out, hold the action button, power up, release after about a second, run your
   BROM step. The action button pulses blue while the kernel starts, then the knob ring shows "ready" (it fills,
-  flashes and fades), then two pulses when Music Assistant connects. Reboots (from SSH or the settings page) need
-  none of this.
+  flashes and fades), then two pulses when Music Assistant connects ([The lights](#the-lights)). Reboots (from SSH
+  or the settings page) need none of this.
 - **No Ethernet?** A Link with no network offers its setup over Bluetooth: in the Home Assistant app, Settings,
-  Devices & services, Add device ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)).
+  Devices & services, Add device ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). A new Link is open to
+  any phone after 20 s without a network; one that has been set up (adopted by Home Assistant, given a password, or
+  ever on a network) waits 10 minutes, then takes a new network only after a press of its action button while the
+  app asks for it and the ring shows that it waits. Bluetooth is off at all other times.
 - **In Home Assistant** add the discovered "Echo Link" (Settings, Devices & services). Music Assistant then pairs
   with the player by itself, and the Link's settings and status are entities. See
   [docs/home-assistant.md](docs/home-assistant.md).
@@ -129,15 +144,55 @@ Day to day, once installed:
   integration). Its line input appears as *Sendspin Source (Echo Link)*: Music Assistant starts it on the Link
   itself when it hears a signal; play it elsewhere by selecting it on another player or grouping.
 - **The knob** turns the Link's volume (clockwise is up) and shows it on the ring; **the button** plays and pauses
-  whatever the Link's group is playing. **Held 10 s** (the ring fills from 3 s), it resets the network to DHCP and
-  automatic and clears the settings page's password: the way back for a Link its network settings stranded.
+  whatever the Link's group is playing (or mutes, or nothing: a setting). While a phone setting the Link up waits
+  for it, a press goes to the phone instead. **Held 10 s** (the ring fills from 3 s), it resets the network to DHCP
+  and automatic and clears the settings page's password: the way back for a Link its network settings stranded (a
+  network change on trial at that moment is dropped).
 - **Settings**: `http://echo-link.local/` (or its address): status, inputs, RCA outputs fixed or volume-controlled,
-  maximum and start-up volume, knob, button and lights, the network (Ethernet or Wi-Fi; changes revert unless
-  confirmed), a password.
+  the sub out (crossover, level, polarity, RCA high-pass), maximum and start-up volume, knob, button and lights,
+  the network (Ethernet or Wi-Fi, with a scan and a test join; changes revert unless confirmed), the phone setup on
+  or off, a password. The same settings are entities in Home Assistant.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
 - **SSH**: `ssh root@echo-link.local` with the key you built in. `killall sendspin-link` restarts the daemon,
   `reboot` the Link.
+
+## The lights
+
+The action button has a colour LED; ten white LEDs sit round the knob, from 7 o'clock clockwise to 5 o'clock (none
+at 6 and 12). Most of the time all of them are dark: the Link lights up to answer something you did, or to ask for
+something.
+
+| What you see | What it means |
+|---|---|
+| **Starting up** | |
+| The button pulses blue, with a short cyan blink each second | the kernel is starting (the LED driver's own pulse, as Amazon's); also during a software reboot |
+| The ring fills round clockwise, the button teal; a bright flash, then everything fades | "ready": the player has started; the volume follows |
+| Two quick pulses of the ring and the button | Music Assistant connected (and its clock is synced); once each time it connects |
+| **In use** | |
+| The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
+| Everything dark | the normal state, playing or not |
+| **The action button held** | |
+| From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
+| Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password |
+| **Setup from a phone** (only while the Link has no network) | |
+| The button breathes blue, slowly (every 3 s) | the setup is offered over Bluetooth |
+| The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
+| Two green flashes of the button | the press was taken for the phone |
+| A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
+
+Not from this project:
+
+- **Held at power-up**, the button turns blue after about 5 s and green after 10, with the knob's lights on: the
+  bootloader is going to fastboot. For the tethered boot, let go after about a second.
+- **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link booted
+  stock Fire OS, because the BROM step did not happen. Unplug both cables and start again.
+
+Nothing shows (yet) that the Link is muted, has no network outside the setup, or has no Music Assistant connected:
+the settings page and Home Assistant show those. The patterns are drawn in `src/link_hw.cpp`; the LED layout is in
+[docs/hardware.md](docs/hardware.md#leds).
+
+## Installing
 
 Installing from scratch: [docs/install.md](docs/install.md). In short: back up the eMMC; build the patched
 preloader and the trampoline from your own dumps; build the kernel image, the daemon and the Alpine root; write the
@@ -174,10 +229,17 @@ page (port 8080) and runs the ESPHome API test ([docs/daemon.md](docs/daemon.md#
 ```sh
 cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-host
 pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendspin-link
+
+# the fuzzers and the C++ tests, with clang's sanitizers
+cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-fuzz
+build-fuzz/fuzz/improv_test && build-fuzz/fuzz/crossover_test && fuzz/run.sh gatt 300 4
 ```
 
-The parsers that take network input (the settings page, the ESPHome API, mDNS, the settings forms) have libFuzzer
-harnesses in `fuzz/`, and the daemon has a clang-tidy configuration: [docs/daemon.md](docs/daemon.md#checks).
+The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, the
+Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`; tests with sanitizers cover
+Improv's rules (`improv_test`, with a stand-in radio) and the sub out's crossover (`crossover_test`); and the daemon
+has a clang-tidy configuration: [docs/daemon.md](docs/daemon.md#checks).
 
 ## Repository layout
 
@@ -193,13 +255,16 @@ kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/,
                         mkboot.py (the swdl image), kexec-into.sh (test a kernel without rebooting), tools/
 linux/build-rootfs.sh   builds the Alpine root
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-bt (the
-                        Bluetooth driver), link-kexec-load, the reboot wrapper, the daemon's run script
+                        Bluetooth driver), link-alive (restarts a hung daemon), link-kexec-load, the reboot
+                        wrapper, the daemon's run script
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
-tests/                  esphome_api_test.py: the ESPHome API against aioesphomeapi
-fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms), seeds, run.sh
+tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), improv_test.cpp (the phone
+                        setup's rules), crossover_test.cpp (the sub out's filters and headroom)
+fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, Bluetooth GATT), seeds,
+                        run.sh; its CMakeLists also builds the two C++ tests
 docs/                   everything found
 ```
 
@@ -207,8 +272,8 @@ docs/                   everything found
 
 Amazon, Echo, Echo Link, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates; this project is
 not endorsed by or affiliated with Amazon. It contains no Amazon software: the bootloaders come from your own
-device's backup and are only modified in memory, the Wi-Fi firmware is copied on the device from its own system
-partition, and the drivers ported from Amazon's GPL kernel source are GPL-2.0. Use at your own risk.
+device's backup and are only modified in memory, the Wi-Fi and Bluetooth firmware is copied on the device from its
+own system partition (or extracted by `tools/wifi-firmware.py` from Amazon's update file, which you download), and the drivers ported from Amazon's GPL kernel source are GPL-2.0. Use at your own risk.
 
 ## Credits
 

@@ -81,7 +81,7 @@ been run end to end on a fresh unit.)
 ## 5. Boot Linux
 
 A cold boot again (BROM, short hold). The action button pulses blue while the kernel starts; the knob's ring shows
-"ready", then two pulses when Music Assistant connects. Then:
+"ready", then two pulses when Music Assistant connects (all the lights: the README's *The lights*). Then:
 
 ```sh
 ssh root@echo-link.local 'tail /data/local/sendspin-link/log'
@@ -92,7 +92,12 @@ Assistant pairs with the player through Home Assistant by itself ([home-assistan
 Home Assistant, pair it by hand ([daemon.md](daemon.md), "Pairing").
 
 Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's system partition, which stays on the
-Link, the first time Wi-Fi is used.
+Link, the first time Wi-Fi is used. Bluetooth (only for the setup from a phone) uses one of the same files
+(`mt7668_patch_e2_hdr.bin`); `link-bt` has link-net copy them first if they are not there yet.
+
+**Without Ethernet**: once Linux runs, a Link with no network offers its setup over Bluetooth after 20 s, and the
+Home Assistant app puts it on your Wi-Fi ([setup-from-a-phone.md](setup-from-a-phone.md)). The firmware must be
+reachable for that (the system partition, or the files below).
 
 ### The Wi-Fi firmware from Amazon's update file instead
 
