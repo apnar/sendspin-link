@@ -88,7 +88,7 @@ estimated: 0.3 ms for the DAC (a delta-sigma DAC's digital filter), 1.445 ms for
 The MT7668's Bluetooth is SDIO function 2 (`037a:7668`) beside Wi-Fi's function 1 (`037a:7608`), sharing the
 antenna. Fire OS's driver (`btmtksdio.ko`, MediaTek's own; source in Amazon's GPL release) also sends calibration
 from `EEPROM_MT7668.bin` (radio power, power offsets, crystal trim, BD address); none of it turned out to be needed
-for LE, which receives and transmits normally on mainline once patch 7001 is in ([kernel.md](kernel.md#bluetooth)).
+for LE, which receives and transmits normally on mainline once patches 7001 and 7002 are in ([kernel.md](kernel.md#bluetooth)).
 
 ## LEDs
 

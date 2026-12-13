@@ -4,7 +4,7 @@
 #    into $OUT/console.log, its ECM interface gets 192.168.7.1/24 (the Link is .2)
 #  - the Link's address (LINK_IP, if given): pings into $OUT/events.log
 # Runs until stopped.  Nothing on the Link is touched.
-OUT=${1:-$(dirname "$0")/logs/$(date +%Y%m%d-%H%M%S)}
+OUT=${1:-$(dirname "$0")/../logs/$(date +%Y%m%d-%H%M%S)}
 export LINK_IP
 mkdir -p "$OUT"
 ev() { echo "$(date +%T) $*" | tee -a "$OUT/events.log"; }

@@ -5,9 +5,10 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 
 | Component | How it is used | License |
 |---|---|---|
-| [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) | git submodule, linked into the daemon | Apache-2.0 |
+| [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) | git submodule, linked into the daemon; pinned to commit 58c3662 (v0.10.0 and 22 fixes after it, the newest release being v0.10.0): move it to the next release tag when there is one | Apache-2.0 |
 | [noise-c](https://github.com/rweather/noise-c), [ArduinoJson](https://github.com/bblanchon/ArduinoJson), [IXWebSocket](https://github.com/machinezone/IXWebSocket), micro-flac, micro-opus | fetched by sendspin-cpp's build, linked into the daemon | their own (MIT, BSD-3-Clause, …; see each project) |
-| [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist)'s hassmic | `src/esphome_api.cpp` is a reduced port of its `proto_esphome.c` (the ESPHome API's framing, Noise and key provisioning, the Sendspin capability and token) | MIT |
+| sendspin-cpp's `examples/common/file_persistence_provider` | copied unchanged into `src/third_party/` (the library's examples are not exported by its build) | Apache-2.0 |
+| [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist)'s hassmic | `src/esphome_api.cpp` is a reduced port of its `proto_esphome.c` (the ESPHome API's framing, Noise and key provisioning, the Sendspin capability and token); `src/improv.cpp` a port of its `improv.c` (Improv's rules for when a phone may set the network up). Both as of its commit db6fb23; each file's header says so | MIT |
 | [ESPHome](https://esphome.io/)'s `api.proto` | message numbers and fields, followed (not copied) | MIT / GPL-3.0 |
 | [musl](https://musl.libc.org/), [libc++](https://libcxx.llvm.org/) (through zig) | statically linked into the daemon | MIT; Apache-2.0 with LLVM exception |
 | [Linux](https://kernel.org/) | downloaded by `kernel/fetch.sh`, patched and built; the patches are here | GPL-2.0 |
@@ -17,6 +18,6 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 | [kexec-tools](https://kernel.org/pub/linux/utils/kernel/kexec/) | downloaded and built by `kernel/fetch.sh`, carried in the boot image | GPL-2.0 |
 | [Alpine Linux](https://alpinelinux.org/) minirootfs and packages (busybox, musl, dropbear, alsa-utils, wpa_supplicant, iw, wireless-regdb, e2fsprogs, …) | downloaded by `linux/build-rootfs.sh` and `kernel/fetch.sh` at build time, not stored here | each package's own (GPL-2.0, MIT, …) |
 | Amazon's preloader, lk and stock boot image header | read from your own Link's backup by the build tools, modified only in memory or in images you build; never in this repository | Amazon's |
-| Amazon's MT7668 Wi-Fi firmware | copied on the Link from its own Fire OS system partition, or extracted from Amazon's update file by `tools/wifi-firmware.py`; never in this repository | Amazon's / MediaTek's |
+| Amazon's MT7668 Wi-Fi and Bluetooth firmware | copied on the Link from its own Fire OS system partition, or extracted from Amazon's update file by `tools/wifi-firmware.py`; never in this repository | Amazon's / MediaTek's |
 
 The BROM exploit the tethered boot needs is not part of this project, in any form.

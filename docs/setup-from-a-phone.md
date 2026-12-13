@@ -104,7 +104,7 @@ worked, back on the old settings if not. Close the flow and start again from **A
 ## How it works
 
 - **Bluetooth**: the MT7668's Bluetooth half (SDIO function 2) on mainline's `btmtksdio`, with two fixes in
-  [kernel patch 7001](../kernel/patches/7001-bluetooth-mt7668.patch) ([kernel.md](kernel.md)). It uses the
+  kernel patches [7001](../kernel/patches/7001-bluetooth-quirk-broken-local-LE-commands.patch) and [7002](../kernel/patches/7002-bluetooth-btmtksdio-mt7668.patch) ([kernel.md](kernel.md)). It uses the
   chip patch Fire OS's Wi-Fi firmware carries (the [Wi-Fi firmware](install.md#wi-fi-firmware) step), not
   linux-firmware's. `link-bt up` loads the modules the first time the setup is offered; the radio is powered
   only while it is.

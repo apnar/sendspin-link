@@ -1,3 +1,9 @@
+Subject: usb: gadget: u_serial: a larger console buffer
+
+The USB gadget's serial console keeps the boot log until the host opens the port (64 kB instead of 8 kB), so the
+whole boot can be read after the fact.
+
+---
 --- a/drivers/usb/gadget/function/u_serial.c
 +++ b/drivers/usb/gadget/function/u_serial.c
 @@ -100,7 +100,7 @@

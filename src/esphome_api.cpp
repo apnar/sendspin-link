@@ -1,4 +1,7 @@
-// sendspin-link: the ESPHome native API (esphome_api.h says what and why)
+// sendspin-link: the ESPHome native API (esphome_api.h says what and why).  A reduced port of echo-dot-assist's
+// hassmic/proto_esphome.c (MIT; https://github.com/Gamer92000/echo-dot-assist src/hassmic/proto_esphome.c as of
+// commit db6fb23, 2026-12-11): the framing, the Noise handshake and key provisioning, the Sendspin capability and
+// pairing token.  Compare against it for fixes made there.
 #include "esphome_api.h"
 #include "util/log.h"
 

@@ -87,7 +87,7 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every 
   Link after a reboot, a crash or a power cut too: it sees the old connection end with code 1006 (sendspin-cpp's stop
   closes its server's sockets without a WebSocket close frame) and ignores the new announcement. After a kexec reboot
   Music Assistant is back about 35 s after the Link (20 s, then the 15 s withdrawal); after a plain daemon restart it
-  dials within seconds.
+  dials within seconds. Both are workarounds for other projects' bugs ([upstream.md](upstream.md)).
 - `-s` dials a known server as well. sendspin-cpp also dials back the last server it played for.
 
 ## Pairing with Music Assistant

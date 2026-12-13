@@ -1,0 +1,49 @@
+Subject: Bluetooth: a quirk for controllers that list none of their LE commands
+
+HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS: an LE controller with this quirk that lists none of its LE commands in its
+supported commands counts as having the LE 4.0 set, so the kernel enables the LE advertising report and connection
+events.  Without it such a controller scans and reports nothing.  Other controllers are unchanged.  The MT7668's
+firmware is one (7002 sets the quirk for it).
+
+---
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -794,6 +794,18 @@
+ 
+ 	memcpy(hdev->commands, rp->commands, sizeof(hdev->commands));
+ 
++	/* Firmware that lists none of its LE commands: the LE 4.0 set */
++	if (hci_test_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS) &&
++	    lmp_le_capable(hdev) && !hdev->commands[25] &&
++	    !hdev->commands[26] && !hdev->commands[27] &&
++	    !hdev->commands[28]) {
++		bt_dev_dbg(hdev, "no LE commands listed; assuming the LE 4.0 set");
++		hdev->commands[25] = 0xf7;
++		hdev->commands[26] = 0xff;
++		hdev->commands[27] = 0xff;
++		hdev->commands[28] = 0x7f;
++	}
++
+ 	return rp->status;
+ }
+ 
+--- a/include/net/bluetooth/hci.h
++++ b/include/net/bluetooth/hci.h
+@@ -378,6 +378,17 @@
+ 	 */
+ 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
+ 
++	/* When this quirk is set, an LE controller whose Read Local
++	 * Supported Commands reply lists no LE command at all (octets 25-28
++	 * zero) is taken to support the LE 4.0 command set.  This is
++	 * required for MediaTek's MT7668 firmware, without which the LE
++	 * advertising report and connection events are never enabled.
++	 *
++	 * This quirk can be set before hci_register_dev is called or
++	 * during the hdev->setup vendor callback.
++	 */
++	HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS,
++
+ 	__HCI_NUM_QUIRKS,
+ };
+ 

@@ -1,4 +1,5 @@
-// Improv Wi-Fi over Bluetooth LE: see improv.h.  A port of echo-dot-assist's hassmic/improv.c (MIT), whose header
+// Improv Wi-Fi over Bluetooth LE: see improv.h.  A port of echo-dot-assist's hassmic/improv.c (MIT; from
+// https://github.com/Gamer92000/echo-dot-assist src/hassmic/improv.c as of commit db6fb23, 2026-12-11), whose header
 // explains each rule and the review that led to it; the comments here say where this one differs.
 #include "improv.h"
 #include "util/log.h"

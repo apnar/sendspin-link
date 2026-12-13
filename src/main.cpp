@@ -1355,7 +1355,8 @@ int main(int argc, char** argv) {
         // with the Link cut off from MA for 15 min, MA never came back until this)
         // The same holds across a restart of the daemon or the Link (a crash, a power cut, a kexec reboot: MA saw the
         // old connection drop with code 1006 and ignored the new announcement), so a start with no server after 20 s
-        // runs the same cycle.  On a normal start MA dials within seconds of the first announcement.
+        // runs the same cycle.  On a normal start MA dials within seconds of the first announcement.  (Workarounds
+        // for aiosendspin and sendspin-cpp: docs/upstream.md)
         if (announce) {
             auto now = std::chrono::steady_clock::now();
             if (client.is_connected()) {

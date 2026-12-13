@@ -64,7 +64,7 @@ the USB network at 192.168.7.2.
 
 1. BROM again, a short button hold (~1 s), the same load and jump. The Link boots the kernel from `swdl`.
 2. On the tether host, give the USB network interface (`enx...`, the Link's gadget) 192.168.7.1/24
-   (`kernel/watch-mainline.sh` does this and captures the console), and serve the root:
+   (`kernel/dev/watch-mainline.sh` does this and captures the console), and serve the root:
    `cd linux/out && python3 -m http.server 8000`.
 3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
    ```sh
@@ -133,7 +133,7 @@ stock Fire OS, untouched.
   restarts it), or rebuild `rootfs.tar`.
 - The kernel: write a new boot image to `swdl` from the running system
   (`dd if=boot-mainline-full.img of=/dev/mmcblk0p<swdl> conv=fsync`, swdl found by its `PARTNAME` in
-  `/sys/class/block/*/uevent`), then `reboot`. To try a kernel without writing it, `kernel/kexec-into.sh`.
+  `/sys/class/block/*/uevent`), then `reboot`. To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
 
 ## Undo
 

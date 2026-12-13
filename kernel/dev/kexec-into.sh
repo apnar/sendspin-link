@@ -6,7 +6,7 @@
 # Link, loads them with the running command line (lk's, with the MAC) and jumps.  A hang ends in a watchdog reset
 # (stock Alexa; a short hold boots swdl again).
 set -e
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."     # kernel/
 # LINK: the Link's ssh target (default root@echo-link.local); SSH_KEY: the key to use, if not the default
 L=${LINK:-root@echo-link.local}; K="${SSH_KEY:+-i $SSH_KEY} -o ConnectTimeout=8"
 python3 -I - <<'PY'

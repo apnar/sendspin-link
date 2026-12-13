@@ -37,7 +37,8 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | 5004 | the Wi-Fi driver's WPA3 (SAE) path, switched on and ported to 6.18 |
 | 6001 | the RT5738 CPU regulator as an RT5739 (from pinna) |
 | 6002 | thermal: MT8516/MT8167 data for `auxadc_thermal` |
-| 7001 | Bluetooth (`btmtksdio`) on the MT7668 with Fire OS's chip patch: its Bluetooth-only second part (sysram3) loaded as MediaTek's driver does, and LE events enabled although the firmware lists no LE commands (a quirk the driver sets for the MT7668 alone) |
+| 7001 | Bluetooth core: a quirk, `HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS`, for an LE controller that lists none of its LE commands (taken to have the LE 4.0 set, so the LE events are enabled) |
+| 7002 | Bluetooth (`btmtksdio`) on the MT7668 with Fire OS's chip patch: its Bluetooth-only second part (sysram3) loaded as MediaTek's driver does, and the 7001 quirk set for the MT7668 alone |
 
 ## Building
 
@@ -55,11 +56,9 @@ with busybox, e2fsck, kexec and the Wi-Fi module. The init checks userdata with 
 and kexec to `/data/sendspin-linux/mainline/` when they differ (so they always match the kernel that booted), and
 switches to the Alpine root in `/data/sendspin-linux/root` ([linux.md](linux.md)).
 
-Development: `kernel/kexec-into.sh [--dtb]` starts a freshly built kernel on a running Link through kexec (no
-bootloader, no button; `LINK=root@<address>`, `SSH_KEY=...`). `kernel/watch-mainline.sh` on the tether host captures
-the USB gadget's console. `kernel/tools/` has small register and I2C tools used while porting (each says its use in
-its first line; build them static for aarch64, e.g. `aarch64-linux-gnu-gcc -static -O2 -o memr memr.c`; they need
-`/dev/mem`, which the kernel config allows).
+Development: [`kernel/dev/`](../kernel/dev/README.md) has the tools used while porting: `kexec-into.sh` starts a
+freshly built kernel on a running Link through kexec, `watch-mainline.sh` captures the USB gadget's console on the
+tether host, and register and I2C tools (which need `/dev/mem`, left out of the release config).
 `kernel/mkpatch.sh` regenerates a patch from the tree (`BASE=` for files an earlier patch creates).
 
 ## Hardware notes
@@ -124,10 +123,10 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
   out until the next power-up; the Link has not been seen to do that.
 - The firmware's supported-commands table lists no LE command at all, so the kernel never enabled the LE
   advertising report and connection events: scans found nothing. Patch 7001 adds a quirk,
-  `HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS`, which `btmtksdio` sets for the MT7668: with it, an LE controller that lists
+  `HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS`, which `btmtksdio` sets for the MT7668 (7002): with it, an LE controller that lists
   no LE command is taken to have the LE 4.0 set (`hci_event.c`). Other controllers are unchanged (some fake-LE
-  dongles list none and refuse those commands). The patch is not in a form for upstream yet: it would be two
-  patches (the core's quirk, the driver's firmware loading) in kernel style.
+  dongles list none and refuse those commands). Patch 7002 is the driver's part: the firmware loading and the quirk set.
+  Neither is in kernel style for submission yet (comments, a sign-off, a cover letter).
 - The controller's public address comes from the EEPROM file, which may be the same on every unit: the daemon uses
   a static random address made from the Ethernet MAC instead.
 

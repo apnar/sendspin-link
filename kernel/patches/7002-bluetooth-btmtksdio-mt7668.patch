@@ -1,12 +1,10 @@
-Subject: Bluetooth: MT7668 on SDIO with MediaTek's two-part ROM patch
+Subject: Bluetooth: btmtksdio: the MT7668 with MediaTek's two-part ROM patch
 
 The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer ROM patch and its firmware:
 - the patch's second, Bluetooth-only part (sysram3) is loaded as MediaTek's own driver does, also when the Wi-Fi
   driver has loaded the first part; without it the firmware sends only core dumps (packet type 0x80).  A file is
   taken as two-part only when the second header starts with the first one's build time
-- the firmware lists none of its LE commands, so the kernel never enabled the LE advertising report and
-  connection events; a new quirk, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS, set by this driver for the MT7668 alone,
-  makes an LE controller that lists none count as having the LE 4.0 set (other controllers are unchanged)
+- HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS (7001) for the MT7668 alone: its firmware lists none of its LE commands
 
 ---
 --- a/drivers/bluetooth/btmtksdio.c
@@ -154,44 +152,3 @@ The MT7668's Bluetooth (SDIO function 2) on the Echo Link, with MediaTek's newer
  	if (status == BTMTK_WMT_PATCH_DONE) {
  		bt_dev_info(hdev, "Firmware already downloaded");
  		goto ignore_setup_fw;
---- a/net/bluetooth/hci_event.c
-+++ b/net/bluetooth/hci_event.c
-@@ -794,6 +794,18 @@
- 
- 	memcpy(hdev->commands, rp->commands, sizeof(hdev->commands));
- 
-+	/* Firmware that lists none of its LE commands: the LE 4.0 set */
-+	if (hci_test_quirk(hdev, HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS) &&
-+	    lmp_le_capable(hdev) && !hdev->commands[25] &&
-+	    !hdev->commands[26] && !hdev->commands[27] &&
-+	    !hdev->commands[28]) {
-+		bt_dev_dbg(hdev, "no LE commands listed; assuming the LE 4.0 set");
-+		hdev->commands[25] = 0xf7;
-+		hdev->commands[26] = 0xff;
-+		hdev->commands[27] = 0xff;
-+		hdev->commands[28] = 0x7f;
-+	}
-+
- 	return rp->status;
- }
- 
---- a/include/net/bluetooth/hci.h
-+++ b/include/net/bluetooth/hci.h
-@@ -378,6 +378,17 @@
- 	 */
- 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
- 
-+	/* When this quirk is set, an LE controller whose Read Local
-+	 * Supported Commands reply lists no LE command at all (octets 25-28
-+	 * zero) is taken to support the LE 4.0 command set.  This is
-+	 * required for MediaTek's MT7668 firmware, without which the LE
-+	 * advertising report and connection events are never enabled.
-+	 *
-+	 * This quirk can be set before hci_register_dev is called or
-+	 * during the hdev->setup vendor callback.
-+	 */
-+	HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS,
-+
- 	__HCI_NUM_QUIRKS,
- };
- 

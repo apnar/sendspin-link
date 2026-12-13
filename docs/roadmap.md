@@ -81,7 +81,7 @@ balance/EQ; muting line out while headphones are plugged; settings export/import
 | System panel | A bring-up dashboard; hide behind a diagnostics toggle. | declined: asked for by the owner |
 | Wi-Fi test join | Duplicates what trial-and-revert protects. | open |
 | In-daemon SHA-1/PBKDF2 | wpa_supplicant could derive the WPA2 key from the stored passphrase. | open |
-| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | open |
+| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | partly: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the `swdl` log writes and the USB root shell open |
 
 ## Refactoring pass (plan of 2026-12-13)
 
@@ -92,7 +92,7 @@ from several projects. Each phase keeps behaviour identical and is tested before
 |---|---|---|
 | 0 | Safety net: CI (host and Link builds, tests, fuzz smoke, clang-tidy, shellcheck, Python lint); snapshot tests of the Home Assistant entities and the status JSON; the DAC volume math as a tested pure function; clang-tidy clean again | done (be5b00b; clang-tidy with phase 1) |
 | 1 | Shared helpers: one clock, one process runner (no shell), file helpers, text helpers (hex, base64, lower), a small JSON writer, network info (interface, MAC), a log helper with time, level and tag | done |
-| 5 | Borrowed code: THIRD-PARTY rows (Improv port, persistence provider, Bluetooth firmware), origin headers on ported files, the persistence provider out of sendspin-cpp's examples, sendspin-cpp pinned, upstream reports for the bugs worked around, kernel patch 7001 split, dev-only kernel tools apart | open |
+| 5 | Borrowed code: THIRD-PARTY rows (Improv port, persistence provider, Bluetooth firmware), origin headers on ported files, the persistence provider out of sendspin-cpp's examples, sendspin-cpp pinned, upstream reports for the bugs worked around, kernel patch 7001 split, dev-only kernel tools apart | done; the upstream reports are drafts in `upstream.md`, not filed |
 | 2 | Settings defined once: one table drives apply, save, the Home Assistant entities, state and commands; a test ties it to the settings page | open |
 | 3 | `main()` broken up: an `App` with `ha_bridge`, `web_handlers`, `net_control`, `system_info`, `setup_hooks`; the main loop's statics become members; a platform interface for most `SL_LINK_HW` blocks | open |
 | 4 | Module hygiene: `LinkHw` split (mixer, inputs, LEDs, controls), WPA key derivation in its own file with test vectors, ESPHome clients joinable with per-client send queues, one stop signal for the poll loops, one error-string convention | open |

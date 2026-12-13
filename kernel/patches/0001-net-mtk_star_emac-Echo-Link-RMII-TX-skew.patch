@@ -1,3 +1,9 @@
+Subject: net: mtk_star_emac: the Echo Link's RMII TX clock skew
+
+Amazon's Ethernet driver sets a TX skew of 3 (TEST0 bits 13:8) on this board "for 8081rna RMII timing issue";
+without it the Link's Ethernet drops frames.  Only for the Echo Link's compatible.
+
+---
 --- a/drivers/net/ethernet/mediatek/mtk_star_emac.c
 +++ b/drivers/net/ethernet/mediatek/mtk_star_emac.c
 @@ -1511,6 +1511,9 @@

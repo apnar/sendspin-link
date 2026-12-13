@@ -1,3 +1,9 @@
+Subject: clk: mt8167: apmixedsys: keep the bus PLLs on
+
+MAINPLL and UNIVPLL always on: the AHB and bus clocks hang off them, and nothing claims them in early bring-up, so
+the kernel would turn them off as unused and hang the bus.
+
+---
 --- a/drivers/clk/mediatek/clk-mt8167-apmixedsys.c
 +++ b/drivers/clk/mediatek/clk-mt8167-apmixedsys.c
 @@ -58,10 +58,11 @@

@@ -121,6 +121,8 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 - **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, the sound card's wiring, input
   selection, LED layout, the knob.
 - **Findings** ([docs/findings.md](docs/findings.md)): what was learned, including the dead ends.
+- **Upstream** ([docs/upstream.md](docs/upstream.md)): the other projects' bugs worked around here, and the reports
+  drafted for them.
 - **Roadmap** ([docs/roadmap.md](docs/roadmap.md)): what is open, and the findings of the code reviews and how
   each was handled.
 

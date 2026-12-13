@@ -82,7 +82,7 @@ Details in [kernel.md](kernel.md). What cost time:
   after the Wi-Fi driver has loaded the first; mainline sent the file as one, and the firmware answered with core
   dumps (packet type 0x80) only. And the firmware lists no LE command in Read Local Supported Commands, so the
   kernel never enabled the advertising report event: scans ran and found nothing, while classic inquiry, LE
-  advertising and every command worked. Both are patch 7001.
+  advertising and every command worked. Both are patches 7001 and 7002.
 - linux-firmware's `mt7668pr2h.bin` (2018) loads cleanly but showed the same deafness; the calibration Fire OS's
   driver sends from the EEPROM file (radio power, crystal trim) made no difference.
 - The Wi-Fi driver had been running on the placeholder MAC every unit shares: link-net read the unit's own from
