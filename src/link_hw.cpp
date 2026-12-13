@@ -1,7 +1,9 @@
 // sendspin-link: the Echo Link's own hardware (link_hw.h says what each part is and how it was found)
 #include "link_hw.h"
+#include "util/log.h"
 
 #include "dac_volume.h"
+#include "util/clock.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -18,15 +20,11 @@
 
 namespace {
 
-int64_t steady_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 int open_input(const char* want) {
     DIR* d = opendir("/dev/input");
     if (!d) return -1;
     int found = -1;
-    while (dirent* e = readdir(d)) {
+    while (dirent* e = readdir(d)) {   // NOLINT(concurrency-mt-unsafe): its own DIR
         if (std::strncmp(e->d_name, "event", 5) != 0) continue;
         std::string p = std::string("/dev/input/") + e->d_name;
         int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -37,7 +35,7 @@ int open_input(const char* want) {
         ::close(fd);
     }
     closedir(d);
-    if (found < 0) std::fprintf(stderr, "controls: no input device \"%s\"\n", want);
+    if (found < 0) LOGI("controls", "no input device \"%s\"", want);
     return found;
 }
 
@@ -140,7 +138,7 @@ bool LinkHw::poll_input() {
     bool hp = hp_fd_ >= 0 ? plugged(hp_fd_, SW_HEADPHONE_INSERT) : true;
     if (hp != headphones_) {
         headphones_ = hp;
-        std::fprintf(stderr, "output: headphones %s\n", hp ? "plugged" : "unplugged");
+        LOGI("output", "headphones %s", hp ? "plugged" : "unplugged");
         apply_volume();
     }
 
@@ -175,7 +173,7 @@ void LinkHw::apply_input(Input i) {
     ctl_.set_bool("CS8422 SDOUT1 Mute", false);    // the SRC's output, which the line-in capture records
     input_ = i;
     input_set_ = true;
-    std::fprintf(stderr, "input: %s\n", name(i));
+    LOGI("input", "%s", name(i));
 }
 
 bool LinkHw::leds_write(const uint8_t* bytes, int n) {
@@ -345,7 +343,7 @@ void LinkHw::leds_off() {
 
 int LinkHw::held_ms() const {
     int64_t at = down_at_ms_.load();
-    return at ? static_cast<int>(steady_ms() - at) : 0;
+    return at ? static_cast<int>(sl::mono_ms() - at) : 0;
 }
 
 bool LinkHw::take_long_hold(int ms) {
@@ -396,7 +394,7 @@ void LinkHw::controls_run() {
             for (ssize_t i = 0; n > 0 && i < n / static_cast<ssize_t>(sizeof ev[0]); i++) {
                 const input_event& e = ev[i];
                 if (e.type == EV_SYN) continue;
-                if (verbose_) std::fprintf(stderr, "controls: %s type %u code %u value %d\n",
+                LOGD("controls", "%s type %u code %u value %d",
                                            k ? "button" : "knob", e.type, e.code, e.value);
                 // REL_X, one event per step of a smooth knob (no detents); the driver's +1 is counter-clockwise, and
                 // clockwise is volume up (2026-12-09)
@@ -404,10 +402,10 @@ void LinkHw::controls_run() {
                 // the button: a press counts at release, if short; a hold goes to take_long_hold (the recovery)
                 if (k == 1 && e.type == EV_KEY && e.value == 1) {
                     long_taken_.store(false);
-                    down_at_ms_.store(steady_ms());
+                    down_at_ms_.store(sl::mono_ms());
                 } else if (k == 1 && e.type == EV_KEY && e.value == 0) {
                     int64_t at = down_at_ms_.exchange(0);
-                    if (at && !long_taken_.load() && steady_ms() - at < 2000) presses_++;
+                    if (at && !long_taken_.load() && sl::mono_ms() - at < 2000) presses_++;
                 }
             }
         }

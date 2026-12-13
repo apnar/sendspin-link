@@ -2,7 +2,7 @@
 #   cmake -S . -B build-test -DSL_TESTS=ON && cmake --build build-test && ctest --test-dir build-test
 set(SL_TEST_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
 function(sl_test name)
-    add_executable(${name} ${ARGN})
+    add_executable(${name} ${ARGN} ${SL_UTIL_SOURCES})
     target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_compile_options(${name} PRIVATE ${SL_TEST_FLAGS})

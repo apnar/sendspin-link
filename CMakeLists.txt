@@ -19,7 +19,10 @@ execute_process(COMMAND git describe --always --dirty WORKING_DIRECTORY ${CMAKE_
 set(SL_TARGET "host" CACHE STRING "link or host")
 message(STATUS "sendspin-link target: ${SL_TARGET}")
 
-set(SL_SOURCES src/main.cpp src/settings.cpp src/web_ui.cpp src/esphome_api.cpp src/gatt_server.cpp src/improv.cpp src/ble_peripheral.cpp sendspin-cpp/examples/common/file_persistence_provider.cpp)
+# shared helpers (src/util): the clock, the log, files, commands, text and JSON, network facts
+set(SL_UTIL_SOURCES ${CMAKE_SOURCE_DIR}/src/util/fs.cpp ${CMAKE_SOURCE_DIR}/src/util/log.cpp
+    ${CMAKE_SOURCE_DIR}/src/util/netinfo.cpp ${CMAKE_SOURCE_DIR}/src/util/proc.cpp ${CMAKE_SOURCE_DIR}/src/util/text.cpp)
+set(SL_SOURCES ${SL_UTIL_SOURCES} src/main.cpp src/settings.cpp src/web_ui.cpp src/esphome_api.cpp src/gatt_server.cpp src/improv.cpp src/ble_peripheral.cpp sendspin-cpp/examples/common/file_persistence_provider.cpp)
 set(SL_HW_SOURCES src/alsa_capture.cpp src/alsa_output.cpp src/alsa_ctl.cpp src/link_hw.cpp src/latency_probe.cpp)
 if(SL_TARGET STREQUAL "link")
     list(APPEND SL_SOURCES ${SL_HW_SOURCES} src/mdns_responder.cpp)

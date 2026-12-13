@@ -1,5 +1,10 @@
 // sendspin-link: the ESPHome native API (esphome_api.h says what and why)
 #include "esphome_api.h"
+#include "util/log.h"
+
+#include "util/clock.h"
+#include "util/fs.h"
+#include "util/text.h"
 
 #include <noise/protocol.h>
 
@@ -35,9 +40,6 @@ enum { SS_TOKEN_NOT_READY = 0, SS_TOKEN_OK = 1, SS_TOKEN_ENCRYPTION_REQUIRED = 2
 constexpr int MAX_CLIENTS = 4;
 constexpr int64_t TIME_ASK_MS = 6LL * 3600 * 1000;     // Home Assistant pings every ~20 s; the time every 6 h of them
 
-int64_t now_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 constexpr size_t MAX_MESSAGE = 16384;    // what Home Assistant sends us is small; more is not a client of ours
 
 // ---- protobuf's wire format, as much as this needs
@@ -89,37 +91,13 @@ bool next(const uint8_t** p, const uint8_t* end, Field* f) {
     return true;
 }
 
-// ---- base64 (the key as Home Assistant sends and the file keeps it)
-const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-std::string b64_encode(const uint8_t* d, size_t n) {
-    std::string o;
-    for (size_t i = 0; i < n; i += 3) {
-        uint32_t v = d[i] << 16 | (i + 1 < n ? d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0);
-        o += B64[v >> 18 & 63];
-        o += B64[v >> 12 & 63];
-        o += i + 1 < n ? B64[v >> 6 & 63] : '=';
-        o += i + 2 < n ? B64[v & 63] : '=';
-    }
-    return o;
-}
-
-int b64_decode(const std::string& in, uint8_t* out, size_t cap) {
-    uint32_t buf = 0;
-    int bits = 0;
-    size_t n = 0;
-    for (char c : in) {
-        const char* q = c ? std::strchr(B64, c) : nullptr;
-        if (!q) { if (c == '=' || c == '\n' || c == '\r') break; return -1; }
-        buf = buf << 6 | static_cast<uint32_t>(q - B64);
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            if (n >= cap) return -1;
-            out[n++] = static_cast<uint8_t>(buf >> bits & 0xff);
-        }
-    }
-    return static_cast<int>(n);
+// ---- base64 (the key as Home Assistant sends and the file keeps it): exactly n bytes, else false
+bool b64_key(const std::string& in, uint8_t* out, size_t n) {
+    std::string raw;
+    bool ok = sl::b64_decode(in, &raw) && raw.size() == n;
+    if (ok) std::memcpy(out, raw.data(), n);
+    std::fill(raw.begin(), raw.end(), '\0');
+    return ok;
 }
 
 void wipe(void* p, size_t n) { volatile uint8_t* c = static_cast<volatile uint8_t*>(p); while (n--) *c++ = 0; }
@@ -201,19 +179,25 @@ EsphomeApi::~EsphomeApi() {
     wipe(key_, sizeof key_);
 }
 
-void EsphomeApi::key_load() {
+// The key file, read without the lock held (key_set: what it held, for key_apply under the lock)
+std::string EsphomeApi::key_read() const {
+    std::string t;
+    if (!sl::fs::read_all(key_path_, &t, 128)) return "";
+    return t;
+}
+
+void EsphomeApi::key_apply(std::string& text) {
     have_key_ = false;
-    FILE* f = std::fopen(key_path_.c_str(), "r");
-    if (!f) return;
-    char t[128] = "";
-    if (std::fgets(t, sizeof t, f) && b64_decode(t, key_, sizeof key_) == 32) have_key_ = true;
-    else std::fprintf(stderr, "esphome: %s is not a key, ignored\n", key_path_.c_str());
-    std::fclose(f);
-    wipe(t, sizeof t);
+    if (!text.empty()) {
+        if (b64_key(text, key_, sizeof key_)) have_key_ = true;
+        else LOGW("esphome", "%s is not a key, ignored", key_path_.c_str());
+    }
+    wipe(text.data(), text.size());
 }
 
 bool EsphomeApi::start() {
-    { std::lock_guard<std::mutex> l(mu_); key_load(); }
+    std::string k = key_read();
+    { std::lock_guard<std::mutex> l(mu_); key_apply(k); }
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (listen_fd_ < 0) { perror("esphome: socket"); return false; }
     int one = 1;
@@ -223,14 +207,14 @@ bool EsphomeApi::start() {
     sa.sin_port = htons(port_);
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
     if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) || ::listen(listen_fd_, 4)) {
-        std::fprintf(stderr, "esphome: port %u: %s\n", port_, std::strerror(errno));
+        LOGW("esphome", "port %u: %s", port_, sl::log::err().c_str());
         ::close(listen_fd_);
         listen_fd_ = -1;
         return false;
     }
     run_.store(true);
     accept_ = std::thread([this] { accept_run(); });
-    std::fprintf(stderr, "esphome: API on port %u (%s)\n", port_, has_key() ? "encrypted, key set" : "no key yet: Home Assistant sets one when it adopts the device");
+    LOGI("esphome", "API on port %u (%s)", port_, has_key() ? "encrypted, key set" : "no key yet: Home Assistant sets one when it adopts the device");
     return true;
 }
 
@@ -248,34 +232,34 @@ int EsphomeApi::keyed_connected() {
 // lock held.  Only Home Assistant itself (the keyed connection) may set the clock: nobody else on the network
 void EsphomeApi::ask_time(Client& c, bool force) {
     if (!c.keyed || !h_.time) return;
-    if (!force && c.time_asked && now_ms() - c.time_asked < TIME_ASK_MS) return;
-    c.time_asked = now_ms();
+    if (!force && c.time_asked && sl::mono_ms() - c.time_asked < TIME_ASK_MS) return;
+    c.time_asked = sl::mono_ms();
     send(c, GET_TIME_REQ, "");
 }
 
 // lock held.  b64: as Home Assistant sends it; empty clears
 bool EsphomeApi::key_set(const std::string& b64) {
     if (b64.empty()) {
-        if (::unlink(key_path_.c_str()) && errno != ENOENT) { std::fprintf(stderr, "esphome: cannot remove %s\n", key_path_.c_str()); return false; }
+        if (::unlink(key_path_.c_str()) && errno != ENOENT) { LOGW("esphome", "cannot remove %s", key_path_.c_str()); return false; }
         wipe(key_, sizeof key_);
         have_key_ = false;
-        std::fprintf(stderr, "esphome: key cleared, Home Assistant may adopt the device again\n");
+        LOGI("esphome", "key cleared, Home Assistant may adopt the device again");
         return true;
     }
     uint8_t raw[32];
-    if (b64.size() > 64 || b64_decode(b64, raw, sizeof raw) != 32) { std::fprintf(stderr, "esphome: refused a key that is not 32 bytes\n"); return false; }
+    if (b64.size() > 64 || !b64_key(b64, raw, sizeof raw)) { LOGW("esphome", "refused a key that is not 32 bytes"); return false; }
     std::string tmp = key_path_ + ".tmp";
     int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    std::string line = b64_encode(raw, 32) + "\n";
+    std::string line = sl::b64_encode(std::string(reinterpret_cast<const char*>(raw), 32)) + "\n";
     bool ok = fd >= 0 && ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size()) && fsync(fd) == 0;
     if (fd >= 0) ::close(fd);
     if (ok) ok = ::rename(tmp.c_str(), key_path_.c_str()) == 0;
     wipe(&line[0], line.size());
-    if (!ok) { ::unlink(tmp.c_str()); wipe(raw, 32); std::fprintf(stderr, "esphome: cannot write %s\n", key_path_.c_str()); return false; }
+    if (!ok) { ::unlink(tmp.c_str()); wipe(raw, 32); LOGW("esphome", "cannot write %s", key_path_.c_str()); return false; }
     std::memcpy(key_, raw, 32);
     wipe(raw, 32);
     have_key_ = true;
-    std::fprintf(stderr, "esphome: key set, only encrypted connections with it from now on\n");
+    LOGI("esphome", "key set, only encrypted connections with it from now on");
     return true;
 }
 
@@ -311,7 +295,7 @@ void EsphomeApi::accept_run() {
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
         auto c = std::make_shared<Client>();
         c->fd = fd;
-        c->since = now_ms();
+        c->since = sl::mono_ms();
         {
             std::lock_guard<std::mutex> l(mu_);
             if (static_cast<int>(clients_.size()) >= MAX_CLIENTS) {
@@ -321,11 +305,11 @@ void EsphomeApi::accept_run() {
                 for (auto& x : clients_)
                     if (!x->established && x->fd >= 0 && (!old || x->since < old->since)) old = x;
                 if (!old) {
-                    std::fprintf(stderr, "esphome: client refused, %d connected already\n", MAX_CLIENTS);
+                    LOGW("esphome", "client refused, %d connected already", MAX_CLIENTS);
                     ::close(fd);
                     continue;
                 }
-                std::fprintf(stderr, "esphome: all %d connections in use, dropping one that never finished its handshake\n", MAX_CLIENTS);
+                LOGI("esphome", "all %d connections in use, dropping one that never finished its handshake", MAX_CLIENTS);
                 ::shutdown(old->fd, SHUT_RDWR);
             }
             clients_.push_back(c);
@@ -337,7 +321,8 @@ void EsphomeApi::accept_run() {
 void EsphomeApi::serve_fd(int fd) {
     auto c = std::make_shared<Client>();
     c->fd = fd;
-    { std::lock_guard<std::mutex> l(mu_); key_load(); clients_.push_back(c); }   // (start() is not called here)
+    std::string k = key_read();
+    { std::lock_guard<std::mutex> l(mu_); key_apply(k); clients_.push_back(c); }   // (start() is not called here)
     serve(c);        // closes fd
 }
 
@@ -349,8 +334,9 @@ bool EsphomeApi::handshake(Client& c) {
     uint8_t* buf = bufv.data();
     uint8_t pre = 0;
     long n;
-    if (read_frame(c.fd, buf) < 0 || !read_full(c.fd, &pre, 1) || pre != 1 || (n = read_frame(c.fd, buf)) < 1 || buf[0] != 0)
-        return false;
+    if (read_frame(c.fd, buf) < 0 || !read_full(c.fd, &pre, 1) || pre != 1) return false;
+    n = read_frame(c.fd, buf);
+    if (n < 1 || buf[0] != 0) return false;
     uint8_t psk[32] = {};
     bool keyed;
     {
@@ -383,7 +369,7 @@ bool EsphomeApi::handshake(Client& c) {
         if (noise_handshakestate_read_message(hs, &mb, &pb) != NOISE_ERROR_NONE) {
             static const char fail[] = "\x01Handshake MAC failure";     // what the client reports as a wrong key
             write_frame(c.fd, reinterpret_cast<const uint8_t*>(fail), sizeof fail - 1);
-            std::fprintf(stderr, "esphome: handshake with the wrong key (%s)\n",
+            LOGW("esphome", "handshake with the wrong key (%s)",
                          keyed ? "not the device key" : "no key set yet: the zero PSK was expected");
             noise_handshakestate_free(hs);
             return false;
@@ -399,7 +385,7 @@ bool EsphomeApi::handshake(Client& c) {
     if (!ok) {
         if (tx) noise_cipherstate_free(tx);
         if (rx) noise_cipherstate_free(rx);
-        std::fprintf(stderr, "esphome: handshake failed\n");
+        LOGW("esphome", "handshake failed");
         return false;
     }
     out[0] = 0;                         // handshake OK
@@ -417,7 +403,7 @@ void EsphomeApi::send(Client& c, unsigned type, const std::string& body) {
     bool ok;
     if (c.enc) {
         // inside: type and length big-endian, then the message; the cipher adds its 16-byte tag
-        if (body.size() > 0xffff - 4 - 16) { std::fprintf(stderr, "esphome: message %u too long\n", type); return; }
+        if (body.size() > 0xffff - 4 - 16) { LOGW("esphome", "message %u too long", type); return; }
         std::string pt;
         pt += static_cast<char>(type >> 8);
         pt += static_cast<char>(type & 0xff);
@@ -490,7 +476,7 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
         std::lock_guard<std::mutex> l(mu_);
         // in before the key was set (the client that set it has had its answer): the key counts from here on
         if (have_key_ && !c.keyed && type != DISCONNECT_REQ) {
-            std::fprintf(stderr, "esphome: closing a connection without the key\n");
+            LOGW("esphome", "closing a connection without the key");
             return false;
         }
     }
@@ -675,7 +661,7 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
                     changed = ok;
                     if (ok && have_key_) c.keyed = true;
                 } else {
-                    std::fprintf(stderr, "esphome: key change refused (%s connection)\n", have_key_ ? "unkeyed" : "plaintext");
+                    LOGW("esphome", "key change refused (%s connection)", have_key_ ? "unkeyed" : "plaintext");
                 }
                 Pb b;
                 b.u(1, ok);
@@ -691,7 +677,7 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
     return true;
 }
 
-void EsphomeApi::serve(std::shared_ptr<Client> cp) {
+void EsphomeApi::serve(const std::shared_ptr<Client>& cp) {
     Client& c = *cp;
     std::vector<uint8_t> buf(65536), pt(65536);
     uint8_t pre = 0;
@@ -701,24 +687,26 @@ void EsphomeApi::serve(std::shared_ptr<Client> cp) {
     if (ok && pre == 1) {
         ok = handshake(c);
     } else if (ok && keyed_dev) {               // the client sees 0x01 and reports "requires encryption"
-        std::fprintf(stderr, "esphome: plaintext connection refused, the device has a key\n");
+        LOGW("esphome", "plaintext connection refused, the device has a key");
         write_frame(c.fd, nullptr, 0);
         ok = false;
     } else if (ok && pre != 0) {
         ok = false;
     }
-    if (ok) std::fprintf(stderr, "esphome: client connected (%s)\n", c.enc ? (c.keyed ? "encrypted" : "zero PSK, to set the key") : "plaintext");
+    if (ok) LOGI("esphome", "client connected (%s)", c.enc ? (c.keyed ? "encrypted" : "zero PSK, to set the key") : "plaintext");
     for (bool first = true; ok; first = false) {
         unsigned type;
         size_t len;
         const uint8_t* msg;
         if (c.enc) {
             long fl;
-            if (!read_full(c.fd, &pre, 1) || pre != 1 || (fl = read_frame(c.fd, buf.data())) < 0) break;
+            if (!read_full(c.fd, &pre, 1) || pre != 1) break;
+            fl = read_frame(c.fd, buf.data());
+            if (fl < 0) break;
             NoiseBuffer b;
             noise_buffer_set_inout(b, buf.data(), static_cast<size_t>(fl), buf.size());
             if (noise_cipherstate_decrypt(c.rx, &b) != NOISE_ERROR_NONE || b.size < 4) {
-                std::fprintf(stderr, "esphome: bad frame, closing\n");
+                LOGW("esphome", "bad frame, closing");
                 break;
             }
             type = static_cast<unsigned>(buf[0]) << 8 | buf[1];
@@ -757,5 +745,5 @@ void EsphomeApi::serve(std::shared_ptr<Client> cp) {
     c.fd = -1;
     for (auto it = clients_.begin(); it != clients_.end(); ++it)
         if (it->get() == &c) { clients_.erase(it); break; }
-    std::fprintf(stderr, "esphome: client disconnected (%zu left)\n", clients_.size());
+    LOGI("esphome", "client disconnected (%zu left)", clients_.size());
 }

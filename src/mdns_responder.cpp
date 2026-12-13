@@ -1,6 +1,8 @@
 // sendspin-link: a minimal mDNS responder (mdns_responder.h)
 #include "mdns_responder.h"
-#include "net_iface.h"
+#include "util/log.h"
+#include "util/netinfo.h"
+#include "util/text.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -78,11 +80,6 @@ bool read_name(const uint8_t* p, size_t n, size_t& off, std::string& out) {
         pos += 1 + len;
     }
     return false;
-}
-
-std::string lower(std::string s) {
-    for (auto& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    return s;
 }
 
 }  // namespace
@@ -190,8 +187,10 @@ void MdnsResponder::send(const std::vector<uint8_t>& p, const void* to, unsigned
     group.sin_addr.s_addr = inet_addr("224.0.0.251");
     if (!to) { to = &group; tolen = sizeof group; }
     static unsigned errors = 0;
-    if (sendto(fd_, p.data(), p.size(), 0, static_cast<const sockaddr*>(to), tolen) < 0 && (++errors <= 3 || errors % 100 == 0))
-        std::fprintf(stderr, "mdns: send: %s (%u)\n", std::strerror(errno), errors);
+    if (sendto(fd_, p.data(), p.size(), 0, static_cast<const sockaddr*>(to), tolen) >= 0) return;
+    ++errors;
+    if (errors <= 3 || errors % 100 == 0)
+        LOGW("mdns", "send: %s (%u)", sl::log::err().c_str(), errors);
 }
 
 void MdnsResponder::announce(uint32_t ttl) {
@@ -212,7 +211,7 @@ void MdnsResponder::run() {
         if (now >= next_check) {          // the address, every 5 s: announce a new one (twice, RFC 6762 8.3)
             next_check = now + std::chrono::seconds(5);
             unsigned ifindex = 0;
-            uint32_t a = sl::lan_ipv4(&ifindex);
+            uint32_t a = sl::net::lan_ipv4(&ifindex);
             // a new address, or the same one on another interface (a static address moved from Ethernet to Wi-Fi:
             // the group joined and the multicast interface set again, or the announcements go out of the old one)
             if (a != addr_ || (a && ifindex != ifindex_)) {
@@ -225,7 +224,7 @@ void MdnsResponder::run() {
                         {
                             std::lock_guard<std::mutex> l(mu_);
                             for (auto& sv : services_)
-                                std::fprintf(stderr, "mdns: \"%s\" %s.local on %s.local (%s)\n", sv.instance.c_str(),
+                                LOGI("mdns", "\"%s\" %s.local on %s.local (%s)", sv.instance.c_str(),
                                              sv.type.c_str(), host_.c_str(), inet_ntop(AF_INET, &ia, t, sizeof t));
                         }
                         ip_mreqn m{};
@@ -255,7 +254,7 @@ void MdnsResponder::run() {
                 send(packet({{K_PTR, c}, {K_SRV, c}, {K_TXT, c}}, {}, 0), nullptr, 0);
                 withdrawn_ = c;
                 back_at = now + std::chrono::seconds(WITHDRAW_S);
-                std::fprintf(stderr, "mdns: service %d withdrawn for %d s\n", c, WITHDRAW_S);
+                LOGI("mdns", "service %d withdrawn for %d s", c, WITHDRAW_S);
             }
         }
         if (withdrawn_ >= 0 && now >= back_at) { withdrawn_ = -1; reannounce_.store(true); }
@@ -283,7 +282,7 @@ void MdnsResponder::run() {
 
 std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast_out) {
     if (n < 12) return {};
-    const std::string host = lower(host_) + ".local";
+    const std::string host = sl::lower(host_) + ".local";
     uint16_t flags = static_cast<uint16_t>(buf[2] << 8 | buf[3]), qd = static_cast<uint16_t>(buf[4] << 8 | buf[5]);
     if (flags & 0x8000) return {};                // a response, not a query
     std::vector<Rec> answers, extra;
@@ -302,7 +301,7 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
         if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
         for (int i = 0; i < static_cast<int>(services_.size()); i++) {
             if (i == withdrawn_) continue;
-            std::string st = lower(services_[i].type) + ".local", inst = lower(inst_label(services_[i].instance)) + "." + st;
+            std::string st = sl::lower(services_[i].type) + ".local", inst = sl::lower(inst_label(services_[i].instance)) + "." + st;
             if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
             else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});
             else if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});

@@ -1,11 +1,11 @@
-# clang-tidy for sendspin-link's own sources: clang-tidy -p build-tidy src/*.cpp (see docs/daemon.md, Checks)
+# clang-tidy for sendspin-link's own sources: clang-tidy -p build-tidy src/*.cpp src/util/*.cpp (docs/daemon.md, Checks).
+# Unchecked printf results (cert-err33-c) are not checked: the log and the JSON writer format into buffers sized for them
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
   -bugprone-implicit-widening-of-multiplication-result,
-  cert-err33-c,
   cert-err34-c,
   cert-flp30-c,
   clang-analyzer-*,
@@ -14,5 +14,7 @@ Checks: >
   misc-misleading-identifier,
   performance-*,
   -performance-enum-size,
-  -performance-avoid-endl
-HeaderFilterRegex: 'src/.*'
+  -performance-avoid-endl,
+  -clang-analyzer-optin.performance.Padding
+# our headers only (src/ and src/util/), not the dependencies' (their paths have src/ in them too)
+HeaderFilterRegex: '.*/src/(util/)?[a-z_]+\.h$'

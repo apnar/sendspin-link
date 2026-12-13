@@ -1,6 +1,11 @@
 // Bluetooth LE peripheral: see ble_peripheral.h
 #include "ble_peripheral.h"
 
+#include "util/clock.h"
+#include "util/log.h"
+#include "util/netinfo.h"
+#include "util/proc.h"
+
 #ifdef __linux__
 
 #include <fcntl.h>
@@ -35,41 +40,20 @@ constexpr uint32_t ADV_CONNECTABLE = 1u << 0;
 
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
 
-int64_t now_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 // The unit's own static random address: the Ethernet MAC's bytes, the two top bits set (Core Vol 6 Part B 1.3.2.1)
 bool static_address(uint8_t a[6]) {
-    FILE* f = std::fopen("/sys/class/net/eth0/address", "r");
-    if (!f) return false;
-    unsigned m[6];
-    bool ok = std::fscanf(f, "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6;
-    std::fclose(f);
-    if (!ok) return false;
-    for (int i = 0; i < 5; i++) a[i] = static_cast<uint8_t>(m[5 - i]);   // least significant octet first
+    uint8_t m[6];
+    if (!sl::net::mac("eth0", m)) return false;
+    for (int i = 0; i < 5; i++) a[i] = m[5 - i];   // least significant octet first
     a[5] = static_cast<uint8_t>(0xc0 | (m[0] & 0x3f));
     return true;
 }
 
 bool have_controller() { return access("/sys/class/bluetooth/hci0", F_OK) == 0; }
 
-// link-bt up, as the daemon runs its commands: a session of its own, none of our descriptors (std::system would
-// pass them on, and hold a lock of ours while the driver loads)
-bool link_bt_up() {
-    pid_t pid = fork();
-    if (pid < 0) return false;
-    if (pid == 0) {
-        setsid();
-        for (int fd = 3; fd < 1024; fd++) close(fd);
-        signal(SIGPIPE, SIG_DFL);
-        execl("/usr/local/bin/link-bt", "link-bt", "up", static_cast<char*>(nullptr));
-        _exit(127);
-    }
-    int st = 0;
-    if (waitpid(pid, &st, 0) < 0) return false;
-    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
-}
+// link-bt up (proc.h: a session of its own, none of our descriptors, which std::system would pass on and hold a
+// lock of ours while the driver loads)
+bool link_bt_up() { return sl::proc::run({"/usr/local/bin/link-bt", "up"}) == 0; }
 
 }  // namespace
 
@@ -96,23 +80,25 @@ bool BlePeripheral::mgmt(uint16_t op, const void* param, size_t n, std::string* 
     if (n) std::memcpy(buf + 6, param, n);
     // what is waiting is older than this command (an answer that came after its command gave up, others' events):
     // read away, or it could pass for this one's answer
+    // (mgmt_mu_ is held across the command and its answer: one command at a time; every read here is non-blocking or
+    // after poll, and all of it ends within 3 s)
     uint8_t junk[512];
-    while (::recv(mgmt_fd_, junk, sizeof junk, MSG_DONTWAIT) > 0) {}
+    while (::recv(mgmt_fd_, junk, sizeof junk, MSG_DONTWAIT) > 0) {}   // NOLINT(clang-analyzer-unix.BlockInCriticalSection)
     if (::write(mgmt_fd_, buf, 6 + n) != static_cast<ssize_t>(6 + n)) return false;
-    const int64_t end = now_ms() + 3000;
+    const int64_t end = sl::mono_ms() + 3000;
     for (;;) {
-        const int64_t left = end - now_ms();
-        if (left <= 0) { std::fprintf(stderr, "bluetooth: no answer to command 0x%04x\n", op); return false; }
+        const int64_t left = end - sl::mono_ms();
+        if (left <= 0) { LOGW("bluetooth", "no answer to command 0x%04x", op); return false; }
         pollfd p{mgmt_fd_, POLLIN, 0};
         if (poll(&p, 1, static_cast<int>(left)) <= 0) continue;
-        ssize_t r = ::read(mgmt_fd_, buf, sizeof buf);
+        ssize_t r = ::recv(mgmt_fd_, buf, sizeof buf, MSG_DONTWAIT);   // NOLINT(clang-analyzer-unix.BlockInCriticalSection)
         if (r < 9) continue;                              // events of others (connections, settings): not ours
         const uint16_t ev = le16(buf), len = le16(buf + 4);
         if ((ev != EV_CMD_COMPLETE && ev != EV_CMD_STATUS) || le16(buf + 2) != 0 || le16(buf + 6) != op) continue;
         const uint8_t status = buf[8];
         if (reply && ev == EV_CMD_COMPLETE && len >= 3 && 6 + static_cast<ssize_t>(len) <= r)
             reply->assign(reinterpret_cast<const char*>(buf + 9), len - 3);
-        if (status) std::fprintf(stderr, "bluetooth: command 0x%04x refused (status 0x%02x)\n", op, status);
+        if (status) LOGW("bluetooth", "command 0x%04x refused (status 0x%02x)", op, status);
         return ev == EV_CMD_COMPLETE && status == 0;
     }
 }
@@ -133,7 +119,7 @@ bool BlePeripheral::up() {
     if (powered_.load()) return true;
     // the driver, the first time (the modules stay: the kernel cannot unload them); not under mgmt_mu_, it takes long
     if (!have_controller() && !link_bt_up()) {
-        std::fprintf(stderr, "bluetooth: no controller (link-bt up failed)\n");
+        LOGW("bluetooth", "no controller (link-bt up failed)");
         return false;
     }
     std::lock_guard<std::mutex> l(mgmt_mu_);
@@ -142,7 +128,7 @@ bool BlePeripheral::up() {
     // the controller registers a moment after the driver's setup: a few tries
     bool ok = false;
     for (int i = 0; i < 10 && !(ok = configure()); i++) std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    if (!ok) { std::fprintf(stderr, "bluetooth: the controller would not power on\n"); return false; }
+    if (!ok) { LOGW("bluetooth", "the controller would not power on"); return false; }
     if (!run_.load()) {
         const uint8_t types[2] = {BDADDR_LE_PUBLIC, BDADDR_LE_RANDOM};
         for (int i = 0; i < 2; i++) {
@@ -154,7 +140,7 @@ bool BlePeripheral::up() {
             bt_security sec{1, 0};                        // BT_SECURITY_LOW: none
             if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0 ||
                 ::setsockopt(fd, SOL_BT, BT_SECURITY, &sec, sizeof sec) < 0 || ::listen(fd, 1) < 0) {
-                std::fprintf(stderr, "bluetooth: no ATT socket (%s)\n", std::strerror(errno));
+                LOGW("bluetooth", "no ATT socket (%s)", sl::log::err().c_str());
                 if (fd >= 0) ::close(fd);
                 fd = -1;
             }
@@ -170,7 +156,7 @@ bool BlePeripheral::up() {
         thread_ = std::thread([this] { run(); });
     }
     powered_.store(true);
-    std::fprintf(stderr, "bluetooth: on\n");
+    LOGI("bluetooth", "on");
     return true;
 }
 
@@ -181,7 +167,7 @@ void BlePeripheral::down() {
     uint8_t inst = 1, off = 0;
     mgmt(OP_REMOVE_ADVERTISING, &inst, 1);
     mgmt(OP_SET_POWERED, &off, 1);
-    std::fprintf(stderr, "bluetooth: off\n");
+    LOGI("bluetooth", "off");
 }
 
 void BlePeripheral::off_if_left_on() {
@@ -194,7 +180,7 @@ void BlePeripheral::off_if_left_on() {
     if (!mgmt(OP_READ_INFO, nullptr, 0, &info) || info.size() < 17 || !(static_cast<uint8_t>(info[13]) & 1)) return;
     uint8_t inst = 1, off = 0;
     mgmt(OP_REMOVE_ADVERTISING, &inst, 1);
-    if (mgmt(OP_SET_POWERED, &off, 1)) std::fprintf(stderr, "bluetooth: off (a daemon before this one left it on)\n");
+    if (mgmt(OP_SET_POWERED, &off, 1)) LOGI("bluetooth", "off (a daemon before this one left it on)");
 }
 
 bool BlePeripheral::healthy() {
@@ -206,7 +192,7 @@ bool BlePeripheral::healthy() {
                     (static_cast<uint8_t>(info[13]) & 1);
     if (!ok) {
         powered_.store(false);           // up() configures it from the start
-        std::fprintf(stderr, "bluetooth: the controller %s\n", have_controller() ? "stopped answering" : "is gone");
+        LOGW("bluetooth", "the controller %s", have_controller() ? "stopped answering" : "is gone");
     }
     return ok;
 }
@@ -217,7 +203,7 @@ bool BlePeripheral::open_mgmt() {
     mgmt_fd_ = ::socket(AF_BT, SOCK_RAW | SOCK_CLOEXEC, BTPROTO_HCI);
     sockaddr_hci a{AF_BT, HCI_DEV_NONE, HCI_CHANNEL_CONTROL};
     if (mgmt_fd_ < 0 || ::bind(mgmt_fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) < 0) {
-        std::fprintf(stderr, "bluetooth: no management socket (%s)\n", std::strerror(errno));
+        LOGW("bluetooth", "no management socket (%s)", sl::log::err().c_str());
         if (mgmt_fd_ >= 0) ::close(mgmt_fd_);
         mgmt_fd_ = -1;
         return false;
@@ -238,14 +224,14 @@ bool BlePeripheral::advertise(const std::string& adv, const std::string& rsp) {
         p[1] = static_cast<uint8_t>(ADV_CONNECTABLE);     // flags (32 bits), duration and timeout: none (0)
         p[9] = static_cast<uint8_t>(adv.size());
         p[10] = static_cast<uint8_t>(rsp.size());
-        std::memcpy(p + 11, adv.data(), adv.size());
-        std::memcpy(p + 11 + adv.size(), rsp.data(), rsp.size());
+        std::copy(adv.begin(), adv.end(), p + 11);                // (binary: advertising data)
+        std::copy(rsp.begin(), rsp.end(), p + 11 + adv.size());
         ok = mgmt(OP_ADD_ADVERTISING, p, 11 + adv.size() + rsp.size());
     }
     // a refusal is the controller's answer; with no controller left the radio is down, for up() to bring back
     if (!ok && !have_controller()) {
         powered_.store(false);
-        std::fprintf(stderr, "bluetooth: the controller is gone\n");
+        LOGW("bluetooth", "the controller is gone");
         return false;
     }
     return true;
@@ -340,7 +326,7 @@ void BlePeripheral::run() {
             if (on_heard) on_heard();
             if (n >= 3 && buf[0] == 0x02 && !mtu_told) {
                 mtu_told = true;
-                std::fprintf(stderr, "bluetooth: the phone asks for an MTU of %u\n", buf[1] | buf[2] << 8);
+                LOGI("bluetooth", "the phone asks for an MTU of %u", buf[1] | buf[2] << 8);
             }
             gatt_.handle(buf, static_cast<size_t>(n), &rsp);
             if (!rsp.empty() && ::write(conn, rsp.data(), rsp.size()) < 0) {}
@@ -352,12 +338,12 @@ void BlePeripheral::run() {
                 std::string n = gatt_.notification(c);
                 if (n.empty()) {
                     if (!(unsubscribed_told & (1u << c)))
-                        std::fprintf(stderr, "bluetooth: characteristic %d changed, the phone has not subscribed to it\n", c);
+                        LOGI("bluetooth", "characteristic %d changed, the phone has not subscribed to it", c);
                     unsubscribed_told |= 1u << c;
                     continue;
                 }
-                if (n.size() >= gatt_.mtu()) std::fprintf(stderr, "bluetooth: a notification cut at the MTU (%u)\n", gatt_.mtu());
-                if (::write(conn, n.data(), n.size()) < 0) std::fprintf(stderr, "bluetooth: a notification failed (%s)\n", std::strerror(errno));
+                if (n.size() >= gatt_.mtu()) LOGI("bluetooth", "a notification cut at the MTU (%u)", gatt_.mtu());
+                if (::write(conn, n.data(), n.size()) < 0) LOGW("bluetooth", "a notification failed (%s)", sl::log::err().c_str());
             }
         }
     }

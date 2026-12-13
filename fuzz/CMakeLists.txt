@@ -2,7 +2,7 @@
 # then fuzz/run.sh.  Each harness is built with AddressSanitizer and UndefinedBehaviorSanitizer.
 set(SL_FUZZ_FLAGS -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1)
 function(sl_fuzzer name)
-    add_executable(${name} ${ARGN})
+    add_executable(${name} ${ARGN} ${SL_UTIL_SOURCES})
     target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_compile_options(${name} PRIVATE ${SL_FUZZ_FLAGS})

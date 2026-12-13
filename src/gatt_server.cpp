@@ -274,8 +274,7 @@ void GattServer::handle(const uint8_t* p, size_t n, std::string* rsp) {
             rsp->assign(1, static_cast<char>(EXECUTE_RSP));
             return;
         }
-        case CONFIRM:
-            return;
+        case CONFIRM:   // (an indication's confirmation: we send none)
         case ERROR_RSP: case MTU_RSP: case FIND_INFO_RSP: case FIND_BY_TYPE_RSP: case READ_BY_TYPE_RSP: case READ_RSP:
         case READ_BLOB_RSP: case READ_GROUP_RSP: case WRITE_RSP: case PREPARE_RSP: case EXECUTE_RSP: case VALUE_NTF:
             return;   // a response or notification of the client's (to a request we never make): nothing to answer

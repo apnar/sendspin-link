@@ -1,5 +1,6 @@
 // sendspin-link: ALSA mixer controls by name (alsa_ctl.h)
 #include "alsa_ctl.h"
+#include "util/log.h"
 
 #include <fcntl.h>
 #include <sound/asound.h>
@@ -17,7 +18,7 @@ bool info_of(int fd, const char* name, snd_ctl_elem_info* info) {
     info->id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
     std::snprintf(reinterpret_cast<char*>(info->id.name), sizeof info->id.name, "%s", name);
     if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, info)) {
-        std::fprintf(stderr, "mixer: no control '%s': %s\n", name, std::strerror(errno));
+        LOGW("mixer", "no control '%s': %s", name, sl::log::err().c_str());
         return false;
     }
     return true;
@@ -34,7 +35,7 @@ bool AlsaCtl::open() {
     char path[48];
     std::snprintf(path, sizeof path, "/dev/snd/controlC%d", card_);
     fd_ = ::open(path, O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) std::fprintf(stderr, "mixer: %s: %s\n", path, std::strerror(errno));
+    if (fd_ < 0) LOGW("mixer", "%s: %s", path, sl::log::err().c_str());
     return fd_ >= 0;
 }
 
@@ -42,7 +43,7 @@ bool AlsaCtl::set_int(const char* name, std::initializer_list<long> values) {
     snd_ctl_elem_info info;
     if (!open() || !info_of(fd_, name, &info)) return false;
     if (info.type != SNDRV_CTL_ELEM_TYPE_INTEGER && info.type != SNDRV_CTL_ELEM_TYPE_BOOLEAN) {
-        std::fprintf(stderr, "mixer: '%s' is not an integer control\n", name);
+        LOGW("mixer", "'%s' is not an integer control", name);
         return false;
     }
     snd_ctl_elem_value v;
@@ -56,7 +57,7 @@ bool AlsaCtl::set_int(const char* name, std::initializer_list<long> values) {
     }
     for (; n < info.count; n++) v.value.integer.value[n] = last;   // one value: every channel
     if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_WRITE, &v)) {
-        std::fprintf(stderr, "mixer: '%s': %s\n", name, std::strerror(errno));
+        LOGW("mixer", "'%s': %s", name, sl::log::err().c_str());
         return false;
     }
     return true;
@@ -66,7 +67,7 @@ bool AlsaCtl::set_enum(const char* name, const char* item) {
     snd_ctl_elem_info info;
     if (!open() || !info_of(fd_, name, &info)) return false;
     if (info.type != SNDRV_CTL_ELEM_TYPE_ENUMERATED) {
-        std::fprintf(stderr, "mixer: '%s' is not an enumerated control\n", name);
+        LOGW("mixer", "'%s' is not an enumerated control", name);
         return false;
     }
     unsigned items = info.value.enumerated.items;
@@ -79,12 +80,12 @@ bool AlsaCtl::set_enum(const char* name, const char* item) {
         v.id = info.id;
         for (unsigned c = 0; c < info.count; c++) v.value.enumerated.item[c] = i;
         if (ioctl(fd_, SNDRV_CTL_IOCTL_ELEM_WRITE, &v)) {
-            std::fprintf(stderr, "mixer: '%s' = '%s': %s\n", name, item, std::strerror(errno));
+            LOGW("mixer", "'%s' = '%s': %s", name, item, sl::log::err().c_str());
             return false;
         }
         return true;
     }
-    std::fprintf(stderr, "mixer: '%s' has no item '%s'\n", name, item);
+    LOGW("mixer", "'%s' has no item '%s'", name, item);
     return false;
 }
 

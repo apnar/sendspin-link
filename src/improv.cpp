@@ -1,6 +1,10 @@
 // Improv Wi-Fi over Bluetooth LE: see improv.h.  A port of echo-dot-assist's hassmic/improv.c (MIT), whose header
 // explains each rule and the review that led to it; the comments here say where this one differs.
 #include "improv.h"
+#include "util/log.h"
+
+#include "util/clock.h"
+#include "util/text.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,10 +33,8 @@ std::vector<GattChar> characteristics() {
             {IMPROV_UUID(0x05), GattServer::READ}};                          // capabilities
 }
 
-int64_t mono_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-int64_t mono() { return mono_ms() / 1000; }
+using sl::mono_ms;
+int64_t mono() { return sl::mono_s(); }
 
 uint8_t sum(const std::string& s, size_t n) {
     unsigned v = 0;
@@ -82,8 +84,11 @@ void Improv::stop() {
 
 void Improv::set_times(const std::string& t) {
     std::lock_guard<std::mutex> l(mu_);
-    std::sscanf(t.c_str(), "%d %d %d %d %d %d %d %d %d", &OFFLINE_OOBE, &OFFLINE_LOST, &AUTH_SECS, &PROVISIONED_SECS,
-                &ONLINE_SECS, &WAIT_SECS, &IDENT_SECS, &LINK_SECS, &HELD_SECS);
+    int* f[] = {&OFFLINE_OOBE, &OFFLINE_LOST, &AUTH_SECS, &PROVISIONED_SECS, &ONLINE_SECS, &WAIT_SECS, &IDENT_SECS,
+                &LINK_SECS, &HELD_SECS};
+    std::vector<std::string> w = sl::words(t);
+    for (size_t i = 0; i < w.size() && i < std::size(f); i++)
+        if (long v; sl::parse_long(w[i], &v) && v >= 0 && v < 1000000) *f[i] = static_cast<int>(v);
 }
 
 // ------------------------------------------------------------------ packets (mu_ held)
@@ -160,7 +165,7 @@ void Improv::advertise() {
     last_adv_st_ = st_;
     // refused for good (the controller went away): the radio is to be brought up again, and advertised then
     if (!ble_->advertise(a, r)) {
-        std::fprintf(stderr, "improv: Bluetooth stopped answering: bringing it up again\n");
+        LOGW("improv", "Bluetooth stopped answering: bringing it up again");
         radio_ = false;
         radio_retry_ = mono() + 10;
         last_adv_st_ = -1;
@@ -226,9 +231,9 @@ void Improv::on_connection(bool up) {
     heard_at_ = now;
     if (up && !joining_) err_ = E_NONE;
     if (!up && mode_ != M_OFF) advertise();   // what changed while the phone was here
-    std::fprintf(stderr, "improv: %s\n", up ? "a phone connected" : "the phone left");
-    if (up && mode_ == M_OFF) { std::fprintf(stderr, "improv: ...while nothing is advertised: ended\n"); end_link(); }
-    else if (up && stale()) { std::fprintf(stderr, "improv: ...to a Link that was set up meanwhile: ended\n"); end_link(); }
+    LOGI("improv", "%s", up ? "a phone connected" : "the phone left");
+    if (up && mode_ == M_OFF) { LOGI("improv", "...while nothing is advertised: ended"); end_link(); }
+    else if (up && stale()) { LOGI("improv", "...to a Link that was set up meanwhile: ended"); end_link(); }
     show(now);
     cv_.notify_one();
 }
@@ -306,7 +311,7 @@ bool Improv::authorize() {
     press_fails_ = 0;
     on_ms_ = 0;
     show(now);
-    std::fprintf(stderr, "improv: authorized for %d s\n", AUTH_SECS);
+    LOGI("improv", "authorized for %d s", AUTH_SECS);
     authorized_.store(true);
     cv_.notify_one();
     return true;
@@ -356,7 +361,7 @@ void Improv::worker() {
                     while (!t.empty() && t.back() == ' ') t.pop_back();
                     while (!t.empty() && t.front() == ' ') t.erase(0, 1);
                     if (!t.empty() && t != ssid && std::find(last_scan_.begin(), last_scan_.end(), ssid) == last_scan_.end()) {
-                        std::fprintf(stderr, "improv: the network name came with spaces at an end, taken without\n");
+                        LOGI("improv", "the network name came with spaces at an end, taken without");
                         ssid = t;
                     }
                 }
@@ -373,7 +378,7 @@ void Improv::worker() {
                 if (a.kind == A_JOIN) {
                     joining_ = false;
                     if (ok) {
-                        std::fprintf(stderr, "improv: on the network, the settings page at %s\n", url.c_str());
+                        LOGI("improv", "on the network, the settings page at %s", url.c_str());
                         // the button's time is spent on it: another switch needs another press
                         provisioned_ = true;
                         provisioned_at_ = now;
@@ -382,7 +387,7 @@ void Improv::worker() {
                         show(now);
                         set_result(CMD_WIFI, url.empty() ? std::vector<std::string>{} : std::vector<std::string>{url});
                     } else {
-                        std::fprintf(stderr, "improv: the network switch failed (%s)\n", why.c_str());
+                        LOGW("improv", "the network switch failed (%s)", why.c_str());
                         set_error(E_UNABLE_TO_CONNECT);
                         // another try needs no second press (Improv: the authorization timeout restarts), but one
                         // press is good for PRESS_FAILS failures within PRESS_SECS: whoever holds the link after
@@ -390,7 +395,7 @@ void Improv::worker() {
                         if (mode_ == M_LOST && auth_until_) {
                             if (++press_fails_ >= PRESS_FAILS || now >= press_at_ + PRESS_SECS) {
                                 auth_until_ = 0;
-                                std::fprintf(stderr, "improv: %d failed switches on one press: another press needed\n", press_fails_);
+                                LOGW("improv", "%d failed switches on one press: another press needed", press_fails_);
                             } else {
                                 auth_until_ = std::min(now + AUTH_SECS, press_at_ + PRESS_SECS);
                             }
@@ -434,13 +439,13 @@ void Improv::worker() {
         if (provisioned_ && now - provisioned_at_ >= PROVISIONED_SECS) {
             provisioned_ = false;
             if (connected_ && !ended_) {
-                std::fprintf(stderr, "improv: on the network for %d s and the phone is still connected: ended\n", PROVISIONED_SECS);
+                LOGI("improv", "on the network for %d s and the phone is still connected: ended", PROVISIONED_SECS);
                 end_link();
             }
         }
         bool here = connected_ && !ended_;
         if (stale() && here) {
-            std::fprintf(stderr, "improv: the Link was set up with a phone still connected: ended\n");
+            LOGI("improv", "the Link was set up with a phone still connected: ended");
             end_link();
             here = false;
         }
@@ -448,12 +453,10 @@ void Improv::worker() {
         // kept in the mode it began in, until ONLINE_SECS on a network
         const bool enabled = !h_.enabled || h_.enabled();
         const bool held = mode_ != M_OFF && (here || joining_ || scanning_ || provisioned_);
-        int want;
+        int want = M_OFF;
         bool let_go = false;
-        if (!enabled) want = M_OFF;
-        else if (!on && !oobe && now - offline_since >= OFFLINE_LOST) want = M_LOST;
-        else if (!on && oobe && now - offline_since >= OFFLINE_OOBE) want = M_OOBE;
-        else want = M_OFF;
+        if (enabled && !on && !oobe && now - offline_since >= OFFLINE_LOST) want = M_LOST;
+        else if (enabled && !on && oobe && now - offline_since >= OFFLINE_OOBE) want = M_OOBE;
         if (held && enabled) {
             want = mode_;
             // on a network: let go ONLINE_SECS after the last thing done, HELD_SECS in all (failed switches, which
@@ -483,15 +486,15 @@ void Improv::worker() {
             const bool ok = ble_->healthy();
             l.lock();
             if (!ok && radio_) {
-                std::fprintf(stderr, "improv: Bluetooth stopped answering: bringing it up again\n");
+                LOGW("improv", "Bluetooth stopped answering: bringing it up again");
                 radio_ = false;
                 radio_retry_ = now + 10;
                 last_adv_st_ = -1;
             }
         }
         if (want != mode_) {
-            if (let_go) std::fprintf(stderr, "improv: on a network for %d s with the phone still connected: ended\n", ONLINE_SECS);
-            std::fprintf(stderr, "improv: %s\n", want == M_OOBE ? "not set up and no network: advertising, open to any phone"
+            if (let_go) LOGI("improv", "on a network for %d s with the phone still connected: ended", ONLINE_SECS);
+            LOGI("improv", "%s", want == M_OOBE ? "not set up and no network: advertising, open to any phone"
                                                  : want == M_OFF ? "advertising stopped"
                                                                  : "no network for a while: advertising, a phone needs the action button");
             if (mode_ == M_OFF || want == M_OFF) err_ = E_NONE;
@@ -513,10 +516,10 @@ void Improv::worker() {
         if (mode_ == M_LOST && connected_ && !ended_ && !may(now) && !joining_ && !scanning_ && !provisioned_) {
             if (!wait_since_) wait_since_ = now;
             else if (now - std::max(heard_at_, wait_since_) >= WAIT_SECS) {
-                std::fprintf(stderr, "improv: nothing from the phone for %d s and no press for it: ended\n", WAIT_SECS);
+                LOGI("improv", "nothing from the phone for %d s and no press for it: ended", WAIT_SECS);
                 end_link();
             } else if (now - connected_at_ >= LINK_SECS) {
-                std::fprintf(stderr, "improv: a phone connected %d s without a press for it: ended\n", LINK_SECS);
+                LOGI("improv", "a phone connected %d s without a press for it: ended", LINK_SECS);
                 end_link();
             }
         } else {

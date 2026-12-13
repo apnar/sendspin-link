@@ -19,7 +19,12 @@
 #include "esphome_api.h"
 #include "settings.h"
 #include "web_ui.h"
-#include "net_iface.h"
+#include "util/clock.h"
+#include "util/fs.h"
+#include "util/log.h"
+#include "util/netinfo.h"
+#include "util/proc.h"
+#include "util/text.h"
 #include "improv.h"
 // Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for
 // protocol tests against a real server)
@@ -69,9 +74,10 @@ using namespace sendspin;
 static std::atomic<bool> g_quit{false};
 static void on_signal(int) { g_quit.store(true); }
 
-static int64_t mono_ms() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+using sl::json_str;
+using sl::mono_ms;
+namespace fs = sl::fs;
+namespace proc = sl::proc;
 
 // The output as the player listener drives it, whichever backend it is
 struct OutputFns {
@@ -111,8 +117,8 @@ struct Player : PlayerRoleListener {
 
 struct Source : SourceRoleListener {
     AlsaCapture* cap = nullptr;
-    void on_streaming_started() override { fprintf(stderr, "source: streaming\n"); cap->set_streaming(true); }
-    void on_streaming_stopped() override { fprintf(stderr, "source: stopped\n"); cap->set_streaming(false); }
+    void on_streaming_started() override { LOGI("source", "streaming"); cap->set_streaming(true); }
+    void on_streaming_stopped() override { LOGI("source", "stopped"); cap->set_streaming(false); }
 };
 
 struct Net : SendspinNetworkProvider {
@@ -122,89 +128,21 @@ struct Net : SendspinNetworkProvider {
 // The player's volume over restarts (the library starts every run at 0 and reports that to the server, which
 // takes it): state/volume, written a moment after it last changed
 static uint8_t volume_load(const std::string& path, uint8_t dflt) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return dflt;
-    int v = dflt;
-    if (fscanf(f, "%d", &v) != 1 || v < 0 || v > 100) v = dflt;
-    fclose(f);
-    return static_cast<uint8_t>(v);
+    long v = fs::read_long(path, dflt);
+    return static_cast<uint8_t>(v < 0 || v > 100 ? dflt : v);
 }
 
 static void volume_save(const std::string& path, uint8_t v) {
-    std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "w");
-    if (!f) return;
-    fprintf(f, "%u\n", v);
-    fflush(f);
-    fsync(fileno(f));
-    fclose(f);
-    rename(tmp.c_str(), path.c_str());
+    fs::write_atomic(path, std::to_string(v) + "\n", 0644);
 }
+
+// The settings page's answers: {"ok":..} and {"ok":false,"errors":".."}
+static std::string ok_json(bool ok) { return sl::Json().add("ok", ok).str(); }
+static std::string fail_json(const std::string& errors) { return sl::Json().add("ok", false).add("errors", errors).str(); }
 
 #ifdef SL_LINK_HW
 int latency_probe(int verbose);   // latency_probe.cpp
 #endif
-
-// A command of the system's: in a session of its own, with none of our descriptors but stdio (a child left running,
-// link-net's trial, must not hold our sockets past a restart).  wait: its exit status; else at once (double fork,
-// init reaps it) and 0
-static int run_cmd(const std::vector<std::string>& args, bool wait) {
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        if (!wait && fork() != 0) _exit(0);
-        setsid();
-        for (int fd = 3; fd < 1024; fd++) close(fd);
-        std::vector<char*> av;
-        for (auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
-        av.push_back(nullptr);
-        signal(SIGPIPE, SIG_DFL);
-        execv(av[0], av.data());
-        _exit(127);
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    return wait ? (WIFEXITED(st) ? WEXITSTATUS(st) : -1) : 0;
-}
-
-// A command's standard output (at most 64 kB, at most `secs` seconds), as run_cmd runs it
-static std::string run_capture(const std::vector<std::string>& args, int secs) {
-    int fd[2];
-    if (pipe2(fd, O_CLOEXEC)) return "";
-    pid_t pid = fork();
-    if (pid < 0) { close(fd[0]); close(fd[1]); return ""; }
-    if (pid == 0) {
-        setsid();
-        dup2(fd[1], 1);
-        int nul = open("/dev/null", O_RDWR);
-        if (nul >= 0) dup2(nul, 2);
-        for (int f = 3; f < 1024; f++) close(f);
-        std::vector<char*> av;
-        for (auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
-        av.push_back(nullptr);
-        signal(SIGPIPE, SIG_DFL);
-        execv(av[0], av.data());
-        _exit(127);
-    }
-    close(fd[1]);
-    std::string out;
-    int64_t end = mono_ms() + secs * 1000LL;
-    char buf[4096];
-    while (out.size() < 65536) {
-        int64_t left = end - mono_ms();
-        if (left <= 0) break;
-        pollfd p{fd[0], POLLIN, 0};
-        if (poll(&p, 1, static_cast<int>(left)) <= 0) break;
-        ssize_t n = read(fd[0], buf, sizeof buf);
-        if (n <= 0) break;
-        out.append(buf, static_cast<size_t>(n));
-    }
-    close(fd[0]);
-    if (mono_ms() >= end) kill(-pid, SIGKILL);     // its own session: the group goes too
-    int st;
-    waitpid(pid, &st, 0);
-    return out;
-}
 
 // link-net's test join of a network beside the active interface (the settings page's, and a phone's setup): its
 // last line, "ok signal=.. freq=.. ip=.." or "fail <why>"; "" for no answer
@@ -217,24 +155,22 @@ static std::string wifi_test_run(const NetworkSettings& n) {
         unlink(kf);
         int fd = ::open(kf, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd < 0) return "fail cannot hand the key to link-net";
-        std::string body = n.wifi_psk + "\n" + (n.wifi_pass.empty() ? "-" : hex_encode(n.wifi_pass)) + "\n";
+        std::string body = n.wifi_psk + "\n" + (n.wifi_pass.empty() ? "-" : sl::hex_encode(n.wifi_pass)) + "\n";
         bool wrote = ::write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size());
         ::close(fd);
         if (!wrote) { unlink(kf); return "fail cannot hand the key to link-net"; }
         keyarg = std::string("@") + kf;
     }
-    std::string out = run_capture({"/usr/local/bin/link-net", "wifi-test", hex_encode(n.wifi_ssid), keyarg}, 120);
+    std::string out = proc::capture({"/usr/local/bin/link-net", "wifi-test", sl::hex_encode(n.wifi_ssid), keyarg}, 120);
     unlink("/run/link-net.wifitest");    // (link-net removes it; this covers a link-net that never got to it)
-    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
-    if (size_t nl = out.rfind('\n'); nl != std::string::npos) out = out.substr(nl + 1);
-    return out;
+    return proc::last_line(out);
 }
 
 // link-net scan: "signal<TAB>freq<TAB>security<TAB>ssid" a line, strongest first
 struct ScanLine { int signal, freq; std::string security, ssid; };
 static std::vector<ScanLine> wifi_scan_lines() {
     std::vector<ScanLine> v;
-    std::string out = run_capture({"/usr/local/bin/link-net", "scan"}, 90);
+    std::string out = proc::capture({"/usr/local/bin/link-net", "scan"}, 90);
     size_t pos = 0;
     while (pos < out.size()) {
         size_t nl = out.find('\n', pos);
@@ -244,7 +180,7 @@ static std::vector<ScanLine> wifi_scan_lines() {
         size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1),
                c = b == std::string::npos ? b : line.find('\t', b + 1);
         if (c == std::string::npos) continue;
-        v.push_back({atoi(line.substr(0, a).c_str()), atoi(line.substr(a + 1, b - a - 1).c_str()),
+        v.push_back({static_cast<int>(sl::to_long(line.substr(0, a), 0)), static_cast<int>(sl::to_long(line.substr(a + 1, b - a - 1), 0)),
                      line.substr(b + 1, c - b - 1), line.substr(c + 1)});
     }
     return v;
@@ -290,55 +226,17 @@ static bool tz_rule_ok(const std::string& tz) {
     return slash == std::string::npos || tz.find(',') < slash;
 }
 
-static bool write_file(const std::string& path, const std::string& data, unsigned mode) {
-    std::string tmp = path + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
-    if (fd < 0) return false;
-    bool ok = ::write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) && fsync(fd) == 0;
-    close(fd);
-    if (ok) ok = rename(tmp.c_str(), path.c_str()) == 0;
-    if (!ok) unlink(tmp.c_str());
-    return ok;
-}
-
-// The interface link-net uses (eth0, wlan0) and Wi-Fi's signal (dBm, from iw; 0: none)
-static std::string net_iface() {
-    std::string s;
-    if (FILE* f = fopen("/run/link-net.iface", "r")) {
-        char b[16] = "";
-        if (fscanf(f, "%15s", b) == 1) s = b;
-        fclose(f);
-    }
-    return s;
-}
 // The SoC's temperature in °C (the thermal zone of the mainline kernel), NAN where there is none
 static float soc_temp() {
-    FILE* f = fopen("/sys/class/thermal/thermal_zone0/temp", "r");
-    if (!f) return NAN;
-    long mc = 0;
-    bool ok = fscanf(f, "%ld", &mc) == 1;
-    fclose(f);
-    return ok ? static_cast<float>(mc) / 1000.0f : NAN;
+    long mc = fs::read_long("/sys/class/thermal/thermal_zone0/temp", LONG_MIN);
+    return mc == LONG_MIN ? NAN : static_cast<float>(mc) / 1000.0f;
 }
+
 // The CPU, its supply and the thermal limits (mainline kernel), for the settings page's System panel: read-only,
 // straight from sysfs when the page asks.  "" where there is no cpufreq (the PC build).
-static long sysfs_long(const std::string& path) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return -1;
-    long v = -1;
-    if (fscanf(f, "%ld", &v) != 1) v = -1;
-    fclose(f);
-    return v;
-}
-static std::string sysfs_str(const std::string& path) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return "";
-    char b[64] = "";
-    std::string s = fscanf(f, "%63s", b) == 1 ? b : "";
-    fclose(f);
-    return s;
-}
 static std::string system_json() {
+    auto sysfs_long = [](const std::string& p) { return fs::read_long(p, -1); };
+    auto sysfs_str = [](const std::string& p) { return fs::read_word(p); };
     const std::string c = "/sys/devices/system/cpu/cpu0/cpufreq/";
     long cur = sysfs_long(c + "scaling_cur_freq");
     if (cur < 0) return "";
@@ -346,106 +244,52 @@ static std::string system_json() {
     static const std::string vproc = [] {
         for (int i = 0; i < 32; i++) {
             std::string r = "/sys/class/regulator/regulator." + std::to_string(i) + "/";
-            if (sysfs_str(r + "name") == "vproc") return r;
+            if (fs::read_word(r + "name") == "vproc") return r;
         }
         return std::string();
     }();
-    std::string j = "{\"cpu_khz\":" + std::to_string(cur) +
-        ",\"cpu_min_khz\":" + std::to_string(sysfs_long(c + "cpuinfo_min_freq")) +
-        ",\"cpu_max_khz\":" + std::to_string(sysfs_long(c + "cpuinfo_max_freq")) +
-        ",\"cap_khz\":" + std::to_string(sysfs_long(c + "scaling_max_freq")) +
-        ",\"governor\":" + json_str(sysfs_str(c + "scaling_governor"));
+    sl::Json j;
+    j.add("cpu_khz", cur).add("cpu_min_khz", sysfs_long(c + "cpuinfo_min_freq")).add("cpu_max_khz", sysfs_long(c + "cpuinfo_max_freq"))
+        .add("cap_khz", sysfs_long(c + "scaling_max_freq")).add("governor", sysfs_str(c + "scaling_governor"));
     if (!vproc.empty())
-        j += ",\"vproc_uv\":" + std::to_string(sysfs_long(vproc + "microvolts")) +
-             ",\"vproc_min_uv\":" + std::to_string(sysfs_long(vproc + "min_microvolts")) +
-             ",\"vproc_max_uv\":" + std::to_string(sysfs_long(vproc + "max_microvolts"));
+        j.add("vproc_uv", sysfs_long(vproc + "microvolts")).add("vproc_min_uv", sysfs_long(vproc + "min_microvolts"))
+            .add("vproc_max_uv", sysfs_long(vproc + "max_microvolts"));
     // the thermal zone's trip points (passive: the CPUs slow down; critical: the kernel powers off) and its cooling
     const std::string z = "/sys/class/thermal/thermal_zone0/";
     for (int t = 0; t < 4; t++) {
         std::string type = sysfs_str(z + "trip_point_" + std::to_string(t) + "_type");
         if (type.empty()) break;
         long mc = sysfs_long(z + "trip_point_" + std::to_string(t) + "_temp");
-        if (type == "passive") j += ",\"throttle_mc\":" + std::to_string(mc);
-        else if (type == "critical") j += ",\"critical_mc\":" + std::to_string(mc);
+        if (type == "passive") j.add("throttle_mc", mc);
+        else if (type == "critical") j.add("critical_mc", mc);
     }
     long st = sysfs_long(z + "cdev0/cur_state"), mx = sysfs_long(z + "cdev0/max_state");
-    if (st >= 0) j += ",\"cooling_state\":" + std::to_string(st) + ",\"cooling_max\":" + std::to_string(mx);
-    if (FILE* f = fopen("/proc/loadavg", "r")) {
-        float l1 = 0;
-        if (fscanf(f, "%f", &l1) == 1) { char b[16]; std::snprintf(b, sizeof b, "%.2f", l1); j += std::string(",\"load\":") + b; }
-        fclose(f);
-    }
-    return j + "}";
+    if (st >= 0) j.add("cooling_state", st).add("cooling_max", mx);
+    if (double l1 = fs::read_double("/proc/loadavg", -1); l1 >= 0) j.add("load", l1, 2);
+    return j.str();
 }
 
 // The security of the Wi-Fi connection in use (wpa_supplicant's key management): WPA3, WPA2 or Open
 static std::string wifi_security() {
-    FILE* p = popen("wpa_cli -p /run/wpa_supplicant -i wlan0 status 2>/dev/null", "r");
-    if (!p) return "";
-    char line[256];
-    std::string km;
-    while (fgets(line, sizeof line, p))
-        if (!strncmp(line, "key_mgmt=", 9)) { km = line + 9; while (!km.empty() && (km.back() == '\n' || km.back() == '\r')) km.pop_back(); }
-    pclose(p);
-    if (km.empty()) return "";
-    if (km.rfind("SAE", 0) == 0 || km.find("SAE") != std::string::npos) return "WPA3";
+    std::string out = proc::capture({"/sbin/wpa_cli", "-p", "/run/wpa_supplicant", "-i", "wlan0", "status"}, 5);
+    size_t at = out.find("\nkey_mgmt=");
+    if (out.rfind("key_mgmt=", 0) == 0) at = 0; else if (at != std::string::npos) at++;
+    if (at == std::string::npos) return "";
+    std::string km = out.substr(at + 9, out.find('\n', at) - at - 9);
+    if (km.find("SAE") != std::string::npos) return "WPA3";
     if (km == "NONE") return "Open";
     return "WPA2";
 }
+// Wi-Fi's signal in dBm (iw: "signal: -44 dBm"; 0: none)
 static int wifi_signal() {
-    FILE* p = popen("iw dev wlan0 link 2>/dev/null", "r");      // "signal: -44 dBm"
-    if (!p) return 0;
-    char line[256];
-    int sig = 0;
-    while (fgets(line, sizeof line, p)) sscanf(line, " signal: %d", &sig);
-    pclose(p);
-    return sig;
+    std::string out = proc::capture({"/usr/sbin/iw", "dev", "wlan0", "link"}, 5);
+    size_t at = out.find("signal:");
+    if (at == std::string::npos) return 0;
+    std::vector<std::string> w = sl::words(out.substr(at + 7));
+    return w.empty() ? 0 : static_cast<int>(sl::to_long(w[0], 0));
 }
 
-static std::string read_tail(const std::string& path, size_t max) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f) return "(no log at " + path + ")\n";
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    long from = size > static_cast<long>(max) ? size - static_cast<long>(max) : 0;
-    fseek(f, from, SEEK_SET);
-    std::string out(static_cast<size_t>(size - from), '\0');
-    out.resize(fread(out.data(), 1, out.size(), f));
-    fclose(f);
-    if (from) if (size_t nl = out.find('\n'); nl != std::string::npos) out.erase(0, nl + 1);
-    return out;
-}
 
-static long uptime_s() {
-    FILE* f = fopen("/proc/uptime", "r");
-    double u = 0;
-    if (f) { if (fscanf(f, "%lf", &u) != 1) u = 0; fclose(f); }
-    return static_cast<long>(u);
-}
-
-// The Ethernet MAC ("AA:BB:CC:DD:EE:FF"): Home Assistant's unique id for the device and the end of its node name.
-// eth0 on the Link; elsewhere the first interface with one
-static std::string iface_mac() {
-    auto read = [](const std::string& ifc) {
-        std::string m;
-        if (FILE* f = fopen(("/sys/class/net/" + ifc + "/address").c_str(), "r")) {
-            char b[32] = "";
-            if (fscanf(f, "%31s", b) == 1) m = b;
-            fclose(f);
-        }
-        for (auto& c : m) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
-        return m == "00:00:00:00:00:00" ? std::string() : m;
-    };
-    std::string m = read("eth0");
-    if (!m.empty()) return m;
-    ifaddrs* ifs = nullptr;
-    if (!getifaddrs(&ifs)) {
-        for (ifaddrs* i = ifs; i && m.empty(); i = i->ifa_next)
-            if (!(i->ifa_flags & IFF_LOOPBACK)) m = read(i->ifa_name);
-        freeifaddrs(ifs);
-    }
-    return m.empty() ? "02:00:00:00:00:01" : m;
-}
 
 // Home Assistant's entities (esphome_api.h): the device's own settings and its status.  Keys are a promise (Home
 // Assistant keeps an entity by its key): a new entity takes a new key, a removed one's key is never used again
@@ -611,19 +455,19 @@ int main(int argc, char** argv) {
     double threshold = -50.0;
     int verbose = 0;
     bool mdns = true, probe = false;
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {
+    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {   // NOLINT(concurrency-mt-unsafe): at start
         switch (c) {
             case 'n': name = optarg; break;
             case 'd': state = optarg; break;
             case 's': server = optarg; break;
-            case 'p': port = static_cast<unsigned>(atoi(optarg)); break;
-            case 'l': latency_ms = atof(optarg); break;
-            case 'c': capdev = atoi(optarg); break;
+            case 'p': port = static_cast<unsigned>(sl::to_long(optarg, port)); break;
+            case 'l': latency_ms = sl::to_double(optarg, latency_ms); break;
+            case 'c': capdev = static_cast<int>(sl::to_long(optarg, capdev)); break;
             case 'i': input = optarg; break;
-            case 't': threshold = atof(optarg); break;
-            case 'k': knob_step = atoi(optarg); break;
-            case 'w': web_port = static_cast<unsigned>(atoi(optarg)); break;
-            case 'e': esphome_port = static_cast<unsigned>(atoi(optarg)); break;
+            case 't': threshold = sl::to_double(optarg, threshold); break;
+            case 'k': knob_step = static_cast<int>(sl::to_long(optarg, knob_step)); break;
+            case 'w': web_port = static_cast<unsigned>(sl::to_long(optarg, web_port)); break;
+            case 'e': esphome_port = static_cast<unsigned>(sl::to_long(optarg, esphome_port)); break;
             case 'N': netconf = optarg; break;
             case 'm': mdns = false; break;
             case 'H': mdns_host = optarg; break;
@@ -657,7 +501,7 @@ int main(int argc, char** argv) {
                                                 {"knob_step", std::to_string(knob_step)}};
         std::string err;
         settings_apply(cfg, d, &err);
-        if (!err.empty()) fprintf(stderr, "options: %s", err.c_str());
+        if (!err.empty()) LOGW("options", "%s", one_line(err).c_str());
         settings_load(cfg, settings_path);
     }
     name = cfg.name;
@@ -671,7 +515,8 @@ int main(int argc, char** argv) {
     Status status;
     // Warnings only by default: at INFO the library logs the Pairing PSK it provisions on first boot
     SendspinClient::set_log_level(verbose >= 2 ? LogLevel::DEBUG : verbose ? LogLevel::INFO : LogLevel::WARN);
-    fprintf(stderr, "sendspin-link %s: \"%s\", state %s, port %u\n", SENDSPIN_LINK_VERSION, name.c_str(),
+    sl::log::set_level(verbose ? sl::log::DEBUG : sl::log::INFO);
+    LOGI("main", "sendspin-link %s: \"%s\", state %s, port %u", SENDSPIN_LINK_VERSION, name.c_str(),
             state.c_str(), port);
 
     SendspinClientConfig config;
@@ -758,18 +603,18 @@ int main(int argc, char** argv) {
     client.set_network_provider(&net);
     client.set_persistence_provider(&persist);
 
-    if (!client.start()) { fprintf(stderr, "client start failed\n"); return 1; }
-    fprintf(stderr, "client id %s\n", std::string(client.client_id()).c_str());
+    if (!client.start()) { LOGW("main", "client start failed"); return 1; }
+    LOGI("main", "client id %s", std::string(client.client_id()).c_str());
     // The pairing token (client id + Pairing PSK) is a secret: a 0600 file in the state folder, never the
     // log.  Music Assistant pairs with it (tools/ma-pair.py reads it on stdin)
-    const std::string client_id_str(client.client_id());
+    std::string client_id_str(client.client_id());
     std::string pairing_token_str;
     if (auto tok = client.client_pairing_token()) {
         pairing_token_str.assign(tok->data(), tok->size());
         std::string path = state + "/pairing-token";
         int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd >= 0) { (void)!::write(fd, tok->data(), tok->size()); (void)!::write(fd, "\n", 1); ::close(fd); }
-        fprintf(stderr, "pairing token in %s\n", path.c_str());
+        LOGI("main", "pairing token in %s", path.c_str());
     }
 #ifdef SL_LINK_HW
     std::unique_ptr<MdnsResponder> announce;
@@ -779,13 +624,13 @@ int main(int argc, char** argv) {
     }
 #endif
 #ifdef SL_LINK_HW
-    if (!hw.start_controls()) fprintf(stderr, "controls: none found\n");
+    if (!hw.start_controls()) LOGI("controls", "none found");
 #else
     (void)mdns;
 #endif
     const std::string vol_path = state + "/volume";
     uint8_t saved = volume_load(vol_path, 30);
-    if (cfg.startup_volume != "last") saved = static_cast<uint8_t>(atoi(cfg.startup_volume.c_str()));
+    if (cfg.startup_volume != "last") saved = static_cast<uint8_t>(sl::to_long(cfg.startup_volume, saved));
     player_listener.vol.store(saved);
     player_listener.volume(saved, false);
     player.update_volume(saved);
@@ -814,7 +659,7 @@ int main(int argc, char** argv) {
 #endif
     // Home Assistant (esphome_api.h): the node name is a host name that never changes (Home Assistant matches the
     // device by it and by the MAC): "echo-link-" and the MAC's last three bytes, as ESPHome's name_add_mac_suffix
-    const std::string mac = iface_mac();
+    const std::string mac = sl::net::device_mac();
     std::string node = "echo-link-";
     for (size_t i = mac.size() >= 8 ? mac.size() - 8 : 0; i < mac.size(); i++)
         if (mac[i] != ':') node += static_cast<char>(tolower(static_cast<unsigned char>(mac[i])));
@@ -867,7 +712,7 @@ int main(int argc, char** argv) {
             cfg_changed.store(true);
             std::string list;
             for (auto& k : changed) list += " " + k;
-            fprintf(stderr, "settings: changed%s\n", list.c_str());
+            LOGI("settings", "changed%s", list.c_str());
             if (restart) restart_at.store(mono_ms() + 500);
         }
         if (restart_out) *restart_out = restart;
@@ -896,14 +741,14 @@ int main(int argc, char** argv) {
             case HK_LED_VOLUME: form["led_volume"] = v.b ? "on" : "off"; break;
             case HK_LINE_IN: form["line_in"] = v.b ? "on" : "off"; break;
             case HK_RESTART:
-                fprintf(stderr, "restart: asked by Home Assistant\n");
+                LOGI("restart", "asked by Home Assistant");
                 restart_at.store(mono_ms() + 300);
                 return;
             default: return;
         }
         std::string err;
         { std::lock_guard<std::mutex> l(cfg_mu); err = change_settings(form, nullptr); }
-        if (!err.empty()) fprintf(stderr, "esphome: a command refused: %s", err.c_str());
+        if (!err.empty()) LOGW("esphome", "a command refused: %s", one_line(err).c_str());
         if (api) api->publish(key);      // the state Home Assistant shows: the new one, or the old one back
     };
     // The clock: Home Assistant's time sets it (from the API's thread); the main loop hands it back to ntpd when Home
@@ -924,7 +769,9 @@ int main(int argc, char** argv) {
         }
     }
 #ifdef SL_LINK_HW
-    if (!tz_now.empty()) { setenv("TZ", tz_now.c_str(), 1); tzset(); }
+    // TZ is set on the main thread only (here and when Home Assistant sends a new zone); musl reads it under its
+    // own lock in localtime_r
+    if (!tz_now.empty()) { setenv("TZ", tz_now.c_str(), 1); tzset(); }   // NOLINT(concurrency-mt-unsafe)
 #endif
     auto want_time = [&] {
         std::lock_guard<std::mutex> l(cfg_mu);
@@ -948,24 +795,24 @@ int main(int argc, char** argv) {
             first = !clock_by_ha;
             if (first) {
                 clock_by_ha = true;
-                write_file(TIME_HA_FLAG, "", 0644);
-                run_cmd({"/usr/bin/pkill", "-x", "ntpd"}, true);
+                fs::write_atomic(TIME_HA_FLAG, "", 0644);
+                proc::run({"/usr/bin/pkill", "-x", "ntpd"}, true);
             }
             clock_set_at = epoch;
         }
         if (first || stepped)
-            fprintf(stderr, "clock: from Home Assistant%s (it was %+.1f s off)%s\n", stepped ? ", set" : "", -diff,
+            LOGI("clock", "from Home Assistant%s (it was %+.1f s off)%s", stepped ? ", set" : "", -diff,
                     first ? "; ntpd stopped" : "");
         // (no hwclock: the Link has no RTC device the kernel can use; at boot the clock starts wherever lk left it)
         if (tz_rule_ok(tz)) {
             std::lock_guard<std::mutex> l(time_mu);
             if (tz != tz_now) {
                 std::string z = tzif_from_posix(tz);
-                if (write_file(TZ_SAVED, z, 0644) && write_file("/etc/localtime", z, 0644)) {
+                if (fs::write_atomic(TZ_SAVED, z, 0644) && fs::write_atomic("/etc/localtime", z, 0644)) {
                     tz_now = tz;
-                    setenv("TZ", tz.c_str(), 1);     // this process's local time too (status page)
+                    setenv("TZ", tz.c_str(), 1);     // NOLINT(concurrency-mt-unsafe): this process's local time too (main thread)
                     tzset();
-                    fprintf(stderr, "clock: timezone %s, from Home Assistant\n", tz.c_str());
+                    LOGI("clock", "timezone %s, from Home Assistant", tz.c_str());
                 }
             }
         }
@@ -1026,7 +873,7 @@ int main(int argc, char** argv) {
             // with a key Home Assistant asks for it when the device is added; without, it adds it and sets one
             return std::vector<std::string>{"mac=" + mac_plain, "friendly_name=" + friendly,
                                             std::string("version=") + EsphomeApi::ESPHOME_VERSION,
-                                            "platform=sendspin-link", std::string("network=") + (net_iface() == "wlan0" ? "wifi" : "ethernet"),
+                                            "platform=sendspin-link", std::string("network=") + (sl::net::linknet_iface() == "wlan0" ? "wifi" : "ethernet"),
                                             std::string(api->has_key() ? "api_encryption=" : "api_encryption_supported=") +
                                                 EsphomeApi::NOISE_NAME};
         };
@@ -1056,38 +903,18 @@ int main(int argc, char** argv) {
         { std::lock_guard<std::mutex> l(cfg_mu); st = status; nm = cfg.name; }
         long pending = 0;
 #ifdef SL_LINK_HW
-        if (FILE* f = fopen("/run/link-net.pending", "r")) {
-            long end = 0;
-            if (fscanf(f, "%ld", &end) == 1) pending = end - uptime_s();
-            fclose(f);
-            if (pending < 0) pending = 0;
-        }
+        if (long end = fs::read_long("/run/link-net.pending", -1); end >= 0) pending = std::max(0L, end - sl::net::uptime_s());
 #endif
         char fmt[48] = "";
         if (st.rate) snprintf(fmt, sizeof fmt, "%.1f kHz \u00b7 %u-bit", st.rate / 1000.0, st.bits);
-        char lvl[16];
-        snprintf(lvl, sizeof lvl, "%.1f", st.level);
-        std::string j = "{";
-        j += "\"version\":" + json_str(SENDSPIN_LINK_VERSION);
-        j += ",\"name\":" + json_str(nm);
-        j += ",\"hostname\":" + json_str(mdns_host);
-        j += ",\"improv\":" + json_str(improv ? improv->status() : "off");
-        j += ",\"ip\":" + json_str(sl::lan_ipv4_str());
-        j += ",\"uptime\":" + std::to_string(uptime_s());
-        j += std::string(",\"connected\":") + (st.connected ? "true" : "false");
-        j += std::string(",\"synced\":") + (st.synced ? "true" : "false");
-        j += std::string(",\"playing\":") + (st.playing ? "true" : "false");
-        j += ",\"format\":" + json_str(fmt);
-        j += ",\"volume\":" + std::to_string(st.volume);
-        j += std::string(",\"muted\":") + (st.muted ? "true" : "false");
-        j += ",\"input\":" + json_str(st.input);
-        j += std::string(",\"signal\":") + (st.signal ? "true" : "false");
-        j += std::string(",\"streaming\":") + (st.streaming ? "true" : "false");
-        j += std::string(",\"level\":") + lvl;
-        j += std::string(",\"headphones\":") + (st.headphones ? "true" : "false");
-        j += ",\"delay_ms\":" + std::to_string(st.delay_ms);
-        j += ",\"net_pending\":" + std::to_string(pending);
-        j += ",\"iface\":" + json_str(st.iface);
+        sl::Json j;
+        j.add("version", SENDSPIN_LINK_VERSION).add("name", nm).add("hostname", mdns_host)
+            .add("improv", improv ? improv->status() : "off").add("ip", sl::net::lan_ipv4_str())
+            .add("uptime", sl::net::uptime_s()).add("connected", st.connected).add("synced", st.synced)
+            .add("playing", st.playing).add("format", fmt).add("volume", st.volume).add("muted", st.muted)
+            .add("input", st.input).add("signal", st.signal).add("streaming", st.streaming).add("level", st.level, 1)
+            .add("headphones", st.headphones).add("delay_ms", st.delay_ms).add("net_pending", pending)
+            .add("iface", st.iface);
         {
             timespec now{};
             clock_gettime(CLOCK_REALTIME, &now);
@@ -1096,145 +923,131 @@ int main(int argc, char** argv) {
             time_t secs = now.tv_sec;
             tm lt{};
             if (localtime_r(&secs, &lt)) strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S %Z", &lt);
-            j += ",\"clock_text\":" + json_str(text);
-            j += ",\"clock\":" + std::to_string(static_cast<long long>(now.tv_sec)) + ",\"clock_source\":" + json_str(st.clock_source) +
-                 ",\"clock_set\":" + std::to_string(static_cast<long long>(clock_set_at)) + ",\"tz\":" + json_str(tz_now);
+            j.add("clock_text", text).add("clock", static_cast<long long>(now.tv_sec)).add("clock_source", st.clock_source)
+                .add("clock_set", static_cast<long long>(clock_set_at)).add("tz", tz_now);
         }
-        if (std::string sys = system_json(); !sys.empty()) j += ",\"system\":" + sys;
-        if (!std::isnan(st.soc_temp)) {
-            char t[16];
-            std::snprintf(t, sizeof t, "%.1f", st.soc_temp);
-            j += std::string(",\"soc_temp\":") + t;
-        }
+        if (std::string sys = system_json(); !sys.empty()) j.raw("system", sys);
+        if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);
         if (st.iface == "wlan0") {
             NetworkSettings n;
             network_load(n, netconf);
-            j += ",\"wifi_ssid\":" + json_str(n.wifi_ssid) + ",\"wifi_signal\":" + std::to_string(st.wifi_signal) +
-                 ",\"wifi_security\":" + json_str(st.wifi_security);
+            j.add("wifi_ssid", n.wifi_ssid).add("wifi_signal", st.wifi_signal).add("wifi_security", st.wifi_security);
         }
-        j += std::string(",\"ha_api\":") + (api ? "true" : "false");
-        if (api) {
-            j += std::string(",\"ha_key\":") + (api->has_key() ? "true" : "false");
-            j += ",\"ha_clients\":" + std::to_string(api->connected());
-            j += ",\"ha_node\":" + json_str(node);
-        }
-        return j + "}";
+        j.add("ha_api", api != nullptr);
+        if (api) j.add("ha_key", api->has_key()).add("ha_clients", api->connected()).add("ha_node", node);
+        return j.str();
     };
     wh.settings_json = [&] {
-        std::string j = "{\"settings\":{";
+        sl::Json set;
         {
             std::lock_guard<std::mutex> l(cfg_mu);
-            for (auto& [k, v] : settings_pairs(cfg)) {
-                if (k == "web_password") continue;    // never sent back
-                j += json_str(k) + ":" + json_str(v) + ",";
-            }
-            j += std::string("\"password_set\":") + (cfg.web_password.empty() ? "false" : "true");
+            for (auto& [k, v] : settings_pairs(cfg))
+                if (k != "web_password") set.add(k.c_str(), v);    // (never sent back)
+            set.add("password_set", !cfg.web_password.empty());
         }
-        j += "}";
+        sl::Json j;
+        j.raw("settings", set.str());
         if (has_net) {
             NetworkSettings n;
             network_load(n, netconf);
-            j += ",\"network\":{\"hostname\":" + json_str(n.hostname) + ",\"mode\":" +
-                 json_str(n.address.empty() ? "dhcp" : "static") + ",\"address\":" + json_str(n.address) +
-                 ",\"gateway\":" + json_str(n.gateway) + ",\"dns\":" + json_str(n.dns) + ",\"ntp\":" + json_str(n.ntp) +
-                 ",\"connection\":" + json_str(n.connection) + ",\"wifi_ssid\":" + json_str(n.wifi_ssid) +
-                 ",\"wifi_saved\":" + (n.wifi_ssid.empty() ? "false" : "true") +
-                 ",\"wifi_open\":" + (!n.wifi_ssid.empty() && n.wifi_psk.empty() ? "true" : "false") +
-                 ",\"wifi_wpa3\":" + (n.wifi_pass.empty() ? "false" : "true") +
-                 ",\"wifi_country\":" + json_str(n.wifi_country) + "}";
+            j.raw("network", sl::Json().add("hostname", n.hostname).add("mode", n.address.empty() ? "dhcp" : "static")
+                                 .add("address", n.address).add("gateway", n.gateway).add("dns", n.dns).add("ntp", n.ntp)
+                                 .add("connection", n.connection).add("wifi_ssid", n.wifi_ssid)
+                                 .add("wifi_saved", !n.wifi_ssid.empty())
+                                 .add("wifi_open", !n.wifi_ssid.empty() && n.wifi_psk.empty())
+                                 .add("wifi_wpa3", !n.wifi_pass.empty()).add("wifi_country", n.wifi_country).str());
         }
         // a reboot comes back into Linux where the kernel has kexec and link-down can use it (mainline kernel)
         bool reboot_returns = access("/sys/kernel/kexec_loaded", F_OK) == 0 && access("/data/sendspin-linux/mainline/kexec", X_OK) == 0;
         struct utsname un {};
         uname(&un);
-        j += std::string(",\"caps\":{\"hw\":") + (has_hw ? "true" : "false") + ",\"network\":" + (has_net ? "true" : "false") +
-             ",\"reboot_returns\":" + (reboot_returns ? "true" : "false") + ",\"kernel\":" + json_str(un.release) + "}";
-        return j + "}";
+        j.raw("caps", sl::Json().add("hw", has_hw).add("network", has_net).add("reboot_returns", reboot_returns)
+                          .add("kernel", un.release).str());
+        return j.str();
     };
-    wh.log_text = [&] { return read_tail(state + "/log", 65536); };
+    wh.log_text = [&] {
+        const std::string log = state + "/log";
+        return fs::exists(log) ? fs::read_tail(log, 65536) : "(no log at " + log + ")\n";
+    };
     wh.save_settings = [&](const std::map<std::string, std::string>& form) {
         bool restart = false;
         std::string err;
         { std::lock_guard<std::mutex> l(cfg_mu); err = change_settings(form, &restart); }
-        if (!err.empty()) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
+        if (!err.empty()) return fail_json(err);
         if (api) api->publish_all();     // Home Assistant follows the page (outside cfg_mu: its states take it)
-        return std::string("{\"ok\":true,\"restart\":") + (restart ? "true" : "false") + "}";
+        return sl::Json().add("ok", true).add("restart", restart).str();
     };
     wh.forget_ha = [&]() -> std::string {
-        if (!api) return "{\"ok\":false}";
+        if (!api) return ok_json(false);
         bool ok = api->forget_key();
-        fprintf(stderr, "esphome: key forgotten from the settings page\n");
-        return std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        LOGI("esphome", "key forgotten from the settings page");
+        return ok_json(ok);
     };
     wh.save_network = [&](const std::map<std::string, std::string>& form) -> std::string {
-        if (!has_net) return "{\"ok\":false,\"errors\":\"no network settings in this build\"}";
+        if (!has_net) return fail_json("no network settings in this build");
         std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
-        if (!nl.owns_lock()) return "{\"ok\":false,\"errors\":\"a phone is setting the network up: try again in a few minutes\"}";
+        if (!nl.owns_lock()) return fail_json("a phone is setting the network up: try again in a few minutes");
         NetworkSettings n, before;
         network_load(n, netconf);
         before = n;
         std::string err;
-        if (!network_apply(n, form, &err)) return "{\"ok\":false,\"errors\":" + json_str(err) + "}";
-        if (network_pairs(n) == network_pairs(before)) return "{\"ok\":true,\"unchanged\":true}";
+        if (!network_apply(n, form, &err)) return fail_json(err);
+        if (network_pairs(n) == network_pairs(before)) return sl::Json().add("ok", true).add("unchanged", true).str();
         // link-net makes the trial's marker atomically; the page sees it a moment after link-net starts, so a
         // second save in that moment is refused here too (the first's file is not yet moved into place)
         if (access("/run/link-net.pending", F_OK) == 0 || access("/run/link-net.reverting", F_OK) == 0 ||
             mono_ms() - last_net_apply_ms < 10000)
-            return "{\"ok\":false,\"errors\":\"a change is already on trial: confirm it or wait for it to go back\"}";
+            return fail_json("a change is already on trial: confirm it or wait for it to go back");
         const std::string tmp = netconf + ".new";
         if (!conf_write(tmp, network_pairs(n), "the Link's network (link-net; the settings page writes this file)", 0600))
-            return "{\"ok\":false,\"errors\":\"could not write the network settings\"}";
-        fprintf(stderr, "network: trying %s\n", n.address.empty() ? "DHCP" : n.address.c_str());
-        run_cmd({"/usr/local/bin/link-net", "apply", tmp}, false);
+            return fail_json("could not write the network settings");
+        LOGI("network", "trying %s", n.address.empty() ? "DHCP" : n.address.c_str());
+        proc::run({"/usr/local/bin/link-net", "apply", tmp}, false);
         last_net_apply_ms = mono_ms();
         // where to confirm from: a static address, or with DHCP the name announced now (a new host name is announced
         // only once confirmed: the player restarts under it then)
         std::string host = n.address.empty() ? mdns_host + ".local" : n.address.substr(0, n.address.find('/'));
         std::string url = "http://" + host + (web_port == 80 ? "" : ":" + std::to_string(web_port)) + "/";
-        return "{\"ok\":true,\"url\":" + json_str(url) + ",\"confirm_within\":90,\"dhcp\":" +
-               (n.address.empty() ? "true" : "false") + "}";
+        return sl::Json().add("ok", true).add("url", url).add("confirm_within", 90).add("dhcp", n.address.empty()).str();
     };
     wh.confirm_network = [&]() -> std::string {
-        if (!has_net) return "{\"ok\":false}";
+        if (!has_net) return ok_json(false);
         std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
-        if (!nl.owns_lock()) return "{\"ok\":false}";
-        int rc = run_cmd({"/usr/local/bin/link-net", "confirm"}, true);
-        return std::string("{\"ok\":") + (rc == 0 ? "true" : "false") + "}";
+        if (!nl.owns_lock()) return ok_json(false);
+        int rc = proc::run({"/usr/local/bin/link-net", "confirm"}, true);
+        return ok_json(rc == 0);
     };
-    wh.restart = [&] { restart_at.store(mono_ms() + 300); return std::string("{\"ok\":true}"); };
+    wh.restart = [&] { restart_at.store(mono_ms() + 300); return ok_json(true); };
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [&]() -> std::string {
-        if (!has_net) return "{\"ok\":false,\"errors\":\"no Wi-Fi in this build\"}";
-        std::string j = "{\"ok\":true,\"networks\":[";
-        bool first = true;
-        for (const auto& l : wifi_scan_lines()) {
-            j += std::string(first ? "" : ",") + "{\"signal\":" + std::to_string(l.signal) + ",\"freq\":" + std::to_string(l.freq) +
-                 ",\"security\":" + json_str(l.security) + ",\"ssid\":" + json_str(l.ssid) + "}";
-            first = false;
-        }
-        return j + "]}";
+        if (!has_net) return fail_json("no Wi-Fi in this build");
+        std::string list;
+        for (const auto& l : wifi_scan_lines())
+            list += (list.empty() ? "" : ",") + sl::Json().add("signal", l.signal).add("freq", l.freq)
+                                                   .add("security", l.security).add("ssid", l.ssid).str();
+        return sl::Json().add("ok", true).raw("networks", "[" + list + "]").str();
     };
     wh.wifi_test = [&](const std::map<std::string, std::string>& form) -> std::string {
-        if (!has_net) return "{\"ok\":false,\"text\":\"no Wi-Fi in this build\"}";
+        if (!has_net) return sl::Json().add("ok", false).add("text", "no Wi-Fi in this build").str();
         NetworkSettings n;
         network_load(n, netconf);
         std::map<std::string, std::string> f = form;
         f.erase("connection");
         std::string err;
-        if (!network_apply(n, f, &err)) return "{\"ok\":false,\"text\":" + json_str(err) + "}";
-        if (n.wifi_ssid.empty()) return "{\"ok\":false,\"text\":\"no network named\"}";
+        if (!network_apply(n, f, &err)) return sl::Json().add("ok", false).add("text", err).str();
+        if (n.wifi_ssid.empty()) return sl::Json().add("ok", false).add("text", "no network named").str();
         std::unique_lock<std::mutex> nl(net_change_mu, std::try_to_lock);
-        if (!nl.owns_lock()) return "{\"ok\":false,\"text\":\"a phone is setting the network up: try again in a few minutes\"}";
+        if (!nl.owns_lock()) return sl::Json().add("ok", false).add("text", "a phone is setting the network up: try again in a few minutes").str();
         std::string out = wifi_test_run(n);
         bool ok = out.rfind("ok ", 0) == 0;
-        fprintf(stderr, "wifi: test of a network: %s\n", out.empty() ? "no answer" : out.c_str());
-        return std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"text\":" + json_str(out.empty() ? "no answer" : out.substr(ok ? 3 : 5)) + "}";
+        LOGW("wifi", "test of a network: %s", out.empty() ? "no answer" : out.c_str());
+        return sl::Json().add("ok", ok).add("text", out.empty() ? "no answer" : out.substr(ok ? 3 : 5)).str();
     };
     wh.reboot = [&]() -> std::string {
-        if (!has_net) return "{\"ok\":false}";
-        fprintf(stderr, "reboot: asked from the settings page\n");
-        run_cmd({"/sbin/reboot"}, false);
-        return "{\"ok\":true}";
+        if (!has_net) return ok_json(false);
+        LOGI("reboot", "asked from the settings page");
+        proc::run({"/sbin/reboot"}, false);
+        return ok_json(true);
     };
     std::unique_ptr<WebUi> web;
     if (web_port) {
@@ -1252,15 +1065,15 @@ int main(int argc, char** argv) {
         // the 10 s hold, which clears the password, does not reopen it
         const std::string been_online = state + "/been-online";
         ih.online = [been_online] {
-            if (access("/run/sendspin-link.improv-offline", F_OK) == 0 || !sl::lan_online()) return false;
+            if (access("/run/sendspin-link.improv-offline", F_OK) == 0 || !sl::net::lan_online()) return false;
             if (access(been_online.c_str(), F_OK) != 0) {
                 static bool told = false;
                 int fd = ::open(been_online.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-                if (fd >= 0) { ::close(fd); fprintf(stderr, "improv: on a network: set up from now on (a phone needs the button)\n"); }
+                if (fd >= 0) { ::close(fd); LOGI("improv", "on a network: set up from now on (a phone needs the button)"); }
                 else if (!told) {
                     // (userdata full or read-only: the Link stays open to any phone in an outage; said once)
                     told = true;
-                    fprintf(stderr, "improv: could not mark the Link as having been online (%s)\n", strerror(errno));
+                    LOGW("improv", "could not mark the Link as having been online (%s)", sl::log::err().c_str());
                 }
             }
             return true;
@@ -1291,7 +1104,6 @@ int main(int argc, char** argv) {
             else f["wifi_password"] = pass;
             std::string err;
             if (!network_apply(n, f, &err)) {
-                while (!err.empty() && err.back() == '\n') err.pop_back();
                 *why = err;
                 return false;
             }
@@ -1303,9 +1115,9 @@ int main(int argc, char** argv) {
                 *why = "a network change is on trial";
                 return false;
             }
-            if (net_iface() != "wlan0") {
+            if (sl::net::linknet_iface() != "wlan0") {
                 std::string out = wifi_test_run(n);
-                fprintf(stderr, "wifi: test of the network a phone sent: %s\n", out.empty() ? "no answer" : out.c_str());
+                LOGW("wifi", "test of the network a phone sent: %s", out.empty() ? "no answer" : out.c_str());
                 if (out.rfind("ok ", 0) != 0) { *why = out.empty() ? "no answer" : out.rfind("fail ", 0) == 0 ? out.substr(5) : out; return false; }
             }
             const std::string tmp = netconf + ".phone";
@@ -1313,18 +1125,18 @@ int main(int argc, char** argv) {
                 *why = "could not write the network settings";
                 return false;
             }
-            fprintf(stderr, "network: trying the Wi-Fi network a phone sent\n");
-            if (run_cmd({"/usr/local/bin/link-net", "apply", tmp}, true) != 0) {
+            LOGI("network", "trying the Wi-Fi network a phone sent");
+            if (proc::run({"/usr/local/bin/link-net", "apply", tmp}, true) != 0) {
                 unlink(tmp.c_str());
                 *why = "a network change is on trial";
                 return false;
             }
-            std::string out = run_capture({"/usr/local/bin/link-net", "online", "60"}, 75);
+            std::string out = proc::capture({"/usr/local/bin/link-net", "online", "60"}, 75);
             while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
-            fprintf(stderr, "network: the phone's network: %s\n", out.empty() ? "no answer" : out.c_str());
-            if (out.rfind("ok ", 0) != 0 || run_cmd({"/usr/local/bin/link-net", "confirm"}, true) != 0) {
-                run_cmd({"/usr/local/bin/link-net", "revert"}, true);
-                fprintf(stderr, "network: back to the previous settings\n");
+            LOGW("network", "the phone's network: %s", out.empty() ? "no answer" : out.c_str());
+            if (out.rfind("ok ", 0) != 0 || proc::run({"/usr/local/bin/link-net", "confirm"}, true) != 0) {
+                proc::run({"/usr/local/bin/link-net", "revert"}, true);
+                LOGI("network", "back to the previous settings");
                 *why = out.rfind("fail ", 0) == 0 ? out.substr(5) : out.empty() ? "no answer" : "the trial ended before it was confirmed";
                 return false;
             }
@@ -1337,7 +1149,7 @@ int main(int argc, char** argv) {
         ble = std::make_unique<BlePeripheral>(improv->gatt());
         ble->on_connection = [&improv](bool up) { improv->on_connection(up); };
         ble->on_heard = [&improv] { improv->on_heard(); };
-        if (const char* t = getenv("SL_IMPROV_TIMES")) improv->set_times(t);
+        if (const char* t = getenv("SL_IMPROV_TIMES")) improv->set_times(t);   // NOLINT(concurrency-mt-unsafe): at start
         ble->off_if_left_on();
         improv->start(ble.get());
     }
@@ -1355,7 +1167,7 @@ int main(int argc, char** argv) {
     float temp_told = NAN;
     auto next_host_check = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     if (!server.empty()) client.connect_to(server);
-    if (cap && !cap->start()) fprintf(stderr, "capture: not available, the source role reports no signal\n");
+    if (cap && !cap->start()) LOGI("capture", "not available, the source role reports no signal");
 
     bool present = false, was_linked = false;
     bool ever_connected = false;                       // since start: the cycle below is for a lost connection
@@ -1365,7 +1177,7 @@ int main(int argc, char** argv) {
     while (!g_quit.load()) {
         client.loop();
         if (int64_t at = restart_at.load(); at && mono_ms() >= at) {
-            fprintf(stderr, "restarting for new settings\n");
+            LOGI("main", "restarting for new settings");
             break;
         }
         int knob_step_now = 2;
@@ -1377,7 +1189,7 @@ int main(int argc, char** argv) {
         static std::string wifi_iface_was, wifi_sec_now, iface_now;
         static int wifi_sig_now = 0;
         if (auto tnow = std::chrono::steady_clock::now(); tnow >= next_status) {
-            iface_now = net_iface();
+            iface_now = sl::net::linknet_iface();
             if (iface_now != "wlan0") { wifi_sig_now = 0; wifi_sec_now.clear(); }
             else if (wifi_iface_was != "wlan0" || tnow - wifi_read_at >= std::chrono::seconds(5)) {
                 wifi_sig_now = wifi_signal();
@@ -1441,9 +1253,9 @@ int main(int argc, char** argv) {
             {
                 std::lock_guard<std::mutex> l(time_mu);
                 if (mode == "ha" && access(TIME_HA_FLAG, F_OK) != 0) {
-                    write_file(TIME_HA_FLAG, "", 0644);        // before Home Assistant's first answer too
-                    run_cmd({"/usr/bin/pkill", "-x", "ntpd"}, true);
-                    fprintf(stderr, "clock: Home Assistant only, ntpd stopped\n");
+                    fs::write_atomic(TIME_HA_FLAG, "", 0644);        // before Home Assistant's first answer too
+                    proc::run({"/usr/bin/pkill", "-x", "ntpd"}, true);
+                    LOGI("clock", "Home Assistant only, ntpd stopped");
                 }
                 if (clock_by_ha && (mode == "ntp" || (mode == "auto" && now - ha_seen > HA_GONE))) {
                     clock_by_ha = false;
@@ -1453,8 +1265,8 @@ int main(int argc, char** argv) {
             }
             if (back_to_ntp) {
                 unlink(TIME_HA_FLAG);
-                fprintf(stderr, "clock: back to NTP (%s)\n", mode == "ntp" ? "the setting" : "Home Assistant gone");
-                run_cmd({"/usr/local/bin/link-net", "ntp"}, false);
+                LOGI("clock", "back to NTP (%s)", mode == "ntp" ? "the setting" : "Home Assistant gone");
+                proc::run({"/usr/local/bin/link-net", "ntp"}, false);
             }
         }
 #endif
@@ -1502,17 +1314,13 @@ int main(int argc, char** argv) {
         if (auto now = std::chrono::steady_clock::now(); now >= next_host_check) {
             next_host_check = now + std::chrono::seconds(5);
             // the main loop's heartbeat for link-alive (the uptime second: the wall clock jumps when it is set)
-            if (FILE* f = fopen("/run/sendspin-link.alive.tmp", "w")) {
-                fprintf(f, "%ld\n", uptime_s());
-                fclose(f);
-                rename("/run/sendspin-link.alive.tmp", "/run/sendspin-link.alive");
-            }
+            fs::write_atomic("/run/sendspin-link.alive", std::to_string(sl::net::uptime_s()) + "\n", 0644);
             if (access("/run/link-net.pending", F_OK) != 0 && access("/run/link-net.reverting", F_OK) != 0) {
                 NetworkSettings n;
                 n.hostname = mdns_host;
                 network_load(n, netconf);
                 if (n.hostname != mdns_host) {
-                    fprintf(stderr, "network: host name now %s, restarting\n", n.hostname.c_str());
+                    LOGI("network", "host name now %s, restarting", n.hostname.c_str());
                     break;
                 }
             }
@@ -1521,7 +1329,7 @@ int main(int argc, char** argv) {
         (void)next_host_check;
 #endif
 #ifdef SL_LINK_HW
-        if (hw.poll_input() && verbose) fprintf(stderr, "input: now %s\n", LinkHw::name(hw.input()));
+        if (hw.poll_input() && verbose) LOGI("input", "now %s", LinkHw::name(hw.input()));
         if (int d = hw.take_knob()) {
             int v = static_cast<int>(player_listener.vol.load()) + d * knob_step_now;
             v = v < 0 ? 0 : v > 100 ? 100 : v;
@@ -1568,32 +1376,32 @@ int main(int argc, char** argv) {
         // "automatic" and clears the settings page's password, for a Link stranded by its settings
         if (int held = hw.held_ms(); held >= 3000) hw.leds_hold(held, 10000);
         if (hw.take_long_hold(10000)) {
-            fprintf(stderr, "button: held 10 s: network reset to DHCP and automatic, settings page password cleared\n");
+            LOGI("button", "held 10 s: network reset to DHCP and automatic, settings page password cleared");
             {
                 std::lock_guard<std::mutex> l(cfg_mu);
                 change_settings({{"web_password", ""}}, nullptr);
             }
-            run_cmd({"/usr/local/bin/link-net", "reset"}, false);
+            proc::run({"/usr/local/bin/link-net", "reset"}, false);
             hw.leds_reset_done();
         }
         // (tests: /run/sendspin-link.improv-press stands for a press while a phone waits; only root can make it)
         if (improv && access("/run/sendspin-link.improv-press", F_OK) == 0) {
             unlink("/run/sendspin-link.improv-press");
-            fprintf(stderr, "button: a test press for the phone's setup: %s\n", improv->authorize() ? "taken" : "no phone waits");
+            LOGI("button", "a test press for the phone's setup: %s", improv->authorize() ? "taken" : "no phone waits");
         }
         for (int n = hw.take_presses(); n > 0; n--) {
             // a phone that waits for the button (setting up a Link that lost its network) takes the press
-            if (improv && improv->authorize()) { fprintf(stderr, "button: taken for the phone's setup\n"); continue; }
+            if (improv && improv->authorize()) { LOGI("button", "taken for the phone's setup"); continue; }
             if (button_now == "mute") {
                 bool m = !player_listener.muted.load();
                 player_listener.muted.store(m);
                 player_listener.volume(player_listener.vol.load(), m);
                 player.update_muted(m);
-                fprintf(stderr, "button: %s\n", m ? "mute" : "unmute");
+                LOGI("button", "%s", m ? "mute" : "unmute");
             } else if (button_now == "play_pause") {
                 bool pause = player_listener.playing();
                 controller.send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
-                fprintf(stderr, "button: %s\n", pause ? "pause" : "play");
+                LOGI("button", "%s", pause ? "pause" : "play");
             }
         }
         if (improv) {
@@ -1617,18 +1425,18 @@ int main(int argc, char** argv) {
             if (p != present) {
                 present = p;
                 source->set_signal(p ? SourceSignal::PRESENT : SourceSignal::ABSENT);
-                fprintf(stderr, "source: signal %s (%.1f dBFS)\n", p ? "present" : "absent", cap->level_dbfs());
+                LOGI("source", "signal %s (%.1f dBFS)", p ? "present" : "absent", cap->level_dbfs());
             }
             auto now = std::chrono::steady_clock::now();
             if (verbose && now - last_log > std::chrono::seconds(10)) {
-                fprintf(stderr, "source: level %.1f dBFS\n", cap->level_dbfs());
+                LOGI("source", "level %.1f dBFS", cap->level_dbfs());
                 last_log = now;
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    fprintf(stderr, "stopping\n");
+    LOGI("main", "stopping");
     web.reset();                  // first: its status handler reads the setup's state
     if (improv) improv->stop();   // the radio off, before the link it uses goes
     ble.reset();

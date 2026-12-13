@@ -1,5 +1,8 @@
 // sendspin-link: the settings page's HTTP server (web_ui.h)
 #include "web_ui.h"
+#include "util/log.h"
+
+#include "util/text.h"
 
 #include "web_page.h"
 
@@ -24,24 +27,12 @@ namespace {
 constexpr size_t MAX_HEADER = 8192;
 constexpr size_t MAX_BODY = 16384;
 
-std::string lower(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-int hexval(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 std::string url_decode(const std::string& s) {
     std::string o;
     for (size_t i = 0; i < s.size(); i++) {
         if (s[i] == '+') o += ' ';
-        else if (s[i] == '%' && i + 2 < s.size() && hexval(s[i + 1]) >= 0 && hexval(s[i + 2]) >= 0) {
-            o += static_cast<char>(hexval(s[i + 1]) * 16 + hexval(s[i + 2]));
+        else if (s[i] == '%' && i + 2 < s.size() && sl::hex_digit(s[i + 1]) >= 0 && sl::hex_digit(s[i + 2]) >= 0) {
+            o += static_cast<char>(sl::hex_digit(s[i + 1]) * 16 + sl::hex_digit(s[i + 2]));
             i += 2;
         } else o += s[i];
     }
@@ -60,27 +51,6 @@ std::map<std::string, std::string> form_decode(const std::string& body) {
         i = amp + 1;
     }
     return kv;
-}
-
-std::string b64_decode(const std::string& in) {
-    auto val = [](char c) -> int {
-        if (c >= 'A' && c <= 'Z') return c - 'A';
-        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-        if (c >= '0' && c <= '9') return c - '0' + 52;
-        if (c == '+') return 62;
-        if (c == '/') return 63;
-        return -1;
-    };
-    std::string out;
-    int buf = 0, bits = 0;
-    for (char c : in) {
-        int v = val(c);
-        if (v < 0) break;   // '=' padding or junk: the end
-        buf = (buf << 6) | v;
-        bits += 6;
-        if (bits >= 8) { bits -= 8; out += static_cast<char>((buf >> bits) & 0xff); }
-    }
-    return out;
 }
 
 bool same(const std::string& a, const std::string& b) {   // without an early exit on the first difference
@@ -129,14 +99,14 @@ bool WebUi::start() {
     sa.sin_port = htons(port_);
     sa.sin_addr.s_addr = htonl(INADDR_ANY);
     if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) || ::listen(listen_fd_, 8)) {
-        std::fprintf(stderr, "web: port %u: %s\n", port_, std::strerror(errno));
+        LOGW("web", "port %u: %s", port_, sl::log::err().c_str());
         ::close(listen_fd_);
         listen_fd_ = -1;
         return false;
     }
     run_.store(true);
     thread_ = std::thread([this] { run(); });
-    std::fprintf(stderr, "web: settings page on port %u\n", port_);
+    LOGI("web", "settings page on port %u", port_);
     return true;
 }
 
@@ -165,7 +135,7 @@ static ssize_t recv_by(int fd, char* buf, size_t n, std::chrono::steady_clock::t
 // The Host header names this device: an IPv4 or bracketed IPv6 literal, localhost, or one of the host names (also
 // with .local); a trailing dot and the port ignored.  None at all (HTTP/1.0 tools) is accepted.
 bool WebUi::host_ok(const std::string& host_hdr) const {
-    std::string h = lower(host_hdr);
+    std::string h = sl::lower(host_hdr);
     if (h.empty()) return true;
     if (h[0] == '[') return h.find(']') != std::string::npos;          // [v6]:port
     if (size_t c = h.rfind(':'); c != std::string::npos) h.resize(c);
@@ -174,7 +144,7 @@ bool WebUi::host_ok(const std::string& host_hdr) const {
     if (inet_pton(AF_INET, h.c_str(), &a) == 1 || h == "localhost") return true;
     if (h_.host_names)
         for (std::string n : h_.host_names()) {
-            n = lower(n);
+            n = sl::lower(n);
             if (!n.empty() && (h == n || h == n + ".local")) return true;
         }
     return false;
@@ -209,7 +179,7 @@ void WebUi::serve(int fd) {
         if (size_t c = h.find(':'); c != std::string::npos) {
             size_t v = c + 1;
             while (v < h.size() && h[v] == ' ') v++;
-            hdr[lower(h.substr(0, c))] = h.substr(v);
+            hdr[sl::lower(h.substr(0, c))] = h.substr(v);
         }
         i = e + 2;
     }
@@ -218,8 +188,9 @@ void WebUi::serve(int fd) {
 
     if (std::string pw = h_.password(); !pw.empty()) {
         std::string auth = hdr["authorization"], got;
-        if (lower(auth.substr(0, 6)) == "basic ") {
-            std::string cred = b64_decode(auth.substr(6));
+        if (sl::lower(auth.substr(0, 6)) == "basic ") {
+            std::string cred;
+            if (!sl::b64_decode(auth.substr(6), &cred)) cred.clear();
             if (size_t c = cred.find(':'); c != std::string::npos) got = cred.substr(c + 1);
         }
         if (!same(got, pw)) {

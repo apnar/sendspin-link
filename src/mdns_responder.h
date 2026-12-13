@@ -27,7 +27,7 @@ public:
 
     explicit MdnsResponder(std::string host) : host_(std::move(host)) {}
     // The Sendspin service alone (the original interface)
-    MdnsResponder(std::string instance, std::string host, uint16_t port, std::string path) : host_(std::move(host)) {
+    MdnsResponder(std::string instance, std::string host, uint16_t port, const std::string& path) : host_(std::move(host)) {
         add({std::move(instance), "_sendspin._tcp", port, {"path=" + path}});
     }
     ~MdnsResponder();

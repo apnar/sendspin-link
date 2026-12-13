@@ -7,6 +7,7 @@
 // "captured at" is the DAC's, the ADC's and the CS8422's own delay (its SRC included), together: one round trip,
 // not split.  The daemon must not run (it holds both PCM devices): /run/sendspin-link.hold.
 #include "alsa_capture.h"
+#include "util/log.h"
 #include "alsa_output.h"
 #include "link_hw.h"
 
@@ -62,10 +63,10 @@ int latency_probe(int verbose) {
     for (int b = 0; b < BURSTS; b++)
         for (int j = 0; j < BURST; j++) sig[(LEAD + b * GAP + j) * 2] = sig[(LEAD + b * GAP + j) * 2 + 1] = burst[j];
 
-    if (!in.start()) { std::fprintf(stderr, "probe: no capture\n"); return 1; }
+    if (!in.start()) { LOGI("probe", "no capture"); return 1; }
     in.set_streaming(true);
-    if (!out.configure(RATE, 2, 16)) { std::fprintf(stderr, "probe: no output\n"); return 1; }
-    std::fprintf(stderr, "probe: %d bursts, line out -> line in\n", BURSTS);
+    if (!out.configure(RATE, 2, 16)) { LOGI("probe", "no output"); return 1; }
+    LOGI("probe", "%d bursts, line out -> line in", BURSTS);
     const uint8_t* p = reinterpret_cast<const uint8_t*>(sig.data());
     size_t bytes = sig.size() * 2, done = 0;
     while (done < bytes) done += out.write(p + done, std::min<size_t>(bytes - done, RATE / 100 * 4), 200);
@@ -89,7 +90,7 @@ int latency_probe(int verbose) {
     for (int b = 0; b < BURSTS; b++) {
         int64_t t = leaves(static_cast<uint64_t>(LEAD) + static_cast<uint64_t>(b) * GAP);
         long i0 = t ? index_at(t) : -1;
-        if (i0 < 0) { std::fprintf(stderr, "probe: burst %d: no timing\n", b); continue; }
+        if (i0 < 0) { LOGI("probe", "burst %d: no timing", b); continue; }
         // lags -50 .. +200 ms around where the model says it is
         long best = 0; double bestc = 0, c_prev = 0, c_next = 0;
         std::vector<double> c(static_cast<size_t>(RATE / 4) + 1, 0);
@@ -108,13 +109,13 @@ int latency_probe(int verbose) {
         int peak = 0;
         for (int j = 0; j < BURST; j++)
             peak = std::max(peak, std::abs(static_cast<int>(cap[static_cast<size_t>(std::max(0L, i0 + best + j))])));
-        std::fprintf(stderr, "probe: burst %d: %+.0f us%s, peak %.1f dBFS\n", b, us, bestc < 0 ? " (inverted)" : "",
+        LOGI("probe", "burst %d: %+.0f us%s, peak %.1f dBFS", b, us, bestc < 0 ? " (inverted)" : "",
                      20 * std::log10(std::max(peak, 1) / 32768.0));
         res.push_back(us);
     }
-    if (res.empty()) { std::fprintf(stderr, "probe: nothing found (is the line out wired to the line in?)\n"); return 1; }
+    if (res.empty()) { LOGI("probe", "nothing found (is the line out wired to the line in?)"); return 1; }
     std::sort(res.begin(), res.end());
-    std::fprintf(stderr, "probe: left beyond the model (the output's share, -l): median %.0f us (min %.0f, max %.0f, %zu bursts)\n",
+    LOGI("probe", "left beyond the model (the output's share, -l): median %.0f us (min %.0f, max %.0f, %zu bursts)",
                  res[res.size() / 2], res.front(), res.back(), res.size());
     return 0;
 }

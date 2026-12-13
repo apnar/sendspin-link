@@ -1,5 +1,6 @@
 // sendspin-link: line-in capture straight from ALSA (alsa_capture.h says why)
 #include "alsa_capture.h"
+#include "util/log.h"
 
 #include "sendspin/client.h"
 
@@ -50,7 +51,7 @@ bool AlsaCapture::open_pcm() {
     char path[64];
     std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dc", CARD, device_);
     fd_ = ::open(path, O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) { std::fprintf(stderr, "capture: %s: %s\n", path, std::strerror(errno)); return false; }
+    if (fd_ < 0) { LOGW("capture", "%s: %s", path, sl::log::err().c_str()); return false; }
 
     snd_pcm_hw_params hw;
     hw_init(hw);
@@ -64,8 +65,8 @@ bool AlsaCapture::open_pcm() {
     set_int(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, PERIOD_FRAMES);
     set_int(hw, SNDRV_PCM_HW_PARAM_PERIODS, PERIODS);
     if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hw)) {
-        std::fprintf(stderr, "capture: device %d refuses 48 kHz stereo 16-bit, %u x %u frames: %s\n", device_, PERIODS,
-                     PERIOD_FRAMES, std::strerror(errno));
+        LOGW("capture", "device %d refuses 48 kHz stereo 16-bit, %u x %u frames: %s", device_, PERIODS,
+                     PERIOD_FRAMES, sl::log::err().c_str());
         ::close(fd_); fd_ = -1;
         return false;
     }
@@ -80,7 +81,7 @@ bool AlsaCapture::open_pcm() {
     sw.boundary = PERIOD_FRAMES * PERIODS;
     while (sw.boundary * 2 <= 0x7fffffffu - PERIOD_FRAMES * PERIODS) sw.boundary *= 2;
     if (ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw)) {
-        std::fprintf(stderr, "capture: sw params: %s\n", std::strerror(errno));
+        LOGW("capture", "sw params: %s", sl::log::err().c_str());
         ::close(fd_); fd_ = -1;
         return false;
     }
@@ -89,7 +90,7 @@ bool AlsaCapture::open_pcm() {
 
 bool AlsaCapture::recover() {
     if (ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE) || ioctl(fd_, SNDRV_PCM_IOCTL_START)) {
-        std::fprintf(stderr, "capture: start: %s\n", std::strerror(errno));
+        LOGW("capture", "start: %s", sl::log::err().c_str());
         return false;
     }
     return true;
@@ -99,7 +100,7 @@ bool AlsaCapture::start() {
     if (!open_pcm()) return false;
     run_.store(true);
     thread_ = std::thread([this] { run(); });
-    std::fprintf(stderr, "capture: card %d device %d, %u Hz %u ch, %u ms periods\n", CARD, device_, RATE, CHANNELS,
+    LOGI("capture", "card %d device %d, %u Hz %u ch, %u ms periods", CARD, device_, RATE, CHANNELS,
                  PERIOD_FRAMES * 1000 / RATE);
     return true;
 }
@@ -123,7 +124,7 @@ void AlsaCapture::run() {
             for (unsigned i = 0; i < wait_s * 10 && run_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (!run_.load()) return;
             if (open_pcm()) {
-                std::fprintf(stderr, "capture: open again (%u)\n", ++reopens);
+                LOGI("capture", "open again (%u)", ++reopens);
                 return;
             }
         }
@@ -135,12 +136,13 @@ void AlsaCapture::run() {
         x.frames = PERIOD_FRAMES;
         if (ioctl(fd_, SNDRV_PCM_IOCTL_READI_FRAMES, &x)) {
             if (errno == EPIPE) {           // overrun: the reader fell 160 ms behind
-                if (++overruns <= 5 || overruns % 100 == 0) std::fprintf(stderr, "capture: overrun %u\n", overruns);
+                ++overruns;
+                if (overruns <= 5 || overruns % 100 == 0) LOGW("capture", "overrun %u", overruns);
                 if (!recover()) reopen();
                 continue;
             }
             if (errno == EINTR || errno == EAGAIN) continue;
-            std::fprintf(stderr, "capture: read: %s\n", std::strerror(errno));
+            LOGW("capture", "read: %s", sl::log::err().c_str());
             reopen();
             continue;
         }
@@ -153,7 +155,7 @@ void AlsaCapture::run() {
                            - CAPTURE_LATENCY_US;
         if (x.result == static_cast<snd_pcm_sframes_t>(PERIOD_FRAMES)) on_period(buf.data(), first_us);
     }
-    std::fprintf(stderr, "capture: stopped\n");
+    LOGI("capture", "stopped");
     present_.store(false);
 }
 

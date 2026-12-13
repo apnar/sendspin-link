@@ -1,0 +1,63 @@
+// sendspin-link: the log (log.h)
+#include "util/log.h"
+
+#include <unistd.h>
+
+#include <atomic>
+#include <cerrno>
+#include <cstdarg>
+#include <cstdio>
+#include <ctime>
+#include <system_error>
+
+namespace sl::log {
+
+namespace {
+std::atomic<int> g_level{INFO};
+}
+
+void set_level(Level l) { g_level.store(l); }
+bool enabled(Level l) { return l <= g_level.load(); }
+
+void write(Level l, const char* tag, const char* fmt, ...) {
+    if (!enabled(l)) return;
+    char line[1024];
+    size_t n = 0;
+    timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    tm t{};
+    // a wall clock before 2025 is the one the Link starts with, not the time: seconds since boot instead
+    if (ts.tv_sec > 1735689600 && localtime_r(&ts.tv_sec, &t)) {
+        n = strftime(line, sizeof line, "%m-%d %H:%M:%S", &t);
+        n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, ".%03ld ", ts.tv_nsec / 1000000));
+    } else {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        n = static_cast<size_t>(std::snprintf(line, sizeof line, "+%lld.%03ld ", static_cast<long long>(ts.tv_sec),
+                                              ts.tv_nsec / 1000000));
+    }
+    static const char L[] = "EWID";
+    n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, "%c %s: ", L[l & 3], tag));
+    if (n < sizeof line) {
+        va_list ap;
+        va_start(ap, fmt);
+        int m = std::vsnprintf(line + n, sizeof line - n, fmt, ap);
+        va_end(ap);
+        if (m > 0) n += static_cast<size_t>(m);
+    }
+    if (n > sizeof line - 2) n = sizeof line - 2;   // cut long lines, keep the newline
+    line[n++] = '\n';
+    // one write: lines from several threads never interleave
+    for (size_t off = 0; off < n;) {
+        ssize_t w = ::write(2, line + off, n - off);
+        if (w <= 0) {
+            if (w < 0 && errno == EINTR) continue;
+            break;
+        }
+        off += static_cast<size_t>(w);
+    }
+}
+
+std::string err(int e) { return std::generic_category().message(e); }
+std::string err() { return err(errno); }
+
+}  // namespace sl::log

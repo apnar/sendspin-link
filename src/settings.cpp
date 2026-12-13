@@ -1,6 +1,10 @@
 // sendspin-link: settings files (settings.h)
 #include "settings.h"
 
+#include "util/fs.h"
+#include "util/log.h"
+#include "util/text.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,12 +17,15 @@
 
 namespace {
 
-std::string trim(const std::string& s) {
-    size_t a = 0, b = s.size();
-    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) a++;
-    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) b--;
-    return s.substr(a, b - a);
+// Error lists: one error a line, no line end after the last (settings.h)
+void add_error(std::string& list, const std::string& e) {
+    if (!list.empty()) list += '\n';
+    list += e;
 }
+
+using sl::hex_decode;
+using sl::hex_encode;
+using sl::trim;
 
 bool parse_int(const std::string& v, int lo, int hi, int* out) {
     if (v.empty() || v.size() > 6) return false;
@@ -137,7 +144,7 @@ struct Sha1 {
 void hmac_sha1(const std::string& key, const uint8_t* msg, size_t len, uint8_t out[20]) {
     uint8_t k[64] = {}, ipad[64], opad[64], inner[20];
     if (key.size() > 64) { Sha1 s; s.update(reinterpret_cast<const uint8_t*>(key.data()), key.size()); s.final(k); }
-    else std::memcpy(k, key.data(), key.size());
+    else std::copy(key.begin(), key.end(), k);
     for (int i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
     Sha1 a; a.update(ipad, 64); a.update(msg, len); a.final(inner);
     Sha1 b; b.update(opad, 64); b.update(inner, 20); b.final(out);
@@ -154,26 +161,6 @@ bool wifi_pass_ok(const std::string& p) {
 }
 
 }  // namespace
-
-std::string hex_encode(const std::string& bytes) {
-    static const char* d = "0123456789abcdef";
-    std::string o;
-    for (unsigned char c : bytes) { o += d[c >> 4]; o += d[c & 15]; }
-    return o;
-}
-
-bool hex_decode(const std::string& hex, std::string* out) {
-    if (hex.size() % 2) return false;
-    std::string o;
-    for (size_t i = 0; i < hex.size(); i += 2) {
-        auto v = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-        int a = v(hex[i]), b = v(hex[i + 1]);
-        if (a < 0 || b < 0) return false;
-        o += static_cast<char>(a * 16 + b);
-    }
-    *out = o;
-    return true;
-}
 
 std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid) {
     if (passphrase.size() == 64) return passphrase;      // a key already
@@ -215,26 +202,19 @@ std::map<std::string, std::string> conf_read(const std::string& path, bool* foun
 
 bool conf_write(const std::string& path, const std::vector<std::pair<std::string, std::string>>& kv,
                 const char* header, unsigned mode) {
-    std::string tmp = path + ".tmp";
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
-    if (fd < 0) return false;
     std::string out = std::string("# ") + header + "\n";
-    for (auto& [k, v] : kv) {
+    for (const auto& [k, v] : kv) {
         bool quote = v.empty() || v.find_first_of(" #'") != std::string::npos;
         out += k + "=" + (quote ? "\"" + v + "\"" : v) + "\n";
     }
-    bool ok = ::write(fd, out.data(), out.size()) == static_cast<ssize_t>(out.size()) && fsync(fd) == 0;
-    ::close(fd);
-    if (ok) ok = ::rename(tmp.c_str(), path.c_str()) == 0;
-    if (!ok) ::unlink(tmp.c_str());
-    return ok;
+    return sl::fs::write_atomic(path, out, mode);
 }
 
 std::vector<std::string> settings_apply(Settings& s, const std::map<std::string, std::string>& kv,
                                         std::string* errors) {
     std::vector<std::string> changed;
     auto bad = [&](const std::string& k, const char* why) {
-        if (errors) *errors += k + ": " + why + "\n";
+        if (errors) add_error(*errors, k + ": " + why);
     };
     for (auto& [k, raw] : kv) {
         std::string v = trim(raw);
@@ -349,7 +329,7 @@ bool settings_load(Settings& s, const std::string& path) {
     if (!found) return true;
     std::string errors;
     settings_apply(s, kv, &errors);
-    if (!errors.empty()) std::fprintf(stderr, "settings: %s: ignored:\n%s", path.c_str(), errors.c_str());
+    if (!errors.empty()) LOGW("settings", "%s: ignored: %s", path.c_str(), one_line(errors).c_str());
     return errors.empty();
 }
 
@@ -364,41 +344,41 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
     for (auto& [k, raw] : kv) {
         std::string v = trim(raw);
         if (k == "hostname") {
-            if (!hostname_ok(v)) err += "hostname: letters, digits and -, up to 63\n";
+            if (!hostname_ok(v)) add_error(err, "hostname: letters, digits and -, up to 63");
             else t.hostname = v;
         } else if (k == "address") {
             if (!v.empty()) {
                 size_t sl = v.find('/');
                 int prefix;
                 if (sl == std::string::npos || !ipv4(v.substr(0, sl)) || !digits(v.substr(sl + 1)) || !parse_int(v.substr(sl + 1), 8, 30, &prefix)) {
-                    err += "address: a.b.c.d/prefix (prefix 8-30), or empty for DHCP\n";
+                    add_error(err, "address: a.b.c.d/prefix (prefix 8-30), or empty for DHCP");
                     continue;
                 }
             }
             t.address = v;
         } else if (k == "gateway" || k == "dns") {
-            if (!v.empty() && !ipv4(v)) { err += k + ": an IPv4 address\n"; continue; }
+            if (!v.empty() && !ipv4(v)) { add_error(err, k + ": an IPv4 address"); continue; }
             (k == "gateway" ? t.gateway : t.dns) = v;
         } else if (k == "ntp") {
-            if (!host_list_ok(v)) err += "ntp: names or addresses separated by spaces\n";
+            if (!host_list_ok(v)) add_error(err, "ntp: names or addresses separated by spaces");
             else t.ntp = v;
         } else if (k == "mode") {
             if (v == "dhcp") { t.address.clear(); t.gateway.clear(); t.dns.clear(); }
             else if (v == "static") want_static = true;
-            else err += "mode: dhcp or static\n";
+            else add_error(err, "mode: dhcp or static");
         } else if (k == "connection") {
-            if (v != "auto" && v != "ethernet" && v != "wifi") err += "connection: auto, ethernet or wifi\n";
+            if (v != "auto" && v != "ethernet" && v != "wifi") add_error(err, "connection: auto, ethernet or wifi");
             else t.connection = v;
         } else if (k == "wifi_country") {
             std::string c;
             for (char ch : v) c += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
             if (c.size() != 2 || !std::isupper(static_cast<unsigned char>(c[0])) || !std::isupper(static_cast<unsigned char>(c[1])))
-                err += "wifi_country: two letters (ISO 3166), such as US or DE\n";
+                add_error(err, "wifi_country: two letters (ISO 3166), such as US or DE");
             else t.wifi_country = c;
         } else if (k == "wifi_ssid" || k == "wifi_password" || k == "wifi_open") {
             // after the loop: the key depends on the name, and the fields come in any order
         } else {
-            err += k + ": unknown setting\n";
+            add_error(err, k + ": unknown setting");
         }
     }
     if (auto it = kv.find("wifi_ssid"); it != kv.end()) {
@@ -414,13 +394,13 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
             t.wifi_psk.clear();
             t.wifi_pass.clear();
         } else if (!wifi_ssid_ok(ssid)) {
-            err += "wifi_ssid: 1 to 32 bytes\n";
+            add_error(err, "wifi_ssid: 1 to 32 bytes");
         } else if (open) {
             t.wifi_ssid = ssid;
             t.wifi_psk.clear();
             t.wifi_pass.clear();
         } else if (!pass.empty()) {
-            if (!wifi_pass_ok(pass)) err += "wifi_password: 8 to 63 characters (or a 64-digit hex key)\n";
+            if (!wifi_pass_ok(pass)) add_error(err, "wifi_password: 8 to 63 characters (or a 64-digit hex key)");
             else {
                 t.wifi_ssid = ssid;
                 t.wifi_psk = wpa_psk_hex(pass, ssid);
@@ -429,13 +409,16 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
         } else if (ssid == n.wifi_ssid && !n.wifi_psk.empty()) {
             t.wifi_ssid = ssid;            // the saved key stays
         } else {
-            err += "wifi_password: needed for a new network (or choose an open network)\n";
+            add_error(err, "wifi_password: needed for a new network (or choose an open network)");
         }
     }
-    if (err.empty() && t.connection == "wifi" && t.wifi_ssid.empty()) err += "connection: Wi-Fi needs a network\n";
-    if (err.empty() && want_static && t.address.empty()) err += "address: needed for a static address\n";
-    if (err.empty() && !t.address.empty() && t.gateway.empty()) err += "gateway: needed with a static address\n";
-    if (!err.empty()) { if (errors) *errors += err; return false; }
+    if (err.empty() && t.connection == "wifi" && t.wifi_ssid.empty()) add_error(err, "connection: Wi-Fi needs a network");
+    if (err.empty() && want_static && t.address.empty()) add_error(err, "address: needed for a static address");
+    if (err.empty() && !t.address.empty() && t.gateway.empty()) add_error(err, "gateway: needed with a static address");
+    if (!err.empty()) {
+        if (errors) add_error(*errors, err);
+        return false;
+    }
     n = t;
     return true;
 }
@@ -480,19 +463,9 @@ void network_load(NetworkSettings& n, const std::string& path) {
     }
 }
 
-std::string json_str(const std::string& s) {
-    std::string o = "\"";
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"': o += "\\\""; break;
-            case '\\': o += "\\\\"; break;
-            case '\n': o += "\\n"; break;
-            case '\r': o += "\\r"; break;
-            case '\t': o += "\\t"; break;
-            default:
-                if (c < 0x20) { char b[8]; std::snprintf(b, sizeof b, "\\u%04x", c); o += b; }
-                else o += static_cast<char>(c);
-        }
-    }
-    return o + "\"";
+
+std::string one_line(const std::string& errors) {
+    std::string o = errors;
+    for (size_t i = 0; (i = o.find('\n', i)) != std::string::npos;) o.replace(i, 1, "; ");
+    return o;
 }

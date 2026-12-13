@@ -107,7 +107,7 @@ public:
 private:
     struct Client;
     void accept_run();
-    void serve(std::shared_ptr<Client> c);
+    void serve(const std::shared_ptr<Client>& c);
     bool handshake(Client& c);
     bool handle(Client& c, unsigned type, const uint8_t* p, size_t len);
     void send(Client& c, unsigned type, const std::string& body);
@@ -115,7 +115,8 @@ private:
     void ask_time(Client& c, bool force);
     std::string state_msg(const Entity& e, const State& s, unsigned* type);
     bool key_set(const std::string& b64);
-    void key_load();
+    std::string key_read() const;
+    void key_apply(std::string& text);   // (mu_; wipes text)
 
     uint16_t port_;
     std::string key_path_;

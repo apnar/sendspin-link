@@ -1,5 +1,6 @@
 // sendspin-link: the player role's output straight to ALSA (alsa_output.h says why and how)
 #include "alsa_output.h"
+#include "util/log.h"
 
 #include "sendspin/client.h"
 
@@ -47,7 +48,7 @@ AlsaOutput::~AlsaOutput() { close(); }
 
 bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
     if ((bits != 16 && bits != 24 && bits != 32) || channels < 1 || channels > 2) {
-        std::fprintf(stderr, "output: %u ch %u-bit audio not handled\n", channels, bits);
+        LOGW("output", "%u ch %u-bit audio not handled", channels, bits);
         return false;
     }
     if (fd_ >= 0 && rate == rate_ && channels == channels_ && bits == bits_) return true;
@@ -71,7 +72,7 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
     if (!open_pcm()) return false;
     run_.store(true);
     thread_ = std::thread([this] { run(); });
-    std::fprintf(stderr, "output: ALSA card %d device %d, %u Hz %u-bit in, %u ch S24 out, %u ms x %u, latency %lld us\n",
+    LOGI("output", "ALSA card %d device %d, %u Hz %u-bit in, %u ch S24 out, %u ms x %u, latency %lld us",
                  CARD, DEVICE, rate, bits, OUT_CHANNELS, PERIOD_MS, PERIODS, static_cast<long long>(latency_us_));
     return true;
 }
@@ -80,7 +81,7 @@ bool AlsaOutput::open_pcm() {
     char path[48];
     std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dp", CARD, DEVICE);
     fd_ = ::open(path, O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) { std::fprintf(stderr, "output: %s: %s\n", path, std::strerror(errno)); return false; }
+    if (fd_ < 0) { LOGW("output", "%s: %s", path, sl::log::err().c_str()); return false; }
 
     snd_pcm_hw_params hw;
     hw_init(hw);
@@ -94,8 +95,8 @@ bool AlsaOutput::open_pcm() {
     set_int(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, period_);
     set_int(hw, SNDRV_PCM_HW_PARAM_PERIODS, PERIODS);
     if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hw)) {
-        std::fprintf(stderr, "output: %u Hz, %u ch S24, %u x %u frames refused: %s\n", rate_, OUT_CHANNELS, PERIODS,
-                     period_, std::strerror(errno));
+        LOGW("output", "%u Hz, %u ch S24, %u x %u frames refused: %s", rate_, OUT_CHANNELS, PERIODS,
+                     period_, sl::log::err().c_str());
         ::close(fd_); fd_ = -1;
         return false;
     }
@@ -109,7 +110,7 @@ bool AlsaOutput::open_pcm() {
     sw.boundary = period_ * PERIODS;
     while (sw.boundary * 2 <= 0x7fffffffu - period_ * PERIODS) sw.boundary *= 2;
     if (ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) || ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE)) {
-        std::fprintf(stderr, "output: sw params / prepare: %s\n", std::strerror(errno));
+        LOGW("output", "sw params / prepare: %s", sl::log::err().c_str());
         ::close(fd_); fd_ = -1;
         return false;
     }
@@ -168,18 +169,20 @@ void AlsaOutput::run() {
         x.frames = period_;
         if (ioctl(fd_, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &x)) {
             if (errno == EPIPE) {
-                if (++underruns <= 5 || underruns % 100 == 0) std::fprintf(stderr, "output: underrun %u\n", underruns);
+                ++underruns;
+                if (underruns <= 5 || underruns % 100 == 0) LOGW("output", "underrun %u", underruns);
                 ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE);
                 continue;
             }
             if (errno == EINTR) continue;
             // a lasting error would otherwise log every period: the first few, then every 500th (~5 s)
-            if (++write_errors <= 3 || write_errors % 500 == 0)
-                std::fprintf(stderr, "output: write: %s (%u)\n", std::strerror(errno), write_errors);
+            ++write_errors;
+            if (write_errors <= 3 || write_errors % 500 == 0)
+                LOGW("output", "write: %s (%u)", sl::log::err().c_str(), write_errors);
             std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
             continue;
         }
-        if (write_errors) { std::fprintf(stderr, "output: writing again after %u errors\n", write_errors); write_errors = 0; }
+        if (write_errors) { LOGW("output", "writing again after %u errors", write_errors); write_errors = 0; }
         if (frames && played_) {
             // The period's real frames come first, its silence after them: their last leaves when everything ALSA
             // holds now, less that silence, has gone out

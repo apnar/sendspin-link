@@ -90,8 +90,8 @@ from several projects. Each phase keeps behaviour identical and is tested before
 
 | Phase | Work | Status |
 |---|---|---|
-| 0 | Safety net: CI (host and Link builds, tests, fuzz smoke, clang-tidy, shellcheck, Python lint); snapshot tests of the Home Assistant entities and the status JSON; the DAC volume math as a tested pure function; clang-tidy clean again | open |
-| 1 | Shared helpers: one clock, one process runner (no shell), file helpers, text helpers (hex, base64, lower), a small JSON writer, network info (interface, MAC), a log helper with time, level and tag | open |
+| 0 | Safety net: CI (host and Link builds, tests, fuzz smoke, clang-tidy, shellcheck, Python lint); snapshot tests of the Home Assistant entities and the status JSON; the DAC volume math as a tested pure function; clang-tidy clean again | done (be5b00b; clang-tidy with phase 1) |
+| 1 | Shared helpers: one clock, one process runner (no shell), file helpers, text helpers (hex, base64, lower), a small JSON writer, network info (interface, MAC), a log helper with time, level and tag | done |
 | 5 | Borrowed code: THIRD-PARTY rows (Improv port, persistence provider, Bluetooth firmware), origin headers on ported files, the persistence provider out of sendspin-cpp's examples, sendspin-cpp pinned, upstream reports for the bugs worked around, kernel patch 7001 split, dev-only kernel tools apart | open |
 | 2 | Settings defined once: one table drives apply, save, the Home Assistant entities, state and commands; a test ties it to the settings page | open |
 | 3 | `main()` broken up: an `App` with `ha_bridge`, `web_handlers`, `net_control`, `system_info`, `setup_hooks`; the main loop's statics become members; a platform interface for most `SL_LINK_HW` blocks | open |

@@ -1,3 +1,4 @@
+#include "util/log.h"
 // sendspin-link: host (PC) stand-ins for the Link's audio classes, for protocol tests against a real server
 // from a Linux box.  Same interface as alsa_output.h / alsa_capture.h.  The output plays nothing: a thread
 // takes 10 ms of audio every 10 ms of steady clock and reports it played, so the library's sync runs as on a
@@ -35,7 +36,7 @@ public:
         { std::lock_guard<std::mutex> l(mu_); ring_.assign(rate / 2 * frame_bytes_, 0); fill_ = 0; }
         running_ = true;
         thr_ = std::thread([this] { run(); });
-        fprintf(stderr, "output (host): %u Hz, %u ch, %u bit, simulated\n", rate, channels, bits);
+        LOGI("host", "output: %u Hz, %u ch, %u bit, simulated", rate, channels, bits);
         return true;
     }
     size_t write(const uint8_t*, size_t len, uint32_t timeout_ms) {
@@ -47,8 +48,8 @@ public:
         return n;
     }
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
-    void set_volume(uint8_t v) { fprintf(stderr, "output (host): volume %u\n", v); }
-    void set_muted(bool m) { fprintf(stderr, "output (host): %s\n", m ? "muted" : "unmuted"); }
+    void set_volume(uint8_t v) { LOGI("host", "output: volume %u", v); }
+    void set_muted(bool m) { LOGI("host", "output: %s", m ? "muted" : "unmuted"); }
     void close() {
         if (!running_) return;
         running_ = false;
@@ -71,7 +72,7 @@ private:
                 uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
                 played_(frames, sendspin::SendspinClient::now_us() + latency_us_);
                 total += frames;
-                if (total - last_report >= rate_ * 10ULL) { fprintf(stderr, "output (host): %llu s played\n", (unsigned long long)(total / rate_)); last_report = total; }
+                if (total - last_report >= rate_ * 10ULL) { LOGI("host", "output: %llu s played", (unsigned long long)(total / rate_)); last_report = total; }
             }
         }
     }
@@ -94,7 +95,7 @@ public:
     bool start() {
         running_ = true;
         thr_ = std::thread([this] { run(); });
-        fprintf(stderr, "capture (host): %s\n", silent_ ? "silence" : "440 Hz tone at -20 dBFS");
+        LOGI("host", "capture: %s", silent_ ? "silence" : "440 Hz tone at -20 dBFS");
         return true;
     }
     void stop() { running_ = false; if (thr_.joinable()) thr_.join(); }

@@ -61,8 +61,6 @@ struct NetworkSettings {
 // WPA2's key from a passphrase (IEEE 802.11i: PBKDF2-HMAC-SHA1, the SSID as salt, 4096 rounds, 256 bits), as
 // wpa_passphrase makes it (WPA3 takes the passphrase itself, which is stored too)
 std::string wpa_psk_hex(const std::string& passphrase, const std::string& ssid);
-std::string hex_encode(const std::string& bytes);
-bool hex_decode(const std::string& hex, std::string* out);
 
 // KEY=value files.  Values may be "double-quoted" (no escapes inside); blank lines and # comments are skipped.
 std::map<std::string, std::string> conf_read(const std::string& path, bool* found = nullptr);
@@ -70,7 +68,8 @@ std::map<std::string, std::string> conf_read(const std::string& path, bool* foun
 bool conf_write(const std::string& path, const std::vector<std::pair<std::string, std::string>>& kv,
                 const char* header, unsigned mode);
 
-// Apply KEY=value pairs onto settings, checking each; errors (one line per bad key) are appended to *errors.
+// Apply KEY=value pairs onto settings, checking each; errors are appended to *errors.  Error lists (here and in
+// network_apply): one error a line, no line end after the last.
 // Unknown keys are errors.  Returns the keys that changed.
 std::vector<std::string> settings_apply(Settings& s, const std::map<std::string, std::string>& kv,
                                         std::string* errors);
@@ -84,5 +83,6 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
 std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSettings& n);
 void network_load(NetworkSettings& n, const std::string& path);
 
-// A JSON string literal, quoted and escaped
-std::string json_str(const std::string& s);
+
+// An error list on one line, for the log: "a; b"
+std::string one_line(const std::string& errors);
