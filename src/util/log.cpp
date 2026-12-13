@@ -19,8 +19,8 @@ std::atomic<int> g_level{INFO};
 void set_level(Level l) { g_level.store(l); }
 bool enabled(Level l) { return l <= g_level.load(); }
 
-void write(Level l, const char* tag, const char* fmt, ...) {
-    if (!enabled(l)) return;
+namespace {
+void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
     char line[1024];
     size_t n = 0;
     timespec ts{};
@@ -42,13 +42,10 @@ void write(Level l, const char* tag, const char* fmt, ...) {
     }
     static const char L[] = "EWID";
     n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, "%c %s: ", L[l & 3], tag));
-    if (n < sizeof line) {
-        va_list ap;
-        va_start(ap, fmt);
-        int m = std::vsnprintf(line + n, sizeof line - n, fmt, ap);
-        va_end(ap);
-        if (m > 0) n += static_cast<size_t>(m);
-    }
+    if (n > sizeof line - 1) n = sizeof line - 1;   // (a prefix that filled the line: room for the end)
+    // (clang-tidy 18's analyzer takes a va_list parameter for uninitialized; write() starts it.  Not so from 21 on)
+    const int m = std::vsnprintf(line + n, sizeof line - n, fmt, ap);   // NOLINT(clang-analyzer-valist.Uninitialized)
+    if (m > 0) n += static_cast<size_t>(m);
     if (n > sizeof line - 2) n = sizeof line - 2;   // cut long lines, keep the newline
     line[n++] = '\n';
     // one write: lines from several threads never interleave
@@ -60,6 +57,16 @@ void write(Level l, const char* tag, const char* fmt, ...) {
         }
         off += static_cast<size_t>(w);
     }
+}
+
+}  // namespace
+
+void write(Level l, const char* tag, const char* fmt, ...) {
+    if (!enabled(l)) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vwrite(l, tag, fmt, ap);
+    va_end(ap);
 }
 
 std::mutex& zone_mutex() {
