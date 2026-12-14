@@ -71,7 +71,9 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
 - **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
   scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
-  or a static address, gateway, DNS, time servers. See *Wi-Fi* below.
+  or a static address, gateway, DNS, time servers, and IPv6 (on by default: the router's prefixes by SLAAC beside
+  IPv4, announced over mDNS as AAAA records; the page, Home Assistant's API and the player answer on both; off: IPv4
+  only). The status shows the IPv6 addresses. See *Wi-Fi* below.
   Changes are tried first; see below.
 - **Setup from a phone** (Linux only): what the Bluetooth setup is doing, and whether the Link offers it at all
   ([setup-from-a-phone.md](setup-from-a-phone.md)).
@@ -215,6 +217,7 @@ GATEWAY=192.0.2.1
 DNS=192.0.2.1                 # default: the gateway
 NTP="pool.ntp.org"            # time servers
 CONNECTION=auto               # auto (default): Ethernet while its cable has link, else Wi-Fi; or ethernet, wifi
+IPV6=off                      # IPv4 only (default on: SLAAC addresses from the router's prefixes)
 WIFI_SSID=6d792d6e6574        # the Wi-Fi network's name, hex (any bytes, nothing to quote)
 WIFI_PSK=<64 hex digits>      # WPA2's key derived from the passphrase; empty: an open network
 WIFI_PASS=<hex>               # the passphrase, hex (WPA3/SAE needs it); without it WPA2 only
@@ -311,7 +314,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`, `caps.update`, `caps.version`), the update state (`update`) |
 | `GET /api/log` | the daemon's log, last 64 kB |
 | `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
-| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
+| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `ipv6` (`on`/`off`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
 | `POST /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
 | `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
 | `POST /api/network/confirm` | keeps the settings on trial |

@@ -269,6 +269,9 @@ bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>&
         } else if (k == "connection") {
             if (v != "auto" && v != "ethernet" && v != "wifi") add_error(err, "connection: auto, ethernet or wifi");
             else t.connection = v;
+        } else if (k == "ipv6") {
+            if (v != "on" && v != "off") add_error(err, "ipv6: on or off");
+            else t.ipv6 = v;
         } else if (k == "wifi_country") {
             std::string c;
             for (char ch : v) c += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -332,6 +335,7 @@ std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSett
     }
     kv.push_back({"NTP", n.ntp});
     if (n.connection != "auto") kv.push_back({"CONNECTION", n.connection});
+    if (n.ipv6 == "off") kv.push_back({"IPV6", "off"});
     if (!n.wifi_ssid.empty()) {
         kv.push_back({"WIFI_SSID", hex_encode(n.wifi_ssid)});
         kv.push_back({"WIFI_PSK", n.wifi_psk});
@@ -349,6 +353,7 @@ void network_load(NetworkSettings& n, const std::string& path) {
     if (auto it = kv.find("DNS"); it != kv.end()) n.dns = it->second;
     if (auto it = kv.find("NTP"); it != kv.end()) n.ntp = it->second;
     if (auto it = kv.find("CONNECTION"); it != kv.end() && (it->second == "ethernet" || it->second == "wifi")) n.connection = it->second;
+    if (auto it = kv.find("IPV6"); it != kv.end() && it->second == "off") n.ipv6 = "off";
     if (auto it = kv.find("WIFI_SSID"); it != kv.end()) {
         std::string ssid;
         if (hex_decode(it->second, &ssid) && wifi_ssid_ok(ssid)) n.wifi_ssid = ssid;

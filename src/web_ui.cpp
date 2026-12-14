@@ -2,6 +2,7 @@
 #include "web_ui.h"
 
 #include "util/log.h"
+#include "util/netinfo.h"
 
 #include "util/text.h"
 
@@ -98,18 +99,9 @@ WebUi::~WebUi() {
 }
 
 bool WebUi::start() {
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) { LOGW("web", "socket: %s", sl::log::err().c_str()); return false; }
-    int one = 1;
-    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    sockaddr_in sa{};
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(port_);
-    sa.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) || ::listen(listen_fd_, 8)) {
+    listen_fd_ = sl::net::listen_tcp(port_, 8);   // (IPv6 and IPv4)
+    if (listen_fd_ < 0) {
         LOGW("web", "port %u: %s", port_, sl::log::err().c_str());
-        ::close(listen_fd_);
-        listen_fd_ = -1;
         return false;
     }
     run_.store(true);
@@ -135,11 +127,7 @@ void WebUi::run() {
         socklen_t sl = sizeof sa;
         int fd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&sa), &sl, SOCK_CLOEXEC);
         if (fd < 0) continue;
-        char peer[INET6_ADDRSTRLEN] = "";
-        if (sa.ss_family == AF_INET)
-            inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&sa)->sin_addr, peer, sizeof peer);
-        else if (sa.ss_family == AF_INET6)
-            inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&sa)->sin6_addr, peer, sizeof peer);
+        const std::string peer = sl::net::peer_str(sa);
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         // a handler's exception (a bug) answers 500 and is logged, instead of ending the whole player

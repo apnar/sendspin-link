@@ -4,6 +4,7 @@
 // pairing token.  Compare against it for fixes made there.
 #include "esphome_api.h"
 #include "util/log.h"
+#include "util/netinfo.h"
 
 #include "util/clock.h"
 #include "util/fs.h"
@@ -207,18 +208,9 @@ void EsphomeApi::key_apply(std::string& text) {
 bool EsphomeApi::start() {
     std::string k = key_read();
     { std::lock_guard<std::mutex> l(mu_); key_apply(k); }
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (listen_fd_ < 0) { LOGW("esphome", "socket: %s", sl::log::err().c_str()); return false; }
-    int one = 1;
-    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    sockaddr_in sa{};
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(port_);
-    sa.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) || ::listen(listen_fd_, 4)) {
+    listen_fd_ = sl::net::listen_tcp(port_, 4);   // (IPv6 and IPv4)
+    if (listen_fd_ < 0) {
         LOGW("esphome", "port %u: %s", port_, sl::log::err().c_str());
-        ::close(listen_fd_);
-        listen_fd_ = -1;
         return false;
     }
     run_.store(true);

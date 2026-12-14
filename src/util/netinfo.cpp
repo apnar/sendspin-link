@@ -5,7 +5,9 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 
@@ -67,6 +69,39 @@ std::string lan_ipv4_str() {
     return inet_ntop(AF_INET, &ia, b, sizeof b) ? b : "";
 }
 
+std::vector<std::array<uint8_t, 16>> ipv6_addrs(const std::string& iface) {
+    std::vector<std::array<uint8_t, 16>> out;
+    std::string text;
+    if (iface.empty() || !fs::read_all("/proc/net/if_inet6", &text, 1 << 16)) return out;
+    size_t at = 0;
+    while (at < text.size() && out.size() < 4) {
+        size_t e = text.find('\n', at);
+        if (e == std::string::npos) e = text.size();
+        const std::string line = text.substr(at, e - at);
+        at = e + 1;
+        // "<32 hex> <ifindex> <prefix length> <scope> <flags> <name>", all hex but the name
+        char hex[33] = "", name[IF_NAMESIZE + 1] = "";
+        unsigned idx = 0, plen = 0, scope = 0, flags = 0;
+        if (std::sscanf(line.c_str(), "%32s %x %x %x %x %16s", hex, &idx, &plen, &scope, &flags, name) != 6) continue;
+        // (scope 0: global; IFA_F_TEMPORARY 0x01, DADFAILED 0x08, DEPRECATED 0x20, TENTATIVE 0x40)
+        if (iface != name || scope != 0 || (flags & (0x01 | 0x08 | 0x20 | 0x40)) || std::strlen(hex) != 32) continue;
+        std::array<uint8_t, 16> a{};
+        bool ok = true;
+        for (int i = 0; i < 16 && ok; i++) {
+            const int h = hex_digit(hex[2 * i]), l = hex_digit(hex[2 * i + 1]);
+            ok = h >= 0 && l >= 0;
+            a[i] = static_cast<uint8_t>(h << 4 | l);
+        }
+        if (ok) out.push_back(a);
+    }
+    return out;
+}
+
+std::string ipv6_str(const std::array<uint8_t, 16>& a) {
+    char b[INET6_ADDRSTRLEN] = "";
+    return inet_ntop(AF_INET6, a.data(), b, sizeof b) ? b : "";
+}
+
 bool lan_online() {
     ifaddrs* ifs = nullptr;
     if (getifaddrs(&ifs)) return false;
@@ -111,5 +146,44 @@ std::string device_mac() {
 }
 
 long uptime_s() { return static_cast<long>(fs::read_double("/proc/uptime", 0)); }
+
+int listen_tcp(uint16_t port, int backlog) {
+    int one = 1, zero = 0;
+    int fd = ::socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
+        sockaddr_in6 sa{};
+        sa.sin6_family = AF_INET6;
+        sa.sin6_port = htons(port);
+        sa.sin6_addr = in6addr_any;
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 && ::listen(fd, backlog) == 0) return fd;
+        ::close(fd);
+    }
+    fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(port);
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0 && ::listen(fd, backlog) == 0) return fd;
+    const int e = errno;
+    ::close(fd);
+    errno = e;
+    return -1;
+}
+
+std::string peer_str(const sockaddr_storage& sa) {
+    char b[INET6_ADDRSTRLEN] = "";
+    if (sa.ss_family == AF_INET) {
+        inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&sa)->sin_addr, b, sizeof b);
+    } else if (sa.ss_family == AF_INET6) {
+        const in6_addr& a = reinterpret_cast<const sockaddr_in6*>(&sa)->sin6_addr;
+        if (IN6_IS_ADDR_V4MAPPED(&a)) inet_ntop(AF_INET, a.s6_addr + 12, b, sizeof b);
+        else inet_ntop(AF_INET6, &a, b, sizeof b);
+    }
+    return b;
+}
 
 }  // namespace sl::net

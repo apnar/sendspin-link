@@ -105,6 +105,7 @@ struct NetworkSettings {
     std::string gateway, dns;
     std::string ntp = "pool.ntp.org";      // time servers, space-separated
     std::string connection = "auto";       // auto (Ethernet with a cable, else Wi-Fi) | ethernet | wifi
+    std::string ipv6 = "on";               // on: the router's prefixes (SLAAC) beside IPv4 | off: IPv4 only
     std::string wifi_ssid;                 // the network's name, as bytes (kept hex in the file)
     std::string wifi_psk;                  // WPA2's 256-bit key, 64 hex digits; empty: an open network
     std::string wifi_pass;                 // the passphrase (kept hex in the file): WPA3's SAE needs it; empty when
@@ -128,7 +129,7 @@ std::vector<std::pair<std::string, std::string>> settings_pairs(const Settings& 
 bool settings_load(Settings& s, const std::string& path);   // false only for a file that exists and is bad
 bool settings_save(const Settings& s, const std::string& path);
 
-// Form fields: hostname, mode (dhcp | static), address, gateway, dns, ntp, connection, wifi_ssid, wifi_password
+// Form fields: hostname, mode (dhcp | static), address, gateway, dns, ntp, connection, ipv6, wifi_ssid, wifi_password
 // (empty: the saved key, for the same network), wifi_open ("on": no password).  False with *errors on a bad one
 bool network_apply(NetworkSettings& n, const std::map<std::string, std::string>& kv, std::string* errors);
 std::vector<std::pair<std::string, std::string>> network_pairs(const NetworkSettings& n);

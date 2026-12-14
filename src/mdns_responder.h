@@ -12,6 +12,7 @@
 
 #include "util/waker.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -49,11 +50,13 @@ public:
     // public for the fuzz harness; set_address_for_test gives it the address it answers with.
     std::vector<uint8_t> reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast);
     void set_address_for_test(uint32_t addr) { addr_ = addr; }
+    void set_address6_for_test(std::vector<std::array<uint8_t, 16>> a) { addrs6_ = std::move(a); }
     // Another device claiming our host name or a service instance name, seen in the last 10 minutes ("" for none)
     std::string conflict() const;
 
 private:
-    enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM, K_NSEC };   // K_NSEC: the host has an A and no AAAA
+    // K_NSEC: the host's types (A, and AAAA when it has IPv6 addresses); K_AAAA: svc is the index in addrs6_
+    enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM, K_NSEC, K_AAAA };
     struct Rec { Kind kind; int svc; bool operator==(const Rec& o) const { return kind == o.kind && svc == o.svc; } };
     void run();
     // question: the query's question section as it came (a legacy unicast reply repeats it, RFC 6762 6.7)
@@ -70,6 +73,10 @@ private:
     std::atomic<int> cycle_req_{-1};
     int withdrawn_ = -1;            // run thread only: the service not announced nor answered for, -1 for none
     uint32_t addr_ = 0;             // our IPv4 (network order), 0 while none
+    // Our IPv6 addresses on the same interface (netinfo.h ipv6_addrs; run thread only).  Announced and answered over
+    // IPv4 mDNS: the records say where the host is, whichever transport carries them
+    std::vector<std::array<uint8_t, 16>> addrs6_;
+    void host_recs(std::vector<Rec>& v) const;   // the A and the AAAAs
     unsigned ifindex_ = 0;          // the interface it is on
     long carrier_changes_ = -1;     // its count of carrier changes: a cable moved with the address kept re-announces
     int fd_ = -1;

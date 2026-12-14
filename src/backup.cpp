@@ -91,6 +91,7 @@ std::map<std::string, std::string> backup_network_form(const std::map<std::strin
     }
     if (auto v = get("NTP")) f["ntp"] = *v;
     f["connection"] = get("CONNECTION") ? *get("CONNECTION") : "auto";
+    f["ipv6"] = get("IPV6") && *get("IPV6") == "off" ? "off" : "on";
     if (auto v = get("WIFI_COUNTRY")) f["wifi_country"] = *v;
 
     const std::string* hex = get("WIFI_SSID");

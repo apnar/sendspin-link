@@ -54,6 +54,15 @@ def main():
     check(req("GET", "/api/status")[0] == 200, "status with the device's address as Host")
     check(req("GET", "/api/status", host="evil.example")[0] == 421, "a foreign Host name: 421 (DNS rebinding)")
     check(req("GET", "/api/status", host="localhost:%d" % WEB)[0] == 200, "localhost with a port: accepted")
+    # IPv6: the page answers on ::1 too (one socket for both), an IPv6 literal as Host taken
+    try:
+        c = http.client.HTTPConnection("::1", WEB, timeout=10)
+        c.request("GET", "/api/status", headers={"Host": "[::1]:%d" % WEB})
+        s6 = c.getresponse().status
+        c.close()
+    except OSError as e:
+        s6 = str(e)
+    check(s6 == 200, "IPv6: status on [::1] (%s)" % s6)
 
     # the header on changes, the backup and the diagnostics
     check(req("POST", "/api/settings", "knob_step=3")[0] == 403, "POST without the header: 403")

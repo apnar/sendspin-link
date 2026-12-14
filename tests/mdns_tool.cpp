@@ -1,6 +1,8 @@
 // The mDNS responder (src/mdns_responder.cpp) as a filter, for tests/mdns_interop_test.py: each input line
 // "<from port 5353: 0 or 1> <query in hex>" gets "<unicast: 0 or 1> <reply in hex>" (an empty reply: "- -").
-// The service is the Link's: "Echo Link" on echo-link.local, port 8928, at 127.0.0.1
+// The service is the Link's: "Echo Link" on echo-link.local, port 8928, at 127.0.0.1; with an argument, also at
+// that IPv6 address (32 hex digits)
+#include <array>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -8,9 +10,14 @@
 
 #include "mdns_responder.h"
 
-int main() {
+int main(int argc, char** argv) {
     MdnsResponder m("Echo Link", "echo-link", 8928, "/sendspin");
     m.set_address_for_test(0x0100007f);
+    if (argc > 1 && std::string(argv[1]).size() == 32) {
+        std::array<uint8_t, 16> a{};
+        for (size_t i = 0; i < 16; i++) a[i] = static_cast<uint8_t>(std::stoi(std::string(argv[1]).substr(2 * i, 2), nullptr, 16));
+        m.set_address6_for_test({a});
+    }
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.size() < 3) continue;

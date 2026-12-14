@@ -278,6 +278,10 @@ a { color:var(--accent); }
       <div class="row"><label for="dns">DNS server</label>
         <div><input type="text" id="dns" name="dns" placeholder="the gateway"></div></div>
     </div>
+    <div class="row"><label for="ipv6">IPv6</label>
+      <div><select id="ipv6" name="ipv6"><option value="on">On</option><option value="off">Off (IPv4 only)</option></select>
+      <div class="help">On: addresses from the router's IPv6 prefixes beside IPv4, announced over mDNS; the page,
+      Home Assistant's API and the player answer on both.</div></div></div>
     <div class="row"><label for="ntp">Time servers</label>
       <div><input type="text" id="ntp" name="ntp">
       <div class="help">Separated by spaces. Used while Home Assistant does not keep the clock (see Time).</div></div></div>
@@ -553,6 +557,7 @@ async function loadStatus() {
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
     "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_security ? " \u00b7 " + esc(d.wifi_security) : "") +
     (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
+  if (d.ip6 && d.ip6.length) h += stat("IPv6", d.ip6.map(esc).join("<br>"));
   h += stat("Sync delay", d.delay_ms + " ms");
   if (caps.hw) {
     const glitches = (n, what) => n + " " + what + (n === 1 ? "" : "s");

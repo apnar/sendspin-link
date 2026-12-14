@@ -176,6 +176,11 @@ std::string App::status_json() {
         .add("headphones", st.headphones).add("no_pcm", st.no_pcm).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
         .add("iface", st.iface).add("underruns", st.underruns).add("out_stalls", st.out_stalls)
         .add("overruns", st.overruns).add("in_stalls", st.in_stalls).add("last_restart", start_reason_);
+    {   // the IPv6 addresses of the interface in use (none with IPv6 off)
+        std::string list;
+        for (const auto& a6 : sl::net::ipv6_addrs(st.iface)) list += (list.empty() ? "" : ",") + sl::json_str(sl::net::ipv6_str(a6));
+        j.raw("ip6", "[" + list + "]");
+    }
     clock_.json(j);
     if (std::string sys = ON_LINK ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);

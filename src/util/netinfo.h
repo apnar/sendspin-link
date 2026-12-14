@@ -2,8 +2,12 @@
 // to announce, whether there is a network at all, the Ethernet MAC, the uptime
 #pragma once
 
+#include <sys/socket.h>
+
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace sl::net {
 
@@ -18,6 +22,11 @@ std::string linknet_iface();
 uint32_t lan_ipv4(unsigned* ifindex = nullptr, std::string* name = nullptr);
 std::string lan_ipv4_str();
 
+// An interface's IPv6 addresses to announce and show: global scope (public and ULA), not temporary (privacy),
+// deprecated, tentative or failed duplicate detection; at most four, from /proc/net/if_inet6
+std::vector<std::array<uint8_t, 16>> ipv6_addrs(const std::string& iface);
+std::string ipv6_str(const std::array<uint8_t, 16>& a);
+
 // A network to be on (for the setup from a phone): an IPv4 address on Ethernet or Wi-Fi whose link has a carrier
 bool lan_online();
 
@@ -28,5 +37,11 @@ bool mac(const std::string& iface, uint8_t out[6]);
 std::string device_mac();
 
 long uptime_s();
+
+// A listening TCP socket on every address of the port: IPv6 and IPv4 on one socket (IPV6_V6ONLY off), else IPv4
+// alone where the system has no IPv6.  -1 and errno on failure
+int listen_tcp(uint16_t port, int backlog);
+// A peer's address as text: an IPv4 client of the dual-stack socket as plain IPv4 (not ::ffff:a.b.c.d)
+std::string peer_str(const sockaddr_storage& sa);
 
 }  // namespace sl::net

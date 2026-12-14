@@ -186,11 +186,17 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
                 put_name(b, host); put16(b, T_A); put16(b, cls); put32(b, ttl);
                 put16(b, 4); { const uint8_t* a = reinterpret_cast<const uint8_t*>(&addr_); b.insert(b.end(), a, a + 4); }
                 break;
-            case K_NSEC: {   // RFC 6762 6.1: the host's only record is an A (bitmap window 0: type 1)
+            case K_AAAA:
+                if (r.svc < 0 || r.svc >= static_cast<int>(addrs6_.size())) break;
+                put_name(b, host); put16(b, T_AAAA); put16(b, cls); put32(b, ttl);
+                put16(b, 16); b.insert(b.end(), addrs6_[r.svc].begin(), addrs6_[r.svc].end());
+                break;
+            case K_NSEC: {   // RFC 6762 6.1: the host's types, A and maybe AAAA (bitmap window 0: types 1 and 28)
                 put_name(b, host); put16(b, T_NSEC); put16(b, cls); put32(b, ttl);
                 std::vector<uint8_t> d;
                 put_name(d, host);
-                d.push_back(0); d.push_back(1); d.push_back(0x40);
+                if (addrs6_.empty()) { d.push_back(0); d.push_back(1); d.push_back(0x40); }
+                else { d.push_back(0); d.push_back(4); d.push_back(0x40); d.push_back(0); d.push_back(0); d.push_back(0x08); }
                 put16(b, static_cast<uint16_t>(d.size()));
                 b.insert(b.end(), d.begin(), d.end());
                 break;
@@ -215,11 +221,18 @@ void MdnsResponder::send(const std::vector<uint8_t>& p, const void* to, unsigned
         LOGW("mdns", "send: %s (%u)", sl::log::err().c_str(), errors);
 }
 
+void MdnsResponder::host_recs(std::vector<Rec>& v) const {
+    v.push_back({K_A, -1});
+    for (int i = 0; i < static_cast<int>(addrs6_.size()); i++) v.push_back({K_AAAA, i});
+}
+
 void MdnsResponder::announce(uint32_t ttl) {
     if (!addr_) return;
+    std::vector<Rec> host;
+    host_recs(host);
     std::lock_guard<std::mutex> l(mu_);
     for (int i = 0; i < static_cast<int>(services_.size()); i++)     // one packet a service: well under 1500 bytes
-        if (i != withdrawn_) send(packet({{K_PTR, i}, {K_SRV, i}, {K_TXT, i}, {K_ENUM, i}}, {{K_A, -1}}, ttl), nullptr, 0);
+        if (i != withdrawn_) send(packet({{K_PTR, i}, {K_SRV, i}, {K_TXT, i}, {K_ENUM, i}}, host, ttl), nullptr, 0);
 }
 
 void MdnsResponder::run() {
@@ -286,6 +299,16 @@ void MdnsResponder::run() {
                         next_announce = now;
                     }
                 } else addr_ = 0;
+            }
+            // the IPv6 addresses of the same interface: a change (a new prefix, IPv6 turned on or off) announced
+            char ifn[IF_NAMESIZE] = "";
+            auto v6 = addr_ && if_indextoname(ifindex_, ifn) ? sl::net::ipv6_addrs(ifn) : decltype(addrs6_){};
+            if (v6 != addrs6_) {
+                addrs6_ = std::move(v6);
+                std::string list;
+                for (const auto& x : addrs6_) list += " " + sl::net::ipv6_str(x);
+                LOGI("mdns", "IPv6:%s", list.empty() ? " none" : list.c_str());
+                if (addr_) { announces_left = 2; next_announce = now; }
             }
         }
         if (int c = cycle_req_.exchange(-1); c >= 0 && addr_ && withdrawn_ < 0) {
@@ -356,7 +379,10 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
         if (qclass & 0x8000) unicast = true;      // QU
         bool any = type == T_ANY;
         if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
-        if (name == host && type == T_AAAA) want(answers, {K_NSEC, -1});   // none: said at once, no wait for it
+        if (name == host && (type == T_AAAA || any)) {
+            for (int i = 0; i < static_cast<int>(addrs6_.size()); i++) want(answers, {K_AAAA, i});
+            if (addrs6_.empty() && !any) want(answers, {K_NSEC, -1});   // none: said at once, no wait for it
+        }
         for (int i = 0; i < static_cast<int>(services_.size()); i++) {
             if (i == withdrawn_) continue;
             std::string st = sl::lower(services_[i].type) + ".local", inst = sl::lower(inst_label(services_[i].instance)) + "." + st;
@@ -368,9 +394,11 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
     }
     if (answers.empty()) return {};
     for (auto& r : std::vector<Rec>(answers)) {
-        if (r.kind == K_PTR) { want(extra, {K_SRV, r.svc}); want(extra, {K_TXT, r.svc}); want(extra, {K_A, -1}); }
-        if (r.kind == K_SRV) want(extra, {K_A, -1});
-        if (r.kind == K_A) want(extra, {K_NSEC, -1});
+        std::vector<Rec> host_rr;
+        host_recs(host_rr);
+        if (r.kind == K_PTR) { want(extra, {K_SRV, r.svc}); want(extra, {K_TXT, r.svc}); for (auto& h : host_rr) want(extra, h); }
+        if (r.kind == K_SRV) for (auto& h : host_rr) want(extra, h);
+        if (r.kind == K_A || r.kind == K_AAAA) { for (auto& h : host_rr) want(extra, h); want(extra, {K_NSEC, -1}); }
     }
     std::vector<Rec> add;
     for (auto& r : extra) { bool dup = false; for (auto& a : answers) dup |= a == r; if (!dup) add.push_back(r); }

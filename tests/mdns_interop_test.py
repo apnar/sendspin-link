@@ -20,7 +20,12 @@ def check(cond, what):
         fails += 1
 
 
-p = subprocess.Popen([TOOL], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def start(*args):
+    global p
+    p = subprocess.Popen([TOOL, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+
+start()
 
 
 def ask(name, qtype, mdns_port=True, unicast=False, qid=0):
@@ -92,6 +97,25 @@ check(rs and all(r.ttl <= 10 for r in rs), "legacy: TTL 10 s at most")
 uni, m = ask("other-host.local.", const._TYPE_A)
 check(m is None, "someone else's name: no answer")
 
+p.stdin.close()
+p.wait(timeout=5)
+
+# with an IPv6 address (a documentation prefix): AAAA beside the A everywhere, and NSEC naming both
+V6 = bytes.fromhex("20010db8000000000000000000000001")
+start(V6.hex())
+uni, m = ask(HOST, const._TYPE_AAAA)
+rs = recs(m)
+check(any(r.type == const._TYPE_AAAA and r.address == V6 for r in rs), "IPv6: the AAAA answered")
+uni, m = ask(HOST, const._TYPE_A)
+rs = recs(m)
+nsec = [r for r in rs if r.type == const._TYPE_NSEC]
+check(any(r.type == const._TYPE_AAAA for r in rs), "IPv6: an A lookup carries the AAAA too")
+check(len(nsec) == 1 and set(nsec[0].rdtypes) == {const._TYPE_A, const._TYPE_AAAA}, "IPv6: NSEC names A and AAAA")
+uni, m = ask(SVC, const._TYPE_PTR)
+check(any(r.type == const._TYPE_AAAA for r in recs(m)), "IPv6: browsing gets the AAAA beside SRV and A")
+uni, m = ask(HOST, const._TYPE_ANY)
+types = [r.type for r in recs(m)]
+check(const._TYPE_A in types and const._TYPE_AAAA in types, "IPv6: ANY for the host: A and AAAA")
 p.stdin.close()
 p.wait(timeout=5)
 print("all passed" if not fails else "%d failed" % fails)

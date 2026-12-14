@@ -30,6 +30,7 @@
 #                                                             active interface's, Ethernet's or Wi-Fi's
 #   NTP="pool.ntp.org"                                        time servers
 #   CONNECTION=auto|ethernet|wifi                             auto (default): Ethernet with a cable, else Wi-Fi
+#   IPV6=on|off                                               on (default): the router's IPv6 prefixes (SLAAC)
 #   WIFI_SSID=<hex>                                           the network's name, hex (any bytes, nothing to quote)
 #   WIFI_PSK=<64 hex>                                         WPA2's key (PBKDF2 of the passphrase); empty: open
 #   WIFI_PASS=<hex>                                           the passphrase itself, hex: WPA3 (SAE) needs it; without
@@ -73,7 +74,7 @@ default_host() {
 }
 
 load() {
-    HOSTNAME=$(default_host) NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
+    HOSTNAME=$(default_host) NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto IPV6=on WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
     # shellcheck source=/dev/null  # (the settings, KEY=value)
     [ -f $C ] && . $C
 }
@@ -272,8 +273,11 @@ up() {
     wpa_stop
     for i in eth0 wlan0; do
         [ -e $R/sys/class/net/$i ] || continue
-        ip addr flush dev $i
-        ip route flush dev $i 2>/dev/null
+        # IPv4 only: IPv6's link-local address (which neighbour discovery and the router's adverts need) and the
+        # router's prefixes stay as the kernel keeps them
+        ip -4 addr flush dev $i
+        ip -4 route flush dev $i 2>/dev/null
+        ipv6_set $i
     done
     if [ "$IF" = wlan0 ]; then
         ip link set wlan0 up
@@ -310,6 +314,17 @@ ntp_start() {
 # One change at a time (a trial, the watcher, a test).  Every daemon up() starts closes fd 9 (9>&-): one that kept
 # it would hold the lock for as long as it runs, and every later change would wait for ever
 locked_up() { ( flock 9; up ) 9> $LOCK; }
+
+# IPv6 on an interface as the settings say: on (the default) takes the router's prefixes by SLAAC beside IPv4; off
+# turns IPv6 off there.  On, an interface without its link-local address (an older link-net flushed it with the
+# IPv4 ones) gets it back: IPv6 off and on again makes the kernel set it up anew
+ipv6_set() {
+    f=$R/proc/sys/net/ipv6/conf/$1/disable_ipv6
+    [ -w $f ] || return 0
+    if [ "$IPV6" = off ]; then echo 1 > $f; return 0; fi
+    if [ "$(cat $f)" = 0 ] && [ -z "$(ip -6 addr show dev $1 scope link 2>/dev/null)" ]; then echo 1 > $f; fi
+    echo 0 > $f
+}
 
 # The network check (watch, every 30 s): the interface in use still hears anything.  On 2026-12-14 the Link's
 # Ethernet went silent with its link up and the player running (the switch aged it out 11 min later) and stayed so

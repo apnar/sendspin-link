@@ -138,7 +138,7 @@ std::string NetControl::settings_json() const {
     NetworkSettings n = load();
     return sl::Json().add("hostname", n.hostname).add("mode", n.address.empty() ? "dhcp" : "static")
         .add("address", n.address).add("gateway", n.gateway).add("dns", n.dns).add("ntp", n.ntp)
-        .add("connection", n.connection).add("wifi_ssid", n.wifi_ssid).add("wifi_saved", !n.wifi_ssid.empty())
+        .add("connection", n.connection).add("ipv6", n.ipv6).add("wifi_ssid", n.wifi_ssid).add("wifi_saved", !n.wifi_ssid.empty())
         .add("wifi_open", !n.wifi_ssid.empty() && n.wifi_psk.empty()).add("wifi_wpa3", !n.wifi_pass.empty())
         .add("wifi_country", n.wifi_country).str();
 }

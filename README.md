@@ -42,7 +42,7 @@ written down in [`docs/`](docs/).
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
 | Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, Wi-Fi, Bluetooth LE, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
-| Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
+| Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static, IPv6 by SLAAC beside IPv4), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
 | Reboots | **work**: a software reboot restarts through kexec into the image in `swdl` (with that image's kernel arguments), back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |

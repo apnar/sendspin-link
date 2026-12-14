@@ -225,6 +225,18 @@ netwatch 2
 if grep -q arping "$R/calls" 2> /dev/null || saved; then r=1; else r=0; fi
 check $r "netcheck: no carrier: no check"
 
+# IPv6: only IPv4 addresses are flushed; IPV6=off turns it off on the interfaces, on (the default) turns it on
+fresh
+mkdir -p "$R/proc/sys/net/ipv6/conf/eth0" "$R/proc/sys/net/ipv6/conf/wlan0"
+echo 0 > "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6"; echo 0 > "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\nIPV6=off\n' > "$R/data/sendspin-linux/network.conf"
+"$LN" up > /dev/null 2>&1
+check "$(grep -q 'ip -4 addr flush dev eth0' "$R/calls" && ! grep -q 'ip addr flush' "$R/calls"; echo $?)" "IPv6: only IPv4 flushed"
+check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 1)" "IPv6 off: disabled on eth0"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+"$LN" up > /dev/null 2>&1
+check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 0)" "IPv6 on (the default): enabled again"
+
 # The default host name: echo-link- and the MAC's last three bytes
 fresh
 rm "$R/data/sendspin-linux/network.conf"

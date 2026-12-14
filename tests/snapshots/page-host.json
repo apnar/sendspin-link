@@ -20,6 +20,7 @@
   "in_stalls": "number",
   "input": "string",
   "ip": "string",
+  "ip6": [],
   "last_restart": "string",
   "level": "number",
   "muted": "bool",
