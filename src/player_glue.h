@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "sendspin/client.h"
+#include "sendspin/color_role.h"
 #include "sendspin/controller_role.h"
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
@@ -184,6 +185,17 @@ struct Visual : sendspin::VisualizerRoleListener {
     void on_visualizer_stream_started(const sendspin::VisualizerStream&) override { streaming.store(true); }
     void on_visualizer_stream_end() override { streaming.store(false); }
     void on_visualizer_stream_clear() override { streaming.store(false); }
+};
+
+// The colour role: the server's palette for what plays (from its artwork), the dominant colour else the accent, as
+// 0xRRGGBB (-1: none).  Callbacks on the main loop
+struct Colour : sendspin::ColorRoleListener {
+    std::atomic<int32_t> rgb{-1};
+    void on_color(const sendspin::ServerColorStateObject& c) override {
+        const auto& pick = c.primary ? c.primary : c.accent;
+        rgb.store(pick ? static_cast<int32_t>((*pick)[0] << 16 | (*pick)[1] << 8 | (*pick)[2]) : -1);
+    }
+    void on_color_clear() override { rgb.store(-1); }
 };
 
 template <typename Capture>

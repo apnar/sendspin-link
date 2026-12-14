@@ -38,6 +38,8 @@ public:
     // The status light: the button dim green while idle (and under the volume bar) when it is on and all is well
     void set_status_light(bool on);
     void set_status_ok(bool ok);
+    // The music's colour for the button while it plays (0xRRGGBB, or -1: none): shown instead of the green, as dim
+    void set_status_music(int32_t rgb);
 
 private:
     void play(LedAnim a);
@@ -50,6 +52,7 @@ private:
     LedInputs in_;
     bool show_volume_ = true;
     bool status_on_ = false, status_ok_ = false;
+    int32_t music_rgb_ = -1;
     int pct_ = 40;
     uint8_t last_[13] = {};
     bool last_valid_ = false;

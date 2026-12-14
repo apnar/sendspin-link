@@ -109,6 +109,9 @@ std::vector<SettingDef> make() {
     add({.key = "status_light", .type = D::BOOL, .flag = &S::status_light,
          .ha = {.key = HK_STATUS_LIGHT, .object_id = "status_light", .name = "Status light", .icon = "mdi:led-on",
                 .hw = true}});
+    add({.key = "button_color", .type = D::BOOL, .flag = &S::button_color,
+         .ha = {.key = HK_BUTTON_COLOR, .object_id = "button_in_the_music_s_colour", .name = "Button in the music's colour",
+                .icon = "mdi:palette", .hw = true}});
     add({.key = "syslog", .type = D::HOST, .str = &S::syslog, .hi = 100});
     add({.key = "time_source", .type = D::CHOICE, .str = &S::time_source,
          .choices = {{"auto", "Automatic"}, {"ntp", "NTP"}, {"ha", "Home Assistant"}}});

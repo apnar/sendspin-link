@@ -93,6 +93,7 @@ public:
     void set_led_volume(bool on) { leds_.set_show_volume(on); }
     void set_status_light(bool on) { leds_.set_status_light(on); }
     void leds_status_ok(bool ok) { leds_.set_status_ok(ok); }
+    void leds_status_music(int32_t rgb) { leds_.set_status_music(rgb); }
     bool start_controls() { return controls_.start(); }
     int take_knob() { return controls_.take_knob(); }
     int take_presses() { return controls_.take_presses(); }

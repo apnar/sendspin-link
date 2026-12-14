@@ -191,6 +191,8 @@ private:
     Controller controller_listener_;
     ClientEvents client_events_;
     Visual visual_;
+    Colour colour_;                                 // the music's colour (button_color)
+    std::atomic<bool> button_color_{false};         // the setting, as applied
     bool visual_on_ = false, visual_beat_ = false;   // the visualizer role added, and its mode (the setting, at start)
     void visual_tick();
     int presses_ = 0;                        // presses in a row, not acted on yet (two: next, three: previous)

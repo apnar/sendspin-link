@@ -20,6 +20,9 @@
   "in_stalls": "number",
   "input": "string",
   "ip": "string",
+  "ip6": [
+   "string"
+  ],
   "last_restart": "string",
   "level": "number",
   "muted": "bool",
@@ -74,6 +77,7 @@
    "balance",
    "bass",
    "button",
+   "button_color",
    "digital_out",
    "hp_mutes_rca",
    "improv",
@@ -113,6 +117,7 @@
    "dns",
    "gateway",
    "hostname",
+   "ipv6",
    "mode",
    "ntp",
    "wifi_country",

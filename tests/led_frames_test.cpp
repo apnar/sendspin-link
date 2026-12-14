@@ -38,11 +38,11 @@ int main() {
     check(whites(b) == 10, "volume 100: the whole ring");
     check(led_frame(LedAnim::VOLUME, 2000, in, b) == LedNext::OFF, "the volume shows for 2 s");
     check(b[LED_GREEN] == 0, "the status light off: no green under the bar");
-    in.status_green = 0x19;
+    in.status[1] = 0x19;
     led_frame(LedAnim::VOLUME, 0, in, b);
     check(whites(b) == 10 && b[LED_GREEN] == 0x19 && !b[LED_BLUE] && !b[LED_RED],
           "the status light on: the button dim green under the volume bar");
-    in.status_green = 0;
+    in.status[1] = 0;
 
     // Starting up: "ready" fills, flashes, fades in 1.3 s, then the volume (or "connected" if it came meanwhile)
     check(led_frame(LedAnim::READY, 600, in, b) == LedNext::DRAW && whites(b) == 10 && b[LED_BLUE] && b[LED_GREEN],
@@ -103,10 +103,10 @@ int main() {
     uint8_t lo = b[LED_WHITE];
     led_frame(LedAnim::REST, 1500, in, b);
     check(whites(b) == 10 && b[LED_WHITE] > lo && b[LED_WHITE] == b[LED_WHITE + 9], "muted: the whole ring breathes together");
-    in.status_green = 0x19;
+    in.status[1] = 0x19;
     led_frame(LedAnim::REST, 0, in, b);
     check(b[LED_GREEN] == 0x19, "muted with the status light: the button stays dim green");
-    in.status_green = 0;
+    in.status[1] = 0;
     in.muted = false;
     check(!led_resting(in), "nothing to show: no resting state");
     check(led_frame(LedAnim::AUTHORIZED, 0, in, b) == LedNext::DRAW && b[LED_GREEN] == 0xff && whites(b) == 0 &&
@@ -118,17 +118,20 @@ int main() {
           "identify: a white button and a spinning light for 3 s");
 
     // The visualizer: a softer bar for the loudness; the whole ring on a beat, fading in 200 ms
-    led_visual(false, 32768, -1, false, 0, b);
+    const uint8_t none[3] = {0, 0, 0}, green[3] = {0, 0x19, 0}, music[3] = {0x19, 0x08, 0x02};
+    led_visual(false, 32768, -1, false, none, b);
     check(whites(b) == 5 && b[LED_WHITE + RING[0]] == 0x60 && b[LED_WHITE + RING[5]] == 0, "level: half the loudness, half the ring");
-    led_visual(false, 0, -1, false, 0x19, b);
+    led_visual(false, 0, -1, false, green, b);
     check(whites(b) == 0 && b[LED_GREEN] == 0x19, "level: silence dark, the status light kept");
-    led_visual(true, 0, 0, false, 0, b);
+    led_visual(false, 0, -1, false, music, b);
+    check(b[LED_RED] == 0x19 && b[LED_GREEN] == 0x08 && b[LED_BLUE] == 0x02, "level: the music's colour on the button");
+    led_visual(true, 0, 0, false, none, b);
     uint8_t beat0 = b[LED_WHITE];
-    led_visual(true, 0, 150, false, 0, b);
+    led_visual(true, 0, 150, false, none, b);
     check(whites(b) == 10 && beat0 == 0x50 && b[LED_WHITE] < beat0, "beat: the whole ring, fading");
-    led_visual(true, 0, 0, true, 0, b);
+    led_visual(true, 0, 0, true, none, b);
     check(b[LED_WHITE] == 0x90, "a downbeat brighter");
-    led_visual(true, 0, 250, false, 0, b);
+    led_visual(true, 0, 250, false, none, b);
     check(whites(b) == 0, "beat: dark again after 200 ms");
 
     // The button

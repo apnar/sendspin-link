@@ -71,6 +71,7 @@ from either side shows on the other at once.
 | Light brightness | number 0-100 % | `led_brightness` |
 | Show volume on the ring | switch | `led_volume` |
 | Status light | switch | `status_light` |
+| Button in the music's colour | switch | `button_color` |
 | Restart | button | restarts the player |
 | Reboot | button | reboots the Link (back into sendspin-link through kexec) |
 | Test tone | button | left, right, then 50 Hz for the sub, while nothing plays |

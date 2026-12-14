@@ -46,10 +46,30 @@ void LinkLeds::set_status_ok(bool ok) {
     update_status();
 }
 
+void LinkLeds::set_status_music(int32_t rgb) {
+    if (rgb == music_rgb_) return;
+    music_rgb_ = rgb;
+    update_status();
+}
+
+// The level both kinds share: about 0x19 of 255 at the default 40 % brightness.  The music's colour is scaled so its
+// strongest channel has that level (the hue kept, as dim as the green); a colour with nothing in it shows nothing
 void LinkLeds::update_status() {
-    int g = status_on_ && status_ok_ && pct_ > 0 ? std::max(4, 0x40 * pct_ / 100) : 0;
-    if (g == in_.status_green) return;
-    in_.status_green = static_cast<uint8_t>(g);
+    const int level = pct_ > 0 ? std::max(4, 0x40 * pct_ / 100) : 0;
+    uint8_t c[3] = {0, 0, 0};
+    if (music_rgb_ >= 0 && level) {
+        const int r = music_rgb_ >> 16 & 0xff, g = music_rgb_ >> 8 & 0xff, b = music_rgb_ & 0xff;
+        const int top = std::max({r, g, b});
+        if (top > 0) {
+            c[0] = static_cast<uint8_t>(r * level / top);
+            c[1] = static_cast<uint8_t>(g * level / top);
+            c[2] = static_cast<uint8_t>(b * level / top);
+        }
+    } else if (status_on_ && status_ok_) {
+        c[1] = static_cast<uint8_t>(level);
+    }
+    if (std::memcmp(c, in_.status, 3) == 0) return;
+    std::memcpy(in_.status, c, 3);
     if (anim_ == LedAnim::NONE) off();          // idle: shown (or taken away) now; an animation ends on it
     else if (anim_ == LedAnim::VOLUME) last_valid_ = false;
 }
@@ -133,7 +153,7 @@ void LinkLeds::visual(bool beat_mode, uint16_t loudness, long since_beat_ms, boo
     anim_ = LedAnim::VISUAL;
     last_frame_ = now;
     uint8_t b[13];
-    led_visual(beat_mode, loudness, since_beat_ms, downbeat, in_.status_green, b);
+    led_visual(beat_mode, loudness, since_beat_ms, downbeat, in_.status, b);
     if (last_valid_ && std::memcmp(b, last_, sizeof b) == 0) return;
     std::memcpy(last_, b, sizeof b);
     last_valid_ = true;
@@ -177,8 +197,8 @@ void LinkLeds::off() {
     anim_ = LedAnim::NONE;
     std::memset(last_, 0, sizeof last_);
     last_valid_ = true;
-    if (in_.status_green) {                 // the status light: the button dim green, the ring dark
-        last_[LED_GREEN] = in_.status_green;
+    if (in_.status[0] || in_.status[1] || in_.status[2]) {   // the status light: the button dim, the ring dark
+        led_status(in_.status, last_);
         write(last_, 13);
         return;
     }

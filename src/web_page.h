@@ -234,6 +234,10 @@ a { color:var(--accent); }
     <div class="row"><label for="status_light">Status light</label>
       <div><select id="status_light" name="status_light"><option value="off">Off (the button dark when idle)</option><option value="on">On: the button dim green while all is well</option></select>
       <div class="help">All is well: Music Assistant connected and its clock synced. The other lights still show over it.</div></div></div>
+    <div class="row"><label for="button_color">Button colour</label>
+      <div><select id="button_color" name="button_color"><option value="off">Off</option><option value="on">The music's colour while it plays</option></select>
+      <div class="help">The dominant colour of what plays, from its cover art (Music Assistant's colour role), as dim as
+      the status light; when nothing plays, the status light (or dark) again.</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>

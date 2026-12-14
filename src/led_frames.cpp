@@ -20,7 +20,7 @@ void led_volume_bar(uint8_t volume, uint8_t b[13]) {
     if (volume == 0) b[LED_WHITE + RING[0]] = 0x10;    // a glimmer at 7 o'clock: at zero, not off
 }
 
-void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, uint8_t status_green, uint8_t b[13]) {
+void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, const uint8_t status[3], uint8_t b[13]) {
     std::memset(b, 0, 13);
     if (beat_mode) {
         if (since_beat_ms >= 0 && since_beat_ms < 200) {
@@ -35,7 +35,7 @@ void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool down
             b[LED_WHITE + RING[i]] = part >= 1 ? 0x60 : part > 0 ? static_cast<uint8_t>(part * 0x60) : 0;
         }
     }
-    b[LED_GREEN] = status_green;
+    led_status(status, b);
 }
 
 LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
@@ -44,7 +44,7 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
         case LedAnim::VOLUME:
             if (t >= 2000) return LedNext::OFF;
             led_volume_bar(in.volume, b);
-            b[LED_GREEN] = in.status_green;   // the status light stays on under the bar
+            led_status(in.status, b);   // the status light stays on under the bar
             break;
         case LedAnim::READY:
             // 0.5 s: the ring fills round, the button rising (teal); 0.2 s all bright; 0.6 s fading; then the volume
@@ -115,7 +115,7 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
                 long ph = t % 3000;
                 b[LED_BLUE] = static_cast<uint8_t>(ph < 1500 ? ph * 0x50 / 1500 : (3000 - ph) * 0x50 / 1500);
             } else {
-                b[LED_GREEN] = in.status_green;
+                led_status(in.status, b);
             }
             break;
         }

@@ -181,6 +181,7 @@ something.
 | The whole ring breathes together, slowly (every 3 s) | muted (the button, Home Assistant or Music Assistant); a press of the button or a turn of the knob unmutes |
 | Alternate lights of the ring on, swapping every second (a tick-tock) | no network: for 5 s the Link has had no address on a live link (the cable out with no Wi-Fi to move to, Wi-Fi lost). It stops when the network comes back |
 | The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Light brightness* dims it |
+| The button dimly in a colour, the ring dark | *Button colour* on (off by default): the dominant colour of what plays, from its cover art (Music Assistant's colour role), while it plays; then the status light again |
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
 | Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password; they show even if you're still holding, then the button stays dark until you let go |

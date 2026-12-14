@@ -24,7 +24,8 @@ struct LedInputs {
     bool net_down = false;      // no network: no address on a live link (App::network_light)
     bool muted = false;         // the player muted
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
-    uint8_t status_green = 0;         // the status light (0: off): the button's green under the volume bar
+    uint8_t status[3] = {0, 0, 0};    // the status light, red green blue (all 0: off): the button under the volume
+                                      // bar and at rest (dim green while all is well, or the music's colour)
 };
 
 // What to do after a frame: draw it, or the animation ended and what comes next
@@ -42,4 +43,5 @@ void led_volume_bar(uint8_t volume, uint8_t b[13]);
 // The visualizer (Music Assistant's loudness and beats, in time with the music): level, a softer bar for the
 // loudness (0..65535); beat, the whole ring flashing on each beat and fading over 200 ms (since: ms since the beat,
 // downbeat: brighter).  The button is left as the status light has it
-void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, uint8_t status_green, uint8_t b[13]);
+void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, const uint8_t status[3], uint8_t b[13]);
+inline void led_status(const uint8_t status[3], uint8_t b[13]) { b[LED_RED] = status[0]; b[LED_GREEN] = status[1]; b[LED_BLUE] = status[2]; }

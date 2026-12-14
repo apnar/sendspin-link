@@ -202,6 +202,7 @@ public:
     void set_led_volume(bool) {}
     void set_status_light(bool) {}
     void leds_status_ok(bool) {}
+    void leds_status_music(int32_t) {}
     bool start_controls() { return true; }
     int take_knob() { return 0; }
     int take_presses() { return 0; }

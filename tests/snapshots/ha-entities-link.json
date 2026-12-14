@@ -537,5 +537,14 @@
    "The beat"
   ],
   "disabled_by_default": false
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 46,
+  "object_id": "button_in_the_music_s_colour",
+  "name": "Button in the music's colour",
+  "icon": "mdi:palette",
+  "category": 1,
+  "disabled_by_default": false
  }
 ]

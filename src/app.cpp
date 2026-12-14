@@ -128,6 +128,7 @@ void App::make_player() {
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
     controller_->set_listener(&controller_listener_);
+    if (ON_LINK) client_->add_color().set_listener(&colour_);   // (the button's colour: shown when button_color is on)
     // the ring's visualizer: loudness and beats (else onsets) from the server, in time with the music (only when set:
     // a role)
     if (ON_LINK && cfg_.visualizer != "off") {
@@ -333,6 +334,7 @@ void App::apply_hw(const Settings& c) {
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
     hw_.set_status_light(c.status_light);
+    button_color_.store(c.button_color);
 }
 
 // The status for the page and Home Assistant, every 250 ms.  The network's state is read first, outside the settings
@@ -419,6 +421,8 @@ void App::controls() {
         }
     }
     if (player_listener_.shown.exchange(false)) hw_.leds_volume(player_listener_.vol.load(), false);   // after a flourish
+    // the button in the music's colour while it plays (the setting), else the status light's green or dark
+    hw_.leds_status_music(button_color_.load() && player_listener_.playing() ? colour_.rgb.load() : -1);
     // "connected" once a server session is up and its clock synced (the rising edge: once a connection; a first try
     // keyed to the time bursts fired again with every burst a minute apart)
     if (bool linked = client_->is_connected() && client_->is_time_synced(); linked != was_linked_) {
