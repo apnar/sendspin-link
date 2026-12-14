@@ -360,5 +360,18 @@
   "category": 1,
   "device_class": "restart",
   "disabled_by_default": false
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 31,
+  "object_id": "knob_sets",
+  "name": "Knob sets",
+  "icon": "mdi:speaker-multiple",
+  "category": 1,
+  "options": [
+   "This player",
+   "The whole group"
+  ],
+  "disabled_by_default": false
  }
 ]

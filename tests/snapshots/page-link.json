@@ -68,6 +68,7 @@
    "improv",
    "input",
    "knob_step",
+   "knob_target",
    "led_brightness",
    "led_volume",
    "line_in",
