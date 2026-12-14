@@ -122,11 +122,14 @@ The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every 
   again. Cut off from Music Assistant for 15 minutes, the Link was never dialled again; with the cycle, Music
   Assistant was back 46 s after the network was. An unpair in Music Assistant still holds (that block outlives a
   removal).
-- **The same after a restart**: a start with no server after 20 s runs the same cycle. Music Assistant blocks the
-  Link after a reboot, a crash or a power cut too: it sees the old connection end with code 1006 (sendspin-cpp's stop
-  closes its server's sockets without a WebSocket close frame) and ignores the new announcement. After a kexec reboot
-  Music Assistant is back about 35 s after the Link (20 s, then the 15 s withdrawal); after a plain daemon restart it
-  dials within seconds. Both are workarounds for other projects' bugs ([upstream.md](upstream.md)).
+- **The same after a restart**: a start with no server after 20 s runs the same cycle. It is a fallback now: the
+  daemon's stop says goodbye (sendspin-cpp sends `client/goodbye` with reason `shutdown` and a WebSocket close) and
+  `link-down` waits for it before a reboot, so after a restart or a kexec reboot Music Assistant dials within seconds
+  with no cycle (2026-12-13: 0.4 s after a restart, 6.6 s into a kexec reboot). Music Assistant also redials a
+  player it was playing to however it dropped (a `kill -9` while playing: back in 2 s). What still needs the cycle
+  is a drop with no goodbye while nothing plays: a crash, a power cut or a network cut when idle. The log says
+  `Music Assistant connected`, `... connection lost` and each cycle (`not dialled for N s`), so how often the
+  workaround is used shows there. A workaround for aiosendspin ([upstream.md](upstream.md)).
 - `-s` dials a known server as well. sendspin-cpp also dials back the last server it played for.
 
 ## Pairing with Music Assistant

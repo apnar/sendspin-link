@@ -374,22 +374,27 @@ void App::controls() {
 // stay blocked until the service is removed and added again.  So while no server is connected the Sendspin service is
 // withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and every 5 min after that.  An unpair
 // in Music Assistant stays: its block outlives a removal.  (Cut off from MA for 15 min, the Link was never dialled
-// again until this: docs/findings.md.)  The same holds across a restart of the daemon or the Link (a crash, a power cut, a
-// kexec reboot: MA saw the old connection drop with code 1006 and ignored the new announcement), so a start with no
-// server after 20 s runs the same cycle.  On a normal start MA dials within seconds of the first announcement.
-// (Workarounds for aiosendspin and sendspin-cpp: docs/upstream.md)
+// again until this: docs/findings.md.)  The same holds across a crash or a power cut while idle, so a start with no
+// server after 20 s runs the same cycle.  A clean stop (a restart, a kexec reboot: link-down waits for it) says goodbye
+// and MA dials within seconds, so the cycle is a fallback; each use is logged.  (A workaround for aiosendspin:
+// docs/upstream.md)
 void App::announce_cycle() {
     if (!announce_) return;
     const int64_t now = mono_ms();
     if (client_->is_connected()) {
+        if (lost_since_ms_ >= 0 || !ever_connected_)
+            LOGI("main", "Music Assistant connected%s", cycles_ ? " (after the mDNS cycle)" : "");
         ever_connected_ = true;
         lost_since_ms_ = -1;
         cycles_ = 0;
     } else if (lost_since_ms_ < 0) {
+        if (ever_connected_) LOGI("main", "Music Assistant's connection lost");
         lost_since_ms_ = now;
         next_cycle_ms_ = now + (ever_connected_ ? 5000 : 20000);
     } else if (now >= next_cycle_ms_) {
         static constexpr int GAP_S[] = {60, 120, 300};
+        LOGI("mdns", "not dialled for %lld s: the service withdrawn and announced again (docs/upstream.md)",
+             static_cast<long long>((now - lost_since_ms_) / 1000));
         announce_->cycle(0);
         next_cycle_ms_ = now + GAP_S[cycles_ < 2 ? cycles_ : 2] * 1000LL;
         cycles_++;
