@@ -21,7 +21,7 @@ struct LedInputs {
     // (it faces the room); the button, on the back, says the same where it can
     int setup = 0;              // 1 offering the setup over Bluetooth, 2 a phone waits for the button
     bool confirm = false;       // the settings page waits for a press of the button
-    bool net_down = false;      // no network address
+    bool net_down = false;      // no network: no address on a live link (App::network_light)
     bool muted = false;         // the player muted
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
     uint8_t status_green = 0;         // the status light (0: off): the button's green under the volume bar

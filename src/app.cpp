@@ -111,11 +111,12 @@ void App::make_player() {
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
     controller_->set_listener(&controller_listener_);
-    // the ring's visualizer: loudness and beats from the server, in time with the music (only when set: a role)
+    // the ring's visualizer: loudness and beats (else onsets) from the server, in time with the music (only when set:
+    // a role)
     if (ON_LINK && cfg_.visualizer != "off") {
         VisualizerRoleConfig vc;
         vc.support.buffer_capacity = 4096;
-        vc.stream.types = {VisualizerDataType::LOUDNESS, VisualizerDataType::BEAT};
+        vc.stream.types = {VisualizerDataType::LOUDNESS, VisualizerDataType::BEAT, VisualizerDataType::PEAK};
         vc.stream.rate_max = 30;
         vc.display_offset_ms = 10;   // (the LED write's own few ms)
         client_->add_visualizer(vc).set_listener(&visual_);
@@ -668,12 +669,14 @@ void App::monitor_tick() {
     }
 }
 
-// No network address for 5 s: the ring's tick-tock (led_frames.h), once a second looked at
+// No network for 5 s: the ring's tick-tock (led_frames.h), once a second looked at.  "No network" is no address on
+// Ethernet or Wi-Fi whose link has a carrier: an unplugged cable keeps its address (the kernel leaves it in place), so
+// the address alone never showed a pulled cable (seen on the Link, 2026-12-14)
 void App::network_light() {
     const int64_t now = mono_ms();
     if (now < next_net_look_ms_) return;
     next_net_look_ms_ = now + 1000;
-    if (!sl::net::lan_ipv4_str().empty()) {
+    if (sl::net::lan_online()) {
         net_down_since_ms_ = -1;
         hw_.leds_net_down(false);
         return;

@@ -137,15 +137,25 @@ struct ClientEvents : sendspin::SendspinClientListener {
 // the main loop draws the latest on the ring
 struct Visual : sendspin::VisualizerRoleListener {
     std::atomic<uint16_t> loudness{0};
-    std::atomic<int64_t> loudness_ms{-100000}, beat_ms{-100000};
+    std::atomic<int64_t> loudness_ms{-100000}, beat_ms{-100000}, real_beat_ms{-100000};
     std::atomic<bool> downbeat{false}, streaming{false};
     void on_loudness(int64_t, uint16_t l) override {
         loudness.store(l);
         loudness_ms.store(sl::mono_ms());
     }
     void on_beat(int64_t, bool down) override {
+        const int64_t now = sl::mono_ms();
         downbeat.store(down);
-        beat_ms.store(sl::mono_ms());
+        beat_ms.store(now);
+        real_beat_ms.store(now);
+    }
+    // An onset (a transient, from the server's live analysis): a beat where the track has no beats.  Music Assistant
+    // has beats only for tracks it has analysed; a live input (the line-in, a radio stream) gets onsets alone
+    void on_peak(int64_t, uint8_t) override {
+        const int64_t now = sl::mono_ms();
+        if (now - real_beat_ms.load() < 4000) return;
+        downbeat.store(false);
+        beat_ms.store(now);
     }
     void on_visualizer_stream_started(const sendspin::VisualizerStream&) override { streaming.store(true); }
     void on_visualizer_stream_end() override { streaming.store(false); }

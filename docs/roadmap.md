@@ -133,7 +133,7 @@ reset). All items **open** unless marked.
 | M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | done 145523c |
 | M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | done 3b5ca10 (page button; the 10 s hold stays the way back to the page) |
 | M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | done 5087348 (mute everywhere; volume-controlled optical/coax as a setting) |
-| M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | done 5087348; check: a real digital signal (loopback) not yet tried |
+| M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | done 5087348; loopback 2026-12-14 (optical out to optical in, coax to coax): both inputs lock and read PCM, the test tone comes back bit-exact (-12.2 dBFS fixed) and at -33.2 dBFS volume-controlled at volume 30. Loss of lock with a source present untested (a loopback always carries PCM) |
 | M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | done 5087348; check: the fallback and its return with a real signal |
 | M7 | Input gain and clip indication | med | small | A setting for "CS42526 ADC Gain" (fixed at 23 today), a peak meter on the page, a clipping binary sensor. Pair with 24-bit capture. | done 2026-12-14 (`line_in_gain`, the peak on the page, Line-in clipping in Home Assistant) |
 | M8 | Observability (already should-have) | med | small | Add playing/format, mute, a reboot button, last-restart reason, sync delay, xrun counters; a diagnostics download (log, link-net log, dmesg tail, status JSON). | done 2026-12-14 (the page had playing/format, mute and the sync delay already) |
@@ -222,7 +222,8 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
 - **R17: fixed.** `git describe --tags`; `compare()` calls only `<tag>-N-g<hash>[-dirty]` and `<tag>-dirty` ahead.
 - **R18: fixed but one.** Redirection order; the watcher also reads the kernel's carrier-change count (a cable moved
   within 3 s); the log is emptied even when `log.1` cannot be written; the restore page limit lowered to 5000 bytes.
-  The other digital input is tried first since 2026-12-14 (not yet tried with real signals).
+  The other digital input is tried first since 2026-12-14 (the fallback itself needs a source that stops sending
+  PCM; a loopback never does, so only the selection is tried with real signals).
 - **R19: partly.** Tests added: link-update's states and fetch, the backup round trip through `settings_apply`, the
   unit header, the open network, no spin, report-once after `close()`. **Open:** route-level tests of the web server
   (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself.
