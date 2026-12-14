@@ -108,9 +108,9 @@ reset). All items **open** unless marked.
 | F8 | low | `startup_volume` is applied on every daemon start, including restarts the daemon triggers itself. | `src/app.cpp` | open |
 | F9 | low | `fork()` in a multithreaded process, then allocation in the child. | process runner | open |
 | F10 | low-med | Everything runs as root in one process; no privilege drop for the parsers. | whole daemon | open |
-| F11 | med | mDNS has no probing or conflict handling, and every unit defaults to `echo-link.local` and "Echo Link". Default the host name to `echo-link-xxxxxx` (or probe). Needed before the second unit. | `src/mdns_responder.cpp`, `src/settings.h` | open |
+| F11 | med | mDNS has no probing or conflict handling, and every unit defaults to `echo-link.local` and "Echo Link". Default the host name to `echo-link-xxxxxx` (or probe). Needed before the second unit. | `src/mdns_responder.cpp`, `src/settings.h` | fixed 3b5ca10 (unique default host name; conflicts shown, no probing) |
 | F12 | low | mDNS gaps: unicast replies omit the question section; an ANY query returns SRV but not TXT; no NSEC for AAAA; no re-announce after a carrier flap with the same address (may explain "Home Assistant keeps an old address"); old interface's group never left. | `src/mdns_responder.cpp` | open |
-| F13 | low-med | The DHCP lease is not renewed when the Ethernet carrier returns; the old address stays until T1. | `link-net` | open |
+| F13 | low-med | The DHCP lease is not renewed when the Ethernet carrier returns; the old address stays until T1. | `link-net` | fixed 3b5ca10 |
 | F14 | low | Fire OS's system partition is mounted `ro` without `noload`; a journal replay would write to it. Unverified whether it has a journal. | `link-net` firmware copy | check |
 | F15 | low | Wi-Fi power save and roaming left at driver defaults. Unverified impact. | `link-net` | check |
 | F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | open (partly #17) |
@@ -130,7 +130,7 @@ reset). All items **open** unless marked.
 |---|---|---|---|---|---|
 | M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | stage one done 145523c (the player: release or upload, trial, rollback; release workflow); the A/B root and the kernel open |
 | M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | done 145523c |
-| M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | open |
+| M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | done 3b5ca10 (page button; the 10 s hold stays the way back to the page) |
 | M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | open |
 | M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | open |
 | M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | open |
@@ -153,7 +153,8 @@ volume taper and limits, headphone detection.
 
 1. Harden the audio thread: F1–F4, F21, xrun counters.
 2. Update and backup: M1 stage one, M2, tagged releases.
-3. Prepare for the second unit: F11, F13, M3; then the documented install end to end and a multi-day soak.
+3. Prepare for the second unit: F11, F13, M3 (done 3b5ca10); then the documented install end to end and a multi-day
+   soak (waiting for the second unit).
 4. Music Assistant reconnection without the workaround: F20.
 5. Digital I/O: M4, M5, M6.
 
