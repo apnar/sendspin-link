@@ -14,4 +14,6 @@ enum : uint32_t {
     HK_CONNECTION = 25, HK_WIFI_SIGNAL, HK_SOC_TEMP, HK_UNDERRUNS, HK_OVERRUNS,
     // actions
     HK_RESTART = 30,
+    // added later (settings, status, actions alike: each new one takes the next number)
+    HK_KNOB_TARGET = 31,
 };

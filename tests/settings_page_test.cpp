@@ -66,7 +66,7 @@ int main() {
             check(ha.insert(d.ha.key).second, k + ": its Home Assistant key is its own");
             check(d.type == SettingDef::BOOL || d.type == SettingDef::INT || d.type == SettingDef::CHOICE,
                   k + ": Home Assistant can show its type");
-            check(d.ha.key < HK_SIGNAL, k + ": a settings key (below the status keys)");
+            check(d.ha.key < HK_SIGNAL || d.ha.key >= HK_KNOB_TARGET, k + ": a settings key (not a status or action key)");
         }
         Field f = field(page, k);
         check(f.found, k + ": a form field on the page");

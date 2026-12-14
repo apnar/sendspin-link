@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIFY, AUTHORIZED, CONFIRM };
+enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, REST, IDENTIFY, AUTHORIZED };
 
 // The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its maximum;
 // there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4
@@ -17,14 +17,21 @@ struct LedInputs {
     uint8_t volume = 0;         // the volume bar's
     int held_ms = 0;            // the button held now (HOLD)
     int hold_full_ms = 1;       // ... and when the reset comes
-    int setup = 0;              // SETUP: 1 offering the setup, 2 a phone waits for the button
-    bool confirm = false;       // CONFIRM: the settings page waits for a press of the button
+    // REST, the resting state when one of these holds (else dark, or the status light).  The ring is what shows
+    // (it faces the room); the button, on the back, says the same where it can
+    int setup = 0;              // 1 offering the setup over Bluetooth, 2 a phone waits for the button
+    bool confirm = false;       // the settings page waits for a press of the button
+    bool net_down = false;      // no network address
+    bool muted = false;         // the player muted
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
     uint8_t status_green = 0;         // the status light (0: off): the button's green under the volume bar
 };
 
 // What to do after a frame: draw it, or the animation ended and what comes next
 enum class LedNext { DRAW, OFF, VOLUME, CONNECTED };
+
+// Whether anything holds that REST shows
+inline bool led_resting(const LedInputs& in) { return in.setup || in.confirm || in.net_down || in.muted; }
 
 // The frame of animation a at t ms since it started, into b (zeroed first)
 LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]);

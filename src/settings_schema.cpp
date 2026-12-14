@@ -61,6 +61,10 @@ std::vector<SettingDef> make() {
     add({.key = "knob_step", .type = D::INT, .num = &S::knob_step, .lo = 1, .hi = 10, .range = "1 to 10",
          .ha = {.key = HK_KNOB, .object_id = "knob_sensitivity", .name = "Knob sensitivity", .icon = "mdi:knob",
                 .mode = 2, .hw = true}});
+    add({.key = "knob_target", .type = D::CHOICE, .str = &S::knob_target,
+         .choices = {{"player", "This player"}, {"group", "The whole group"}},
+         .ha = {.key = HK_KNOB_TARGET, .object_id = "knob_sets", .name = "Knob sets", .icon = "mdi:speaker-multiple",
+                .hw = true}});
     add({.key = "button", .type = D::CHOICE, .str = &S::button,
          .choices = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}},
          .ha = {.key = HK_BUTTON, .object_id = "action_button", .name = "Action button",

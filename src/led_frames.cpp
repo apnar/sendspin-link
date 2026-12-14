@@ -64,26 +64,43 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
             }
             break;
         }
-        case LedAnim::SETUP:
-            // the resting state while the Link offers its setup over Bluetooth
-            if (in.setup == 2) {
-                long ph = t % 1000;                                   // the button pulses once a second
-                b[LED_BLUE] = static_cast<uint8_t>(ph < 500 ? ph * 0xc0 / 500 : (1000 - ph) * 0xc0 / 500);
-                int head = static_cast<int>((t / 120) % 10);          // a light runs round, clockwise, with a tail
+        case LedAnim::REST: {
+            // The ring, by priority: the page waits for a press (all ten blink twice a second); a phone waits for the
+            // button (a light runs round, clockwise, with a tail); no network (alternate lights, a tick-tock once a
+            // second); muted (the whole ring breathes, every 3 s)
+            if (in.confirm) {
+                if ((t / 250) % 2 == 0)
+                    for (int i = 0; i < 10; i++) b[LED_WHITE + i] = 0x60;
+            } else if (in.setup == 2) {
+                int head = static_cast<int>((t / 120) % 10);
                 b[LED_WHITE + RING[head]] = 0x60;
                 b[LED_WHITE + RING[(head + 9) % 10]] = 0x20;
-            } else {
-                long ph = t % 3000;                                   // the button breathes, slowly
+            } else if (in.net_down) {
+                const int odd = static_cast<int>((t / 1000) % 2);
+                for (int i = odd; i < 10; i += 2) b[LED_WHITE + RING[i]] = 0x50;
+            } else if (in.muted) {
+                long ph = t % 3000;
+                auto v = static_cast<uint8_t>(0x04 + (ph < 1500 ? ph : 3000 - ph) * 0x4c / 1500);
+                for (int i = 0; i < 10; i++) b[LED_WHITE + i] = v;
+            }
+            // The button: purple blinks for the page, blue for the setup (a pulse a second while a phone waits, a slow
+            // breath while it is offered), else the status light
+            if (in.confirm) {
+                if ((t / 250) % 2 == 0) {
+                    b[LED_RED] = 0x90;
+                    b[LED_BLUE] = 0xff;
+                }
+            } else if (in.setup == 2) {
+                long ph = t % 1000;
+                b[LED_BLUE] = static_cast<uint8_t>(ph < 500 ? ph * 0xc0 / 500 : (1000 - ph) * 0xc0 / 500);
+            } else if (in.setup == 1) {
+                long ph = t % 3000;
                 b[LED_BLUE] = static_cast<uint8_t>(ph < 1500 ? ph * 0x50 / 1500 : (3000 - ph) * 0x50 / 1500);
+            } else {
+                b[LED_GREEN] = in.status_green;
             }
             break;
-        case LedAnim::CONFIRM:
-            // the resting state while the settings page waits for a press: the button blinks purple, twice a second
-            if ((t / 250) % 2 == 0) {
-                b[LED_RED] = 0x90;
-                b[LED_BLUE] = 0xff;
-            }
-            break;
+        }
         case LedAnim::IDENTIFY: {
             // 3 s: a bright light spins round the ring, the button white
             if (t >= 3000) return LedNext::OFF;

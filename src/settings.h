@@ -35,7 +35,8 @@ struct Settings {
     bool mains_highpass = false;           // the RCA outputs through the matching high-pass (sub on)
     std::string startup_volume = "last";   // last | 0..100
     int knob_step = 2;                     // volume points per knob step
-    std::string button = "play_pause";     // play_pause | mute | none
+    std::string button = "play_pause";     // play_pause | mute | none (two presses: next, three: previous)
+    std::string knob_target = "player";    // player | group: the knob sets this player's volume or its group's
     int led_brightness = 40;               // % (40: the 100 of 255 Amazon's LED HAL leaves)
     bool led_volume = true;                // show the volume on the ring when it changes
     bool status_light = false;             // the button dim green while all is well (Music Assistant connected)

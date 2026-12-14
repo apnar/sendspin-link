@@ -167,8 +167,11 @@ a { color:var(--accent); }
     <div class="row"><label for="knob_step">Knob sensitivity</label>
       <div><input type="range" id="knob_step" name="knob_step" min="1" max="10" step="1"> <span data-show="knob_step"></span>
       <div class="help">Volume points per step of the knob.</div></div></div>
+    <div class="row"><label for="knob_target">Knob sets</label>
+      <div><select id="knob_target" name="knob_target"><option value="player">This player's volume</option><option value="group">The whole group's volume</option></select></div></div>
     <div class="row"><label for="button">Action button</label>
       <div><select id="button" name="button"><option value="play_pause">Play / pause</option><option value="mute">Mute / unmute</option><option value="none">Nothing</option></select></div></div>
+    <p class="note">Two presses in a row skip to the next track, three go back. A live input (the line-in) cannot be paused: the button mutes it instead.</p>
     <div class="row"><label for="led_brightness">Light brightness</label>
       <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1"> <span data-show="led_brightness"></span>%</div></div>
     <div class="row"><label for="led_volume">Show the volume</label>

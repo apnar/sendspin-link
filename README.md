@@ -50,7 +50,7 @@ written down in [`docs/`](docs/).
 | Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Checked by ear on the Link (2026-12-13): low-pass, full range, crossover, level, polarity and the RCA high-pass; at a positive sub level near full volume, loud bass clips (as the settings help says) |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection; a digital input with no PCM (off, or Dolby/DTS) is muted, and automatic falls back to RCA meanwhile |
-| Volume knob, action button, LED ring | **work**: volume, play/pause (or mute), a 10 s hold to reset the network, lights for start-up, volume, the reset and the phone setup ([The lights](#the-lights)) |
+| Volume knob, action button, LED ring | **work**: volume (this player's or the group's), play/pause (or mute), two presses for the next track and three for the previous, a 10 s hold to reset the network, lights for start-up, volume, muted, no network, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, sub out, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi scan, test and country, the phone setup on or off, optional password; CPU, temperature and throttling readings; audio glitch counts |
@@ -177,6 +177,8 @@ something.
 | **In use** | |
 | The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
 | Everything dark | the normal state, playing or not |
+| The whole ring breathes together, slowly (every 3 s) | muted (the button, Home Assistant or Music Assistant); a press of the button or a turn of the knob unmutes |
+| Alternate lights of the ring on, swapping every second (a tick-tock) | no network: the Link has had no address for 5 s (a cable out, Wi-Fi lost). It stops when the address comes back |
 | The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Light brightness* dims it |
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
@@ -187,7 +189,7 @@ something.
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
 | **The settings page waits for the button** (only while the page has no password) | |
-| The button blinks purple, twice a second, for up to 30 s | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key) and waits for a press to confirm it: press only if **you** asked for it on the page. Two green flashes take the press |
+| The whole ring and the button (purple) blink together, twice a second, for up to 30 s | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key) and waits for a press to confirm it: press only if **you** asked for it on the page. Two green flashes take the press |
 
 Not from this project:
 
@@ -196,8 +198,10 @@ Not from this project:
 - **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link booted
   stock Fire OS, because the BROM step did not happen. Unplug both cables and start again.
 
-Nothing shows (yet) that the Link is muted or has no network outside the setup, and with the status light off, that
-Music Assistant isn't connected: the settings page and Home Assistant show those. The patterns are drawn in `src/led_frames.cpp` (and tested
+The ring faces the room and the button is on the back, so the ring carries everything that matters; the button
+repeats what it can. Several states at once: the ring shows the page's wait first, then a phone waiting, then no
+network, then muted. With the status light off, nothing shows that Music Assistant isn't connected: the settings
+page and Home Assistant show that. The patterns are drawn in `src/led_frames.cpp` (and tested
 against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#leds).
 
 ## Installing

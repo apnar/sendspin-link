@@ -79,6 +79,8 @@ public:
     void leds_reset_done() { leds_.reset_done(); }
     void leds_setup(int mode) { leds_.setup(mode); }
     void leds_confirm(bool on) { leds_.confirm(on); }
+    void leds_muted(bool on) { leds_.muted(on); }
+    void leds_net_down(bool on) { leds_.net_down(on); }
     void leds_identify() { leds_.identify(); }
     void leds_authorized() { leds_.authorized(); }
     void set_led_brightness(int pct) { leds_.set_brightness(pct); }

@@ -63,6 +63,7 @@
    "mains_highpass": "off",
    "startup_volume": "last",
    "knob_step": "2",
+   "knob_target": "player",
    "button": "play_pause",
    "led_brightness": "40",
    "led_volume": "on",

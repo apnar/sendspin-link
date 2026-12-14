@@ -90,6 +90,10 @@ private:
     void publish_status();     // app_ha.cpp
     bool host_name_same();
     void controls();
+    void button_presses(int count, const std::string& button);   // a press, or two or three in a row
+    void set_muted(bool m);
+    bool group_playing() const;      // the server's group state; else audio in the last 1.5 s
+    void network_light();
     void announce_cycle();
     void persist_volume();
     void source_signal();
@@ -149,6 +153,11 @@ private:
     sendspin::ControllerRole* controller_ = nullptr;
     sendspin::SourceRole* source_ = nullptr;
     Player player_listener_;
+    Controller controller_listener_;
+    int presses_ = 0;                        // presses in a row, not acted on yet (two: next, three: previous)
+    int64_t last_press_ms_ = 0;
+    int64_t pause_check_ms_ = 0;             // a pause sent: the group should have stopped by then, else muted
+    int64_t next_net_look_ms_ = 0, net_down_since_ms_ = -1;
     Source<AlsaCapture> source_listener_;
     Net net_provider_;
     std::unique_ptr<sendspin::FilePersistenceProvider> persist_;

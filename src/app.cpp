@@ -11,6 +11,7 @@
 #include <csignal>
 #include <thread>
 
+#include "button_logic.h"
 #include "system_info.h"
 #include "util/clock.h"
 #include "util/fs.h"
@@ -32,6 +33,8 @@ using sl::mono_ms;
 
 namespace {
 std::atomic<bool> g_quit{false};
+constexpr int64_t MULTI_PRESS_MS = 400;   // presses closer than this count together (two: next, three: previous)
+constexpr int64_t PAUSE_CHECK_MS = 1500;  // a pause the server took has stopped the group by then
 
 // The player's volume over restarts (the library starts every run at 0 and reports that to the server, which takes
 // it): state/volume, written a moment after it last changed
@@ -101,6 +104,7 @@ void App::make_player() {
     hw_.on_digital_att = [out](int a) { out->set_digital_att(a); };
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
+    controller_->set_listener(&controller_listener_);
 
     if (opt_.capdev >= 0) {
         SourceRoleConfig sc;
@@ -170,7 +174,12 @@ int App::run() {
     if (!hw_.start_controls()) LOGI("controls", "none found");
 
     saved_volume_ = volume_load(vol_path_, 30);
-    if (cfg_.startup_volume != "last") saved_volume_ = static_cast<uint8_t>(sl::to_long(cfg_.startup_volume, saved_volume_));
+    // the start-up volume at the first start since the Link booted; a restart (new settings, an update, a crash)
+    // keeps the volume it had (/run is emptied at boot)
+    const bool first_start = !ON_LINK || !sl::fs::exists("/run/sendspin-link.started");
+    if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.started", "", 0644);
+    if (cfg_.startup_volume != "last" && first_start)
+        saved_volume_ = static_cast<uint8_t>(sl::to_long(cfg_.startup_volume, saved_volume_));
     player_listener_.vol.store(saved_volume_);
     player_listener_.volume(saved_volume_, false);
     player_->update_volume(saved_volume_);
@@ -309,19 +318,30 @@ bool App::host_name_same() {
 // The knob, the button, the input and the LEDs
 void App::controls() {
     int knob_step;
-    std::string button;
+    std::string button, knob_target;
     {
         std::lock_guard<std::mutex> l(cfg_mu_);
         knob_step = cfg_.knob_step;
         button = cfg_.button;
+        knob_target = cfg_.knob_target;
     }
     if (hw_.poll_input()) LOGD("input", "now %s", Hw::name(hw_.input()));
     if (int d = hw_.take_knob()) {
-        int v = std::clamp(static_cast<int>(player_listener_.vol.load()) + d * knob_step, 0, 100);
-        player_listener_.vol.store(static_cast<uint8_t>(v));
-        player_listener_.volume(static_cast<uint8_t>(v), player_listener_.muted.load());
-        player_->update_volume(static_cast<uint8_t>(v));     // the server's view of this player follows
-        hw_.leds_volume(static_cast<uint8_t>(v));
+        if (player_listener_.muted.load()) set_muted(false);   // turning the knob unmutes
+        int gv = controller_listener_.group_volume.load();
+        if (knob_target == "group" && gv >= 0 && controller_listener_.can(SendspinControllerCommand::VOLUME)) {
+            // the group's volume: the server sets each member's (this one's through on_volume_changed); shown now
+            int v = std::clamp(gv + d * knob_step, 0, 100);
+            controller_listener_.group_volume.store(v);   // (turned again before the server's answer: from here)
+            controller_->send_command({.command = SendspinControllerCommand::VOLUME, .volume = static_cast<uint8_t>(v)});
+            hw_.leds_volume(static_cast<uint8_t>(v));
+        } else {
+            int v = std::clamp(static_cast<int>(player_listener_.vol.load()) + d * knob_step, 0, 100);
+            player_listener_.vol.store(static_cast<uint8_t>(v));
+            player_listener_.volume(static_cast<uint8_t>(v), player_listener_.muted.load());
+            player_->update_volume(static_cast<uint8_t>(v));     // the server's view of this player follows
+            hw_.leds_volume(static_cast<uint8_t>(v));
+        }
     }
     if (player_listener_.shown.exchange(false)) hw_.leds_volume(player_listener_.vol.load(), false);   // after a flourish
     // "connected" once a server session is up and its clock synced (the rising edge: once a connection; a first try
@@ -348,7 +368,14 @@ void App::controls() {
         unlink("/run/sendspin-link.improv-press");
         LOGI("button", "a test press for the phone's setup: %s", improv_->authorize() ? "taken" : "no phone waits");
     }
-    for (int n = hw_.take_presses(); n > 0; n--) {
+    const int64_t now = mono_ms();
+    int pressed = hw_.take_presses();
+    // (tests: /run/sendspin-link.press holds a number of presses in a row; only root can make it)
+    if (ON_LINK && sl::fs::exists("/run/sendspin-link.press")) {
+        pressed += static_cast<int>(std::clamp(sl::fs::read_long("/run/sendspin-link.press", 1), 1L, 5L));
+        unlink("/run/sendspin-link.press");
+    }
+    for (int n = pressed; n > 0; n--) {
         // a phone that waits for the button (setting up a Link that lost its network) takes the press
         if (improv_ && improv_->authorize()) {
             LOGI("button", "taken for the phone's setup");
@@ -356,18 +383,25 @@ void App::controls() {
         }
         // an action asked for on the page, with no password to vouch for it: this press confirms it
         if (take_press()) continue;
-        if (button == "mute") {
-            bool m = !player_listener_.muted.load();
-            player_listener_.muted.store(m);
-            player_listener_.volume(player_listener_.vol.load(), m);
-            player_->update_muted(m);
-            LOGI("button", "%s", m ? "mute" : "unmute");
-        } else if (button == "play_pause") {
-            bool pause = player_listener_.playing();
-            controller_->send_command({.command = pause ? SendspinControllerCommand::PAUSE : SendspinControllerCommand::PLAY});
-            LOGI("button", "%s", pause ? "pause" : "play");
+        presses_++;
+        last_press_ms_ = now;
+    }
+    // presses in a row (each within MULTI_PRESS_MS of the last) count together once they stop: one plays/pauses
+    // (or mutes), two skip to the next track, three go back
+    if (presses_ && now - last_press_ms_ >= MULTI_PRESS_MS) {
+        button_presses(presses_, button);
+        presses_ = 0;
+    }
+    // the server took the pause but the group plays on (a live input it cannot pause): muted instead
+    if (pause_check_ms_ && now >= pause_check_ms_) {
+        pause_check_ms_ = 0;
+        if (group_playing() && !player_listener_.muted.load()) {
+            set_muted(true);
+            LOGI("button", "the group still plays (a live source has no pause): muted instead; the next press unmutes");
         }
     }
+    hw_.leds_muted(player_listener_.muted.load());
+    network_light();
     press_tick();
     if (improv_) {
         hw_.leds_setup(improv_->ring());
@@ -375,6 +409,67 @@ void App::controls() {
         if (improv_->take_authorized()) hw_.leds_authorized();
     }
     hw_.leds_tick();
+}
+
+void App::set_muted(bool m) {
+    player_listener_.muted.store(m);
+    player_listener_.volume(player_listener_.vol.load(), m);
+    player_->update_muted(m);
+}
+
+bool App::group_playing() const {
+    if (auto st = client_->group_state().playback_state) return *st == sendspin::SendspinPlaybackState::PLAYING;
+    return player_listener_.playing();
+}
+
+void App::button_presses(int count, const std::string& button) {
+    using C = SendspinControllerCommand;
+    ButtonState st;
+    st.muted = player_listener_.muted.load();
+    st.playing = group_playing();
+    st.state_known = controller_listener_.supported.load() != 0;
+    st.can_pause = controller_listener_.can(C::PAUSE);
+    st.can_next = controller_listener_.can(C::NEXT);
+    st.can_previous = controller_listener_.can(C::PREVIOUS);
+    switch (button_action(count, button, st)) {
+        case ButtonAction::NONE: return;
+        case ButtonAction::PLAY: controller_->send_command({.command = C::PLAY}); LOGI("button", "play"); return;
+        case ButtonAction::PAUSE:
+            controller_->send_command({.command = C::PAUSE});
+            pause_check_ms_ = mono_ms() + PAUSE_CHECK_MS;
+            LOGI("button", "pause");
+            return;
+        case ButtonAction::NEXT: controller_->send_command({.command = C::NEXT}); LOGI("button", "two presses: next"); return;
+        case ButtonAction::PREVIOUS:
+            controller_->send_command({.command = C::PREVIOUS});
+            LOGI("button", "three presses: previous");
+            return;
+        case ButtonAction::MUTE:
+            set_muted(true);
+            LOGI("button", st.playing && button != "mute" ? "the source has no pause (a live input): muted instead" : "mute");
+            return;
+        case ButtonAction::UNMUTE: set_muted(false); LOGI("button", "unmute"); return;
+        case ButtonAction::UNMUTE_AND_PLAY:
+            set_muted(false);
+            controller_->send_command({.command = C::PLAY});
+            LOGI("button", "unmute and play");
+            return;
+        case ButtonAction::NOT_OFFERED: LOGI("button", "%d presses: the server offers no %s now", count, count == 2 ? "next" : "previous"); return;
+    }
+}
+
+// No network address for 5 s: the ring's tick-tock (led_frames.h), once a second looked at
+void App::network_light() {
+    const int64_t now = mono_ms();
+    if (now < next_net_look_ms_) return;
+    next_net_look_ms_ = now + 1000;
+    if (!sl::net::lan_ipv4_str().empty()) {
+        net_down_since_ms_ = -1;
+        hw_.leds_net_down(false);
+        return;
+    }
+    if (net_down_since_ms_ < 0) net_down_since_ms_ = now;
+    hw_.leds_net_down(now - net_down_since_ms_ >= 5000);
 }
 
 // Music Assistant dials the Link.  A connection that dropped without a goodbye (the network, not either end) and

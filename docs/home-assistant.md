@@ -58,6 +58,7 @@ from either side shows on the other at once.
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | Silence before stopped | number 1-600 s | `signal_hold` |
 | Knob sensitivity | number 1-10 | `knob_step` |
+| Knob sets | select: This player, The whole group | `knob_target` |
 | Action button | select: Play / pause, Mute / unmute, Nothing | `button` |
 | Light brightness | number 0-100 % | `led_brightness` |
 | Show volume on the ring | switch | `led_volume` |

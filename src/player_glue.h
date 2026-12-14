@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string>
 
 #include "sendspin/client.h"
+#include "sendspin/controller_role.h"
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
 #include "util/clock.h"
@@ -53,6 +55,32 @@ struct Player : sendspin::PlayerRoleListener {
     void on_volume_changed(uint8_t v) override { vol.store(v); volume(v, muted.load()); shown.store(true); }
     void on_mute_changed(bool m) override { muted.store(m); volume(vol.load(), m); }
     bool playing() const { return sl::mono_ms() - last_audio_ms.load() < 1500; }
+};
+
+// The server's controller state: the commands it takes now (a live source has no pause, no next) and the group's
+// volume.  Its callbacks come on the main loop (client loop()); the page reads it from its own thread
+struct Controller : sendspin::ControllerRoleListener {
+    std::atomic<uint32_t> supported{0};            // a bit for each SendspinControllerCommand
+    std::atomic<int> group_volume{-1};             // -1: no state (no server)
+    void on_controller_state(const sendspin::ServerStateControllerObject& s) override {
+        uint32_t m = 0;
+        for (auto c : s.supported_commands) m |= 1u << static_cast<unsigned>(c);
+        if (supported.exchange(m) != m) {
+            static constexpr const char* NAMES[] = {"play", "pause", "stop", "next", "previous", "volume", "mute",
+                                                    "repeat_off", "repeat_one", "repeat_all", "shuffle", "unshuffle",
+                                                    "switch", "seek", "seek_relative"};
+            std::string list;
+            for (unsigned i = 0; i < sizeof NAMES / sizeof *NAMES; i++)
+                if (m & (1u << i)) list += std::string(list.empty() ? "" : " ") + NAMES[i];
+            LOGI("controller", "the server offers: %s", list.empty() ? "nothing" : list.c_str());
+        }
+        group_volume.store(s.volume);
+    }
+    void on_controller_state_clear() override {
+        supported.store(0);
+        group_volume.store(-1);
+    }
+    bool can(sendspin::SendspinControllerCommand c) const { return supported.load() & (1u << static_cast<unsigned>(c)); }
 };
 
 template <typename Capture>

@@ -91,33 +91,46 @@ void LinkLeds::reset_done() { play(LedAnim::RESET); }
 void LinkLeds::identify() { play(LedAnim::IDENTIFY); }
 void LinkLeds::authorized() { play(LedAnim::AUTHORIZED); }
 
+// The resting states (led_frames.h REST): shown now when nothing else plays, or after what plays
+void LinkLeds::rest_changed() {
+    if (anim_ != LedAnim::NONE && anim_ != LedAnim::REST) return;   // an animation ends on off(), which shows them
+    if (led_resting(in_)) {
+        if (anim_ != LedAnim::REST) play(LedAnim::REST);
+    } else {
+        anim_ = LedAnim::NONE;
+        off();
+    }
+}
+
 void LinkLeds::setup(int mode) {
     if (mode == in_.setup) return;
     in_.setup = mode;
-    if (anim_ == LedAnim::NONE || anim_ == LedAnim::SETUP) {
-        if (mode) {
-            play(LedAnim::SETUP);
-        } else {
-            anim_ = LedAnim::SETUP;
-            off();
-        }
-    }
+    rest_changed();
 }
 
 void LinkLeds::confirm(bool on) {
     if (on == in_.confirm) return;
     in_.confirm = on;
-    if (anim_ == LedAnim::NONE || anim_ == LedAnim::SETUP || anim_ == LedAnim::CONFIRM) {
-        anim_ = LedAnim::NONE;
-        off();
-    }
+    rest_changed();
+}
+
+void LinkLeds::muted(bool on) {
+    if (on == in_.muted) return;
+    in_.muted = on;
+    rest_changed();
+}
+
+void LinkLeds::net_down(bool on) {
+    if (on == in_.net_down) return;
+    in_.net_down = on;
+    rest_changed();
 }
 
 void LinkLeds::tick() {
     if (anim_ == LedAnim::NONE) return;
     const auto now = std::chrono::steady_clock::now();
     // ~30 frames a second at most; the setup's slow resting state ~16
-    const auto gap = std::chrono::milliseconds(anim_ == LedAnim::SETUP || anim_ == LedAnim::CONFIRM ? 60 : 30);
+    const auto gap = std::chrono::milliseconds(anim_ == LedAnim::REST ? 60 : 30);
     if (now - last_frame_ < gap) return;
     const long t = std::chrono::duration_cast<std::chrono::milliseconds>(now - start_).count();
     if (anim_ == LedAnim::HOLD && held_ms) in_.held_ms = held_ms();
@@ -139,12 +152,8 @@ void LinkLeds::tick() {
 }
 
 void LinkLeds::off() {
-    if (in_.confirm) {                  // the page waits for a press: its resting state instead of dark
-        if (anim_ != LedAnim::CONFIRM) play(LedAnim::CONFIRM);
-        return;
-    }
-    if (in_.setup) {                    // the setup's resting state instead of dark
-        if (anim_ != LedAnim::SETUP) play(LedAnim::SETUP);
+    if (led_resting(in_)) {             // a resting state instead of dark
+        if (anim_ != LedAnim::REST) play(LedAnim::REST);
         return;
     }
     anim_ = LedAnim::NONE;

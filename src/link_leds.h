@@ -20,12 +20,15 @@ public:
     void connected();                          // a server's clock first synced: two quick pulses
     void hold(int held_ms, int full_ms);       // the recovery hold: from 3 s the ring fills toward the reset
     void reset_done();                         // three green flashes
-    void setup(int mode);                      // the resting state: 1 offering the setup, 2 a phone waits; 0 none
-    void confirm(bool on);                     // the resting state while the page waits for a press (over the setup)
+    // The resting states (led_frames.h REST), shown whenever nothing else plays
+    void setup(int mode);                      // 1 offering the setup, 2 a phone waits; 0 none
+    void confirm(bool on);                     // the page waits for a press
+    void muted(bool on);                       // the player muted
+    void net_down(bool on);                    // no network address
     void identify();                           // the ring spins for 3 s
     void authorized();                         // two green flashes of the button
     void tick();
-    void off();                                // dark (or the setup's resting state)
+    void off();                                // dark (or a resting state, or the status light)
     void set_brightness(int pct);              // the AW9120's global brightness, 0..100 % of its 255
     void set_show_volume(bool on) { show_volume_ = on; }   // off: no volume bar (the flourishes still play)
     // The status light: the button dim green while idle (and under the volume bar) when it is on and all is well
@@ -34,6 +37,7 @@ public:
 
 private:
     void play(LedAnim a);
+    void rest_changed();
     void update_status();
     bool write(const uint8_t* bytes, int n);
 

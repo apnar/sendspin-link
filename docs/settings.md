@@ -47,8 +47,14 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   S/PDIF stay full range. The filtered paths are 3 dB down in the samples, made up on the DAC (a filter raises
   some peaks, and the samples clip before the DAC's volume), and the sub level is the DAC's too; only a level
   above 0 dB near full volume is partly digital and can clip on loud bass.
-- **Knob, button and lights**: volume points per knob step; the action button (play/pause, mute, nothing); LED
-  brightness; whether a volume change shows on the ring. Whatever the button does, holding it 10 s is the
+- **Knob, button and lights**: volume points per knob step, and whether the knob sets this player's volume or its
+  whole group's (Music Assistant then sets each member's; turning it while muted unmutes); the action button
+  (play/pause, mute, nothing); LED brightness; whether a volume change shows on the ring. Two presses in a row skip
+  to the next track and three go back (when the server offers them), so a single press acts after 0.4 s. Play/pause
+  while muted unmutes (and plays if the group is stopped). Music Assistant cannot pause a live input (the Link's own
+  line-in, for one) though it says it can: when the group still plays 1.5 s after a pause, the Link mutes instead,
+  and the next press unmutes it. The start-up volume applies at the first start after a boot, not when the player
+  restarts for new settings or an update. Whatever the button does, holding it 10 s is the
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
 - **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
   scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
@@ -153,7 +159,8 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `max_volume` | `100` | 10 to 100 (%) |
 | `startup_volume` | `last` | `last`, or 0 to 100 |
 | `knob_step` | `2` | 1 to 10 |
-| `button` | `play_pause` | `play_pause`, `mute`, `none` |
+| `knob_target` | `player` | `player` (this player's volume), `group` (the group's) |
+| `button` | `play_pause` | `play_pause`, `mute`, `none` (whatever it is, two presses: next, three: previous; `none`: nothing) |
 | `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
 | `led_volume` | `on` | `on`, `off` |
 | `status_light` | `off` | `on` (the button dim green while Music Assistant is connected and synced), `off` |

@@ -1,6 +1,8 @@
-// The LED animations (src/led_frames.cpp) against what the README's "The lights" table says they look like
+// The LED animations (src/led_frames.cpp) against what the README's "The lights" table says they look like, and what
+// a press of the action button does (src/button_logic.h)
 #include <cstdio>
 
+#include "button_logic.h"
 #include "led_frames.h"
 
 static int fails = 0;
@@ -69,19 +71,44 @@ int main() {
               led_frame(LedAnim::RESET, 900, in, b) == LedNext::OFF,
           "reset done: green flashes, then dark");
 
-    // Phone setup: slow blue breathing; with a phone waiting, a faster pulse and a light running round
+    // The resting states (REST): the ring shows the major ones, the button what it can
     in.setup = 1;
-    led_frame(LedAnim::SETUP, 1500, in, b);
+    led_frame(LedAnim::REST, 1500, in, b);
     check(b[LED_BLUE] == 0x50 && whites(b) == 0 && !b[LED_GREEN], "setup offered: the button breathes blue, every 3 s");
-    led_frame(LedAnim::SETUP, 0, in, b);
+    led_frame(LedAnim::REST, 0, in, b);
     check(b[LED_BLUE] == 0, "... from dark");
     in.setup = 2;
-    led_frame(LedAnim::SETUP, 500, in, b);
+    led_frame(LedAnim::REST, 500, in, b);
     check(b[LED_BLUE] == 0xc0 && whites(b) == 2, "a phone waits: a 1 s blue pulse and a running light");
-    check(led_frame(LedAnim::CONFIRM, 0, in, b) == LedNext::DRAW && b[LED_RED] && b[LED_BLUE] && !b[LED_GREEN] &&
-              whites(b) == 0 && led_frame(LedAnim::CONFIRM, 300, in, b) == LedNext::DRAW && !b[LED_RED] && !b[LED_BLUE] &&
-              led_frame(LedAnim::CONFIRM, 60000, in, b) == LedNext::DRAW,
-          "the page waits for a press: the button blinks purple twice a second, the ring dark, until it is over");
+    in.setup = 0;
+    in.confirm = true;
+    check(led_frame(LedAnim::REST, 0, in, b) == LedNext::DRAW && b[LED_RED] && b[LED_BLUE] && !b[LED_GREEN] &&
+              whites(b) == 10 && led_frame(LedAnim::REST, 300, in, b) == LedNext::DRAW && !b[LED_RED] && !b[LED_BLUE] &&
+              whites(b) == 0 && led_frame(LedAnim::REST, 60000, in, b) == LedNext::DRAW,
+          "the page waits for a press: the ring and the button (purple) blink twice a second, until it is over");
+    in.confirm = false;
+    in.net_down = true;
+    led_frame(LedAnim::REST, 0, in, b);
+    int first[10];
+    for (int i = 0; i < 10; i++) first[i] = b[LED_WHITE + RING[i]] != 0;
+    led_frame(LedAnim::REST, 1000, in, b);
+    bool swapped = whites(b) == 5;
+    for (int i = 0; i < 10; i++) swapped = swapped && (b[LED_WHITE + RING[i]] != 0) != first[i] && first[i] == (i % 2 == 0);
+    check(swapped, "no network: alternate lights, swapping every second (a tick-tock)");
+    in.muted = true;
+    led_frame(LedAnim::REST, 0, in, b);
+    check(whites(b) == 5, "no network shows over muted");
+    in.net_down = false;
+    led_frame(LedAnim::REST, 0, in, b);
+    uint8_t lo = b[LED_WHITE];
+    led_frame(LedAnim::REST, 1500, in, b);
+    check(whites(b) == 10 && b[LED_WHITE] > lo && b[LED_WHITE] == b[LED_WHITE + 9], "muted: the whole ring breathes together");
+    in.status_green = 0x19;
+    led_frame(LedAnim::REST, 0, in, b);
+    check(b[LED_GREEN] == 0x19, "muted with the status light: the button stays dim green");
+    in.status_green = 0;
+    in.muted = false;
+    check(!led_resting(in), "nothing to show: no resting state");
     check(led_frame(LedAnim::AUTHORIZED, 0, in, b) == LedNext::DRAW && b[LED_GREEN] == 0xff && whites(b) == 0 &&
               led_frame(LedAnim::AUTHORIZED, 200, in, b) == LedNext::DRAW && b[LED_GREEN] == 0 &&
               led_frame(LedAnim::AUTHORIZED, 700, in, b) == LedNext::OFF,
@@ -89,6 +116,30 @@ int main() {
     check(led_frame(LedAnim::IDENTIFY, 0, in, b) == LedNext::DRAW && b[LED_BLUE] && b[LED_RED] && b[LED_GREEN] &&
               whites(b) == 4 && led_frame(LedAnim::IDENTIFY, 3000, in, b) == LedNext::OFF,
           "identify: a white button and a spinning light for 3 s");
+
+    // The button
+    using A = ButtonAction;
+    ButtonState st;
+    st.state_known = st.can_pause = st.can_next = st.can_previous = true;
+    check(button_action(1, "play_pause", st) == A::PLAY, "stopped: play");
+    st.playing = true;
+    check(button_action(1, "play_pause", st) == A::PAUSE, "playing: pause");
+    check(button_action(2, "play_pause", st) == A::NEXT && button_action(3, "play_pause", st) == A::PREVIOUS &&
+              button_action(5, "play_pause", st) == A::PREVIOUS, "two presses: next; three or more: previous");
+    st.can_pause = st.can_next = false;
+    check(button_action(1, "play_pause", st) == A::MUTE, "a live source (no pause): muted instead");
+    check(button_action(2, "play_pause", st) == A::NOT_OFFERED, "no next offered: nothing");
+    st.muted = true;
+    check(button_action(1, "play_pause", st) == A::UNMUTE, "muted while playing: unmute");
+    st.playing = false;
+    check(button_action(1, "play_pause", st) == A::UNMUTE_AND_PLAY, "muted and stopped: unmute and play");
+    check(button_action(1, "mute", st) == A::UNMUTE, "mute mode, muted: unmute");
+    st.muted = false;
+    check(button_action(1, "mute", st) == A::MUTE && button_action(2, "mute", st) == A::NOT_OFFERED, "mute mode: mute; next too");
+    check(button_action(1, "none", st) == A::NONE && button_action(2, "none", st) == A::NONE, "none: nothing at all");
+    ButtonState unknown;
+    unknown.playing = true;
+    check(button_action(1, "play_pause", unknown) == A::PAUSE, "no state from the server yet: pause is tried");
 
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
