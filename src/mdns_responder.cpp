@@ -1,5 +1,6 @@
 // sendspin-link: a minimal mDNS responder (mdns_responder.h)
 #include "mdns_responder.h"
+#include "util/clock.h"
 #include "util/log.h"
 #include "util/netinfo.h"
 #include "util/text.h"
@@ -297,11 +298,14 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
     if (n < 12) return {};
     const std::string host = sl::lower(host_) + ".local";
     uint16_t flags = static_cast<uint16_t>(buf[2] << 8 | buf[3]), qd = static_cast<uint16_t>(buf[4] << 8 | buf[5]);
-    if (flags & 0x8000) return {};                // a response, not a query
+    std::lock_guard<std::mutex> l(mu_);
+    if (flags & 0x8000) {                         // a response, not a query: only looked at for our names
+        check_conflict(buf, n, host);
+        return {};
+    }
     std::vector<Rec> answers, extra;
     auto want = [](std::vector<Rec>& v, Rec r) { for (auto& x : v) if (x == r) return; v.push_back(r); };
     bool unicast = !from_mdns_port;               // a one-shot resolver: answer it directly, its id echoed
-    std::lock_guard<std::mutex> l(mu_);
     size_t off = 12;
     for (unsigned q = 0; q < qd && q < 32; q++) {
         std::string name;
@@ -331,4 +335,59 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
     uint16_t id = unicast ? static_cast<uint16_t>(buf[0] << 8 | buf[1]) : 0;
     if (unicast_out) *unicast_out = unicast;
     return packet(answers, add, TTL, id);
+}
+
+// Another device's answer claiming our names: our host name with another address, or one of our service instances
+// on another host (two Links named alike).  No probing and no renaming (mdns_responder.h): it is noted, for the
+// page and the log, and the owner renames one of them
+void MdnsResponder::check_conflict(const uint8_t* buf, size_t n, const std::string& host) {
+    if (!addr_) return;
+    uint16_t qd = static_cast<uint16_t>(buf[4] << 8 | buf[5]);
+    unsigned rrs = static_cast<unsigned>(buf[6] << 8 | buf[7]) + static_cast<unsigned>(buf[10] << 8 | buf[11]);
+    size_t off = 12;
+    std::string name;
+    for (unsigned q = 0; q < qd && q < 32; q++) {
+        if (!read_name(buf, n, off, name) || off + 4 > n) return;
+        off += 4;
+    }
+    for (unsigned r = 0; r < rrs && r < 64; r++) {
+        if (!read_name(buf, n, off, name) || off + 10 > n) return;
+        const uint16_t type = static_cast<uint16_t>(buf[off] << 8 | buf[off + 1]);
+        const uint32_t ttl = static_cast<uint32_t>(buf[off + 4]) << 24 | static_cast<uint32_t>(buf[off + 5]) << 16 |
+                             static_cast<uint32_t>(buf[off + 6]) << 8 | buf[off + 7];
+        const uint16_t len = static_cast<uint16_t>(buf[off + 8] << 8 | buf[off + 9]);
+        off += 10;
+        if (off + len > n) return;
+        const size_t rdata = off;
+        off += len;
+        if (!ttl) continue;                       // a goodbye
+        std::string what;
+        if (type == T_A && len == 4 && name == host) {
+            uint32_t a;
+            std::memcpy(&a, buf + rdata, 4);
+            if (a == addr_) continue;
+            char ip[INET_ADDRSTRLEN] = "?";
+            inet_ntop(AF_INET, &a, ip, sizeof ip);
+            what = host + " is also used by " + ip;
+        } else if (type == T_SRV && len > 6) {
+            for (const auto& s : services_) {
+                if (name != sl::lower(inst_label(s.instance)) + "." + sl::lower(s.type) + ".local") continue;
+                size_t t = rdata + 6;
+                std::string target;
+                if (read_name(buf, n, t, target) && target != host)
+                    what = "\"" + inst_label(s.instance) + "\" (" + s.type + ") is also announced by " + target;
+            }
+        }
+        if (what.empty()) continue;
+        std::lock_guard<std::mutex> c(conflict_mu_);
+        if (what != conflict_) LOGW("mdns", "name conflict: %s", what.c_str());
+        conflict_ = what;
+        conflict_ms_ = sl::mono_ms();
+    }
+}
+
+std::string MdnsResponder::conflict() const {
+    std::lock_guard<std::mutex> c(conflict_mu_);
+    // forgotten 10 minutes after it was last seen (the other device renamed, or gone)
+    return conflict_ms_ && sl::mono_ms() - conflict_ms_ < 600000 ? conflict_ : "";
 }

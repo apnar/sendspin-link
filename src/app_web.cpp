@@ -61,6 +61,16 @@ void App::start_web() {
     wh.wifi_scan = [this] { return net_.scan_json(); };
     wh.wifi_test = [this](const std::map<std::string, std::string>& form) { return net_.test_json(form); };
     wh.backup = [this](bool secrets) { return backup_file(secrets); };
+    // A factory reset (the Link's run script does it at the next start: sendspin-link-run)
+    if (ON_LINK && net_.enabled())
+        wh.factory_reset = [this](const std::map<std::string, std::string>& form) {
+            auto it = form.find("confirm");
+            if (it == form.end() || it->second != "erase") return sl::json_fail("confirm=erase is needed");
+            if (!sl::fs::write_atomic(opt_.state + "/factory-reset", "", 0600)) return sl::json_fail("could not mark it");
+            LOGW("main", "factory reset asked for on the settings page: restarting into it");
+            restart_at_.store(sl::mono_ms() + 800);
+            return sl::Json().add("ok", true).add("url", "http://" + node_ + ".local/").str();
+        };
     wh.restore = [this](const std::map<std::string, std::string>& form) { return restore_backup(form); };
     // Updates of the player itself, where link-update is installed (the Link's root)
     updater_ = std::make_unique<Updater>(ON_LINK && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
@@ -110,6 +120,8 @@ std::string App::status_json() {
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);
     if (st.iface == "wlan0")
         j.add("wifi_ssid", net_.load().wifi_ssid).add("wifi_signal", st.wifi_signal).add("wifi_security", st.wifi_security);
+    if (announce_)
+        if (std::string c = announce_->conflict(); !c.empty()) j.add("mdns_conflict", c);   // two devices named alike
     j.add("ha_api", api_ != nullptr);
     if (api_) j.add("ha_key", api_->has_key()).add("ha_clients", api_->connected()).add("ha_node", node_);
     return j.str();
@@ -132,6 +144,7 @@ std::string App::settings_json() {
     uname(&un);
     j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled()).add("reboot_returns", reboot_returns)
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
+                      .add("factory_reset", ON_LINK && net_.enabled())
                       .add("version", SENDSPIN_LINK_VERSION).str());
     if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
     return j.str();

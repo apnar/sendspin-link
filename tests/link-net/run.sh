@@ -136,6 +136,31 @@ check "$(is "$(echo "$out" | sed -n 1p)" "-40${T}5180${T}wpa3${T}home")" "scan: 
 check "$(is "$(echo "$out" | sed -n 2p)" "-55${T}2437${T}open${T}café\\x09")" "scan: open, UTF-8 back, a tab kept escaped"
 check "$(is "$(echo "$out" | wc -l | tr -d ' ')" 2)" "scan: one line a name"
 
+# The watcher: the cable back on Ethernet with DHCP renews the lease (udhcpc's SIGUSR1); with a static address not
+fresh
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+echo eth0 > "$R/run/link-net.iface"
+"$LN" watch > /dev/null 2>&1 &
+W=$!
+sleep 4; echo 0 > "$R/sys/class/net/eth0/carrier"; sleep 3.5; echo 1 > "$R/sys/class/net/eth0/carrier"; sleep 3.5
+kill $W 2> /dev/null
+check "$(grep -q 'pkill -USR1 -x udhcpc' "$R/calls"; echo $?)" "watch: the cable back renews the DHCP lease"
+fresh
+printf 'HOSTNAME=h\nADDRESS=192.0.2.50/24\nGATEWAY=192.0.2.1\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+echo eth0 > "$R/run/link-net.iface"
+"$LN" watch > /dev/null 2>&1 &
+W=$!
+sleep 4; echo 0 > "$R/sys/class/net/eth0/carrier"; sleep 3.5; echo 1 > "$R/sys/class/net/eth0/carrier"; sleep 3.5
+kill $W 2> /dev/null
+if grep -q 'pkill -USR1' "$R/calls" 2> /dev/null; then r=1; else r=0; fi
+check $r "watch: a static address has no lease to renew"
+# The default host name: echo-link- and the MAC's last three bytes
+fresh
+rm "$R/data/sendspin-linux/network.conf"
+printf '02:11:22:a1:b2:c3\n' > "$R/sys/class/net/eth0/address"
+"$LN" up > /dev/null 2>&1
+check "$(grep -q 'hostname echo-link-a1b2c3' "$R/calls"; echo $?)" "default host name: echo-link-a1b2c3"
+
 echo
 [ $fails = 0 ] && echo "all passed" || echo "$fails failed"
 exit $((fails > 0))

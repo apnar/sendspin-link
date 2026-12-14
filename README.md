@@ -151,13 +151,15 @@ Day to day, once installed:
   for it, a press goes to the phone instead. **Held 10 s** (the ring fills from 3 s), it resets the network to DHCP
   and automatic and clears the settings page's password: the way back for a Link its network settings stranded (a
   network change on trial at that moment is dropped).
-- **Settings**: `http://echo-link.local/` (or its address): status, inputs, RCA outputs fixed or volume-controlled,
+- **Settings**: `http://echo-link-xxxxxx.local/` (`xxxxxx`: the last six digits of the Link's Ethernet MAC; your
+  router's client list shows the name too), or its address: status, inputs, RCA outputs fixed or volume-controlled,
   the sub out (crossover, level, polarity, RCA high-pass), maximum and start-up volume, knob, button and lights,
   the network (Ethernet or Wi-Fi, with a scan and a test join; changes revert unless confirmed), the phone setup on
-  or off, a password. The same settings are entities in Home Assistant.
+  or off, a password; updates of the player, a settings backup, a factory reset. The same settings are entities
+  in Home Assistant.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
-- **SSH**: `ssh root@echo-link.local` with the key you built in. `killall sendspin-link` restarts the daemon,
+- **SSH**: `ssh root@echo-link-xxxxxx.local` with the key you built in. `killall sendspin-link` restarts the daemon,
   `reboot` the Link.
 
 ## The lights

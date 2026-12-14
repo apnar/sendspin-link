@@ -323,6 +323,7 @@ a { color:var(--accent); }
     <button class="plain" id="log-btn">Show the log</button>
     <button class="plain" id="restart-btn">Restart the player</button>
     <button class="danger hw-linux" id="reboot-btn">Reboot the Link</button>
+    <button class="danger hidden" id="factory-btn">Factory reset</button>
     <span class="msg" id="maint-msg"></span>
   </div>
   <pre id="log" class="hidden"></pre>
@@ -372,6 +373,7 @@ async function loadSettings() {
   $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
   $("#backup-secrets-l").classList.toggle("hidden", !d.settings.password_set);
   $("#update-sec").classList.toggle("hidden", !caps.update);
+  $("#factory-btn").classList.toggle("hidden", !caps.factory_reset);
   if (caps.update && d.update) {
     $("#upd-version").textContent = caps.version;
     $("#upd-last").textContent = d.update.last || "-";
@@ -421,6 +423,8 @@ async function loadStatus() {
   document.title = d.name + " · sendspin-link";
   $("#subtitle").textContent = `sendspin-link ${d.version} · ${d.hostname}${d.ip ? " · " + d.ip : ""}`;
   let h = stat("Music Assistant", dot(d.connected, d.synced ? "Connected" : "Connected, syncing", "Not connected"));
+  if (d.mdns_conflict) h += stat("Name conflict", `<span style="color:var(--bad)">${esc(d.mdns_conflict)}</span>` +
+    ` <span style="color:var(--mute)">rename one of them (Player name, or the host name under Network)</span>`);
   h += stat("Playing", d.playing ? esc(d.format) : "Idle");
   h += stat("Volume", d.muted ? "Muted" : d.volume + " %");
   if (caps.hw) {
@@ -605,6 +609,19 @@ $("#log-btn").addEventListener("click", async () => {
 $("#restart-btn").addEventListener("click", async () => {
   const m = $("#maint-msg");
   try { await post("/api/restart", {}); msg(m, "Restarting…", "warn"); waitBack(m); } catch (e) { msg(m, e.message, "err"); }
+});
+$("#factory-btn").addEventListener("click", async () => {
+  if (!confirm("Factory reset?\n\nEverything goes back to the defaults: all settings, this page's password, the " +
+      "network (Ethernet with DHCP; the Wi-Fi forgotten) and the host name. Music Assistant sees a new player and " +
+      "Home Assistant has to add the Link again. The software and its log stay.\n\nDownload a backup first if you " +
+      "may want the settings back.")) return;
+  const m = $("#maint-msg");
+  try {
+    const r = await post("/api/factory-reset", { confirm: "erase" });
+    if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
+    m.innerHTML = `Resetting. The Link comes back on Ethernet with DHCP as <a href="${esc(r.url)}">${esc(r.url)}</a>.`;
+    m.className = "msg warn";
+  } catch (e) { msg(m, e.message, "err"); }
 });
 $("#reboot-btn").addEventListener("click", async () => {
   if (!confirm(caps.reboot_returns ?

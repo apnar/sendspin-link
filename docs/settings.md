@@ -1,6 +1,6 @@
 # Settings and the settings page
 
-The Link serves a settings page at **`http://<link>/`** (`http://echo-link.local/` by default). The daemon serves it
+The Link serves a settings page at **`http://<link>/`** (`http://echo-link-xxxxxx.local/` by default, `xxxxxx` the last six digits of the Ethernet MAC). The daemon serves it
 itself (`src/web_ui.cpp`, page in `src/web_page.h`): one HTML file with its script inline, nothing loaded from
 anywhere else, no extra process or package in the rootfs.
 
@@ -59,7 +59,14 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
 - **Backup**: the settings as a file, and a restore from one. See *Backup* below.
 - **Maintenance**: the daemon's log, restart the daemon, reboot the Link (it restarts straight back into
-  sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again).
+  sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
+  reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
+  with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
+  Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log stay.
+  `sendspin-link-run` does it at the next start, with the player stopped. The 10 s button hold is the hardware's
+  way back to this page (network and password); the page does the rest.
+- **Name conflicts**: another device answering for the Link's host name or player name (two Links named alike, by
+  hand) shows in the status, and in the log; rename one of them.
 
 Everything except the name and line-in on/off applies at once, without interrupting playback.
 

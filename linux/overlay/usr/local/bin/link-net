@@ -24,7 +24,8 @@
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
 #
 # network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
-#   HOSTNAME=echo-link                                        also the mDNS name (<HOSTNAME>.local)
+#   HOSTNAME=echo-link-a1b2c3                                 also the mDNS name (<HOSTNAME>.local); default:
+#                                                             echo-link- and the MAC's last three bytes
 #   ADDRESS=192.0.2.50/24 GATEWAY=192.0.2.1 DNS=192.0.2.1     a static address; without ADDRESS: DHCP. It is the
 #                                                             active interface's, Ethernet's or Wi-Fi's
 #   NTP="pool.ntp.org"                                        time servers
@@ -65,8 +66,14 @@ WAIT=${LINK_NET_WAIT:-90}
 
 uptime_s() { cut -d. -f1 $R/proc/uptime; }
 
+# echo-link-<the MAC's last three bytes>: the default host name (as sendspin-link-run and the ESPHome node name)
+default_host() {
+    mac=$(tr -d ':' < $R/sys/class/net/eth0/address 2> /dev/null)
+    echo "echo-link${mac:+-$(echo "$mac" | tail -c 7)}"
+}
+
 load() {
-    HOSTNAME=echo-link NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
+    HOSTNAME=$(default_host) NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
     # shellcheck source=/dev/null  # (the settings, KEY=value)
     [ -f $C ] && . $C
 }
@@ -342,12 +349,20 @@ up)
     ;;
 watch)
     # automatic: the cable decides; two looks 3 s apart agreeing before a switch (a cable being plugged in)
-    last=""
+    last="" carrier_was=""
     while true; do
         sleep 3
         load
         want=$(wanted)
         have=$(cat $IFACE 2>/dev/null)
+        # The cable back on Ethernet with DHCP: the lease renewed now (the Link may be on another network, or the
+        # router restarted), not at its half-life
+        carrier=$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)
+        if [ "$have" = eth0 ] && [ -z "$ADDRESS" ] && [ "$carrier_was" = 0 ] && [ "$carrier" = 1 ]; then
+            echo "link-net: the cable is back: renewing the DHCP lease"
+            pkill -USR1 -x udhcpc 2>/dev/null
+        fi
+        carrier_was=$carrier
         # Wi-Fi failed to load and Ethernet stands in: retry every 5 minutes, and then only the driver load first
         # (a full up flushes the addresses of the connection that works); up follows once the driver is there
         if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ]; then

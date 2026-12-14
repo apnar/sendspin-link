@@ -6,7 +6,8 @@
 // player) and _esphomelib._tcp (Home Assistant finds the device; esphome_api.h).  Answers queries for them (multicast,
 // or unicast to the asker for a QU question or one from another port than 5353), announces at start, whenever the
 // address changes and when a TXT record changes, says goodbye (TTL 0) at the end.  No probing: the names are the
-// owner's to keep unique.  One thread; IPv4 only.
+// owner's to keep unique (the host name's default carries the MAC's last three bytes); another device's answer that
+// claims one of them is noted (conflict()), for the page.  One thread; IPv4 only.
 #pragma once
 
 #include "util/waker.h"
@@ -48,6 +49,8 @@ public:
     // public for the fuzz harness; set_address_for_test gives it the address it answers with.
     std::vector<uint8_t> reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast);
     void set_address_for_test(uint32_t addr) { addr_ = addr; }
+    // Another device claiming our host name or a service instance name, seen in the last 10 minutes ("" for none)
+    std::string conflict() const;
 
 private:
     enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM };
@@ -57,6 +60,7 @@ private:
                                 uint16_t id = 0);
     void send(const std::vector<uint8_t>& p, const void* to, unsigned tolen);
     void announce(uint32_t ttl);
+    void check_conflict(const uint8_t* buf, size_t n, const std::string& host);   // under mu_
 
     std::string host_;
     std::mutex mu_;                 // services_
@@ -70,4 +74,7 @@ private:
     std::thread thread_;
     std::atomic<bool> run_{false};
     sl::Waker wake_;                 // a stop, or a request for the thread (add, set_txt, cycle)
+    mutable std::mutex conflict_mu_;
+    std::string conflict_;
+    int64_t conflict_ms_ = 0;
 };

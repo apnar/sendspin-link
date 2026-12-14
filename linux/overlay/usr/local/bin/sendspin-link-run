@@ -13,8 +13,22 @@ while [ -e /run/sendspin-link.hold ]; do sleep 1; done
 L=$S/log
 [ -f "$L" ] && [ "$(stat -c %s "$L")" -gt 1048576 ] && mv "$L" "$L.1"
 echo "=== start (Linux) $(date)" >> $L
-# The mDNS host: network.conf's HOSTNAME (NAME= there is an older place for the name: settings.conf's name wins)
-NAME="Echo Link" HOSTNAME=echo-link
+# A factory reset asked for on the settings page (the player wrote the marker and stopped): its settings, identity
+# (Music Assistant's pairing, Home Assistant's key), volume, time zone and the network settings gone, the network
+# back to Ethernet/automatic with DHCP under the default host name.  Done here, with the player stopped, so nothing
+# it holds is written back.  The log and the update folder stay
+if [ -f $S/factory-reset ]; then
+    rm -f $S/settings.conf $S/volume $S/esphome-key $S/pairing-token $S/sendspin.state $S/been-online
+    rm -f /data/sendspin-linux/network.conf /data/sendspin-linux/network.conf.prev /data/sendspin-linux/localtime
+    rm -f $S/factory-reset
+    sync
+    /usr/local/bin/link-net reset >> $L 2>&1
+    echo "=== factory reset done" >> $L
+fi
+# The mDNS host: network.conf's HOSTNAME, else echo-link-<the MAC's last three bytes> (as link-net and the ESPHome
+# node name: two Links never share a default).  NAME= there is an older place for the name: settings.conf's wins
+MAC=$(tr -d ':' < /sys/class/net/eth0/address 2> /dev/null)
+NAME="Echo Link" HOSTNAME=echo-link${MAC:+-$(echo "$MAC" | tail -c 7)}
 # shellcheck source=/dev/null
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
 # Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>

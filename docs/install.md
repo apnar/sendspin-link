@@ -84,8 +84,11 @@ A cold boot again (BROM, short hold). The action button pulses blue while the ke
 "ready", then two pulses when Music Assistant connects (all the lights: the README's *The lights*). Then:
 
 ```sh
-ssh root@echo-link.local 'tail /data/local/sendspin-link/log'
+ssh root@echo-link-xxxxxx.local 'tail /data/local/sendspin-link/log'
 ```
+
+(`xxxxxx`: the last six hex digits of the Link's Ethernet MAC, as the router's client list shows it; the same name is
+the device's in Home Assistant. Every Link's default differs, so two need no renaming.)
 
 Then add it in Home Assistant (Settings, Devices & services: it is offered as a discovered ESPHome device); Music
 Assistant pairs with the player through Home Assistant by itself ([home-assistant.md](home-assistant.md)). Without

@@ -55,7 +55,8 @@ sendspin-link [options]
   -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)
   -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)
   -m            no mDNS announcement
-  -H HOST       mDNS host name (default echo-link: echo-link.local)
+  -H HOST       mDNS host name (default echo-link: echo-link.local; on the Link sendspin-link-run passes
+                echo-link-<the MAC's last three bytes>)
   -L            measure the analog round trip with the line out wired to the line in, then exit
   -v            info logging (-vv debug); info shows the Pairing PSK on first boot
 ```

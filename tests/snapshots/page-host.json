@@ -36,6 +36,7 @@
  },
  "settings": {
   "caps": {
+   "factory_reset": "bool",
    "hw": "bool",
    "kernel": "string",
    "network": "bool",
