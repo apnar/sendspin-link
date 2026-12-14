@@ -64,7 +64,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Low-latency local monitor | Line-in reaches the Link's outputs only through MA, with buffer latency. | medium | open |
 | Pause while the line-in plays | Hand test 2026-12-13: while Music Assistant plays the Link's own line-in source back on the Link, the button's "pause" (and Home Assistant's) is refused by Music Assistant: the source has no queue. The button could stop instead, or mute, in that case. | small | open |
 | Subwoofer output | The Link has a SUB OUT jack after all (AOUT3's left channel, found by test tones 2026-12-11). Bass management: mono low-pass crossover, level, polarity, optional RCA high-pass, on the page and in Home Assistant. Second review (2026-12-12): the filtered paths padded 3 dB and made up on the DAC, the sub level on AOUT3's volume, glides instead of filter resets (tests/crossover_test.cpp). | medium | done (checked by ear 2026-12-13) |
-| Wi-Fi setup without Ethernet | Improv over Bluetooth LE from the Home Assistant app (echo-dot-assist's design and rules); Bluetooth on mainline needed kernel patch 7001. End-to-end tested through Home Assistant's improv_ble flow and a Bluetooth proxy (2026-12-12), from Ethernet and from Wi-Fi, a good and a wrong password. Review findings (Fable, 2026-12-12) fixed: Wi-Fi-to-Wi-Fi changes on trial, "set up" includes having been on a network, phone changes confirmed only with an address and DHCP, prepare-queue cap, time caps on a phone's link, radio off after a crash, controller loss handled, kernel quirk limited to the MT7668. Second review (Fable and Claude, 2026-12-12) fixed, and tested on the Link through Home Assistant: a slow switch while online ended the link before the phone heard the result; a wrong password on the test join starved Bluetooth for up to 25 s; a press renewed by failed switches without end (now three within 5 minutes); the 10 s reset confirmed a phone's change on trial (now drops it); a new phone could read the last one's address; controller loss noticed only on an advertising change (now asked every 30 s); drop() by descriptor number; log lines a peer could repeat; kexec reboots kept arguments a new image dropped. Left: password copies stay in a few buffers until overwritten; a late answer to a timed-out management command could pass for the next one of the same kind; a unit upgraded from an older build without Home Assistant or a password is open to any phone in its first outage, until it has been online once. Hand test 2026-12-13: the Home Assistant phone app (it showed the Link by name) and a real press of the button worked. Open: Improv's own phone apps (Android, iOS) untested; the device info and address do not fit a 23-byte MTU; patch 7001 not in upstream form. | large | done |
+| Wi-Fi setup without Ethernet | Improv over Bluetooth LE from the Home Assistant app (echo-dot-assist's design and rules); Bluetooth on mainline needed kernel patch 7001. End-to-end tested through Home Assistant's improv_ble flow and a Bluetooth proxy (2026-12-12), from Ethernet and from Wi-Fi, a good and a wrong password. Review findings (Fable, 2026-12-12) fixed: Wi-Fi-to-Wi-Fi changes on trial, "set up" includes having been on a network, phone changes confirmed only with an address and DHCP, prepare-queue cap, time caps on a phone's link, radio off after a crash, controller loss handled, kernel quirk limited to the MT7668. Second review (Fable and Claude, 2026-12-12) fixed, and tested on the Link through Home Assistant: a slow switch while online ended the link before the phone heard the result; a wrong password on the test join starved Bluetooth for up to 25 s; a press renewed by failed switches without end (now three within 5 minutes); the 10 s reset confirmed a phone's change on trial (now drops it); a new phone could read the last one's address; controller loss noticed only on an advertising change (now asked every 30 s); drop() by descriptor number; log lines a peer could repeat; kexec reboots kept arguments a new image dropped. Left: password copies stay in a few buffers until overwritten; a late answer to a timed-out management command could pass for the next one of the same kind; a unit upgraded from an older build without Home Assistant or a password is open to any phone in its first outage, until it has been online once. Hand test 2026-12-13: the Home Assistant phone app (it showed the Link by name) and a real press of the button worked. Open: the improv-wifi.com web client (Web Bluetooth in Chrome or Edge; not iOS Safari) untested; the device info and address do not fit a 23-byte MTU; patch 7001 not in upstream form. | large | done |
 | Home Assistant keeps an old address | After the Link moved from Wi-Fi back to Ethernet (2026-12-12), Home Assistant kept retrying the Wi-Fi address for ~10 minutes although the Link re-announced; a player restart (a fresh announcement) fixed it. Look at what Home Assistant's ESPHome discovery ignores. | small | open |
 | Player stuck while stopping | Once (2026-12-12), stopping the player hung: the output thread in a blocking PCM write, the main thread waiting in the client's stop. Not reproduced since; link-alive kills it after ~75 s and it restarts. | small | open |
 
@@ -83,6 +83,81 @@ balance/EQ; muting line out while headphones are plugged; settings export/import
 | Wi-Fi test join | Duplicates what trial-and-revert protects. | open |
 | In-daemon SHA-1/PBKDF2 | wpa_supplicant could derive the WPA2 key from the stored passphrase. | open |
 | Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | partly: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the `swdl` log writes and the USB root shell open |
+
+## Maturity and completeness review (2026-12-13)
+
+An independent review (Fable) of 7727a04 for code maturity, feature completeness and suggestions; the untethered
+boot was out of scope. Verdict: maturity late alpha / early beta (structure, parser fuzzing, network trial and
+revert, secret handling and CI above what the project's age suggests; limited by one unit, no soak data, the
+audio path being the least tested module, everything as root, no releases, and the Music Assistant reconnect
+workaround). Completeness about 7/10 as a Music Assistant endpoint, 5/10 against a WiiM-class streamer: the gaps
+are in the appliance layer (update, backup, digital-out volume and mute, input intelligence, diagnostics, factory
+reset). All items **open** unless marked.
+
+### Findings
+
+| # | Sev. | Finding | Where | Status |
+|---|---|---|---|---|
+| F1 | med | An underrun drops the period without reporting it played, so sendspin-cpp's queue estimate grows by up to 10 ms per underrun until the next stream clear. Retry the buffer after PREPARE, or report the dropped frames as played. | `src/alsa_output.cpp` write loop | open |
+| F2 | med | Blocking PCM read/write with no timeout: a stalled device hangs stop and capture shutdown; the likely cause of "Player stuck while stopping". `O_NONBLOCK` + `poll()` with a timeout, then drop and reopen. | `alsa_output.cpp`, `alsa_capture.cpp` | open |
+| F3 | med | No real-time scheduling or `mlockall` for the audio threads (10 ms periods, 40 ms buffer, scripts forked every few seconds). Impact unverified. | `src/`, kernel config | open |
+| F4 | low | A failed output open is retried and logged on every chunk. | `src/player_glue.h` | open |
+| F5 | low | `frame_bytes_`, `rate_`, `period_` read across threads without the lock. | `alsa_output.cpp` | open |
+| F6 | low | The main loop forks and waits for `link-net status` every 5 s on Wi-Fi; knob and LEDs stall meanwhile (audio does not). | `src/net_control.cpp` | open |
+| F7 | low-med | The daemon log on userdata is rotated only at daemon start, so it grows unbounded in a long run. | `sendspin-link-run` | open |
+| F8 | low | `startup_volume` is applied on every daemon start, including restarts the daemon triggers itself. | `src/app.cpp` | open |
+| F9 | low | `fork()` in a multithreaded process, then allocation in the child. | process runner | open |
+| F10 | low-med | Everything runs as root in one process; no privilege drop for the parsers. | whole daemon | open |
+| F11 | med | mDNS has no probing or conflict handling, and every unit defaults to `echo-link.local` and "Echo Link". Default the host name to `echo-link-xxxxxx` (or probe). Needed before the second unit. | `src/mdns_responder.cpp`, `src/settings.h` | open |
+| F12 | low | mDNS gaps: unicast replies omit the question section; an ANY query returns SRV but not TXT; no NSEC for AAAA; no re-announce after a carrier flap with the same address (may explain "Home Assistant keeps an old address"); old interface's group never left. | `src/mdns_responder.cpp` | open |
+| F13 | low-med | The DHCP lease is not renewed when the Ethernet carrier returns; the old address stays until T1. | `link-net` | open |
+| F14 | low | Fire OS's system partition is mounted `ro` without `noload`; a journal replay would write to it. Unverified whether it has a journal. | `link-net` firmware copy | check |
+| F15 | low | Wi-Fi power save and roaming left at driver defaults. Unverified impact. | `link-net` | check |
+| F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | open (partly #17) |
+| F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | open |
+| F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | open |
+| F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | open |
+| F20 | med | Music Assistant reconnection rests on the withdraw/re-announce cycle; the upstream reports are drafted, not filed. File them, and send a close frame on stop in the pinned sendspin-cpp; keep the cycle as a fallback. | `src/app.cpp`, `docs/upstream.md` | open (needs the owner's OK to file) |
+| F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | open |
+| F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | open |
+| F23 | low | Tests: Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
+| F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | open |
+| F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | open |
+
+### Missing or weak features
+
+| # | Feature | Value | Size | Suggested approach | Status |
+|---|---|---|---|---|---|
+| M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | open |
+| M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | open |
+| M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | open |
+| M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | open |
+| M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | open |
+| M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | open |
+| M7 | Input gain and clip indication | med | small | A setting for "CS42526 ADC Gain" (fixed at 23 today), a peak meter on the page, a clipping binary sensor. Pair with 24-bit capture. | open |
+| M8 | Observability (already should-have) | med | small | Add playing/format, mute, a reboot button, last-restart reason, sync delay, xrun counters; a diagnostics download (log, link-net log, dmesg tail, status JSON). | open |
+| M9 | Volume, mute and input on the page | low-med | small | Through the existing listener paths. | open |
+| M10 | Button and knob (already should-have) | med | small | Also: turning the knob while muted unmutes; button pause falls back to mute while the line-in plays. | open |
+| M11 | LED for muted and no network (already should-have) | med | small | Dim amber button for muted; slow blink for no network outside setup. | open |
+| M12 | Balance/mono/tone/EQ (already nice-to-have) | med | small–medium | Shelves on the RCA pair with the existing biquads, bit-exact bypass when flat. | open |
+| M13 | 24-bit capture; 88.2/96 kHz (already listed) | low-med | small; medium–large | As listed. | open |
+| M14 | Low-latency local monitor (already should-have) | med | medium | Reviewer weights it up: it makes the Link a preamp when Music Assistant or the network is down. | open |
+| M15 | Pairing without Home Assistant (already should-have) | med | small | Token as text/QR on the page only with a password set, or behind a button press. | open |
+| M16 | Sub delay and test tone | low | small | 0–10 ms delay for placement; a test-tone button. | open |
+| M17 | Bluetooth sink, setup AP, IPv6, visualizer (already nice-to-have) | low-med | large/medium | None before M1–M5. | open |
+
+Complete enough for now: first-run setup, network recovery, Home Assistant settings entities, sub crossover,
+volume taper and limits, headphone detection.
+
+### Reviewer's order
+
+1. Harden the audio thread: F1–F4, F21, xrun counters.
+2. Update and backup: M1 stage one, M2, tagged releases.
+3. Prepare for the second unit: F11, F13, M3; then the documented install end to end and a multi-day soak.
+4. Music Assistant reconnection without the workaround: F20.
+5. Digital I/O: M4, M5, M6.
+
+Batch with any of these: F7, F16, F22, F25.
 
 ## Refactoring pass (plan of 2026-12-13)
 

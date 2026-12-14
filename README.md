@@ -57,7 +57,7 @@ written down in [`docs/`](docs/).
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
-| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. Improv's own phone apps are not yet tried |
+| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. the improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried |
 | Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
