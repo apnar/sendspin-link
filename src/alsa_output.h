@@ -7,18 +7,24 @@
 //     (headphones, S/PDIF) the pair as it is; AOUT3 left (the sub out) the crossover's sub, AOUT3 right nothing
 //     (no jack) -- crossover.h;
 //   - timed by the driver: after each period written, what ALSA still holds ahead of its last frame
-//     (SNDRV_PCM_IOCTL_DELAY) is when that frame leaves, plus latency_us below the DMA (the DAC's own delay;
-//     not measured yet);
-//   - silence between streams keeps the clock running; a format change reopens it.
+//     (SNDRV_PCM_IOCTL_DELAY) is when that frame leaves, plus latency_us below the DMA (the DAC's own delay,
+//     options.cpp);
+//   - silence between streams keeps the clock running; a format change reopens it;
+//   - every frame taken is reported played exactly once, also when it never reaches the DAC (an underrun the retry
+//     could not save, a write error, a stall): the library counts it as queued until then;
+//   - non-blocking (pcm_io.h): a device that stops taking audio for a second is dropped and prepared again (counted
+//     as a stall), and close() never waits on it; the thread runs SCHED_FIFO.
 #pragma once
 
 #include "crossover.h"
+#include "pcm_io.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -26,7 +32,10 @@
 class AlsaOutput {
 public:
     using PlayedFn = std::function<void(uint32_t frames, int64_t finish_us)>;
-    AlsaOutput(int64_t latency_us, PlayedFn played) : latency_us_(latency_us), played_(std::move(played)) {}
+    using ClockFn = std::function<int64_t()>;
+    // pcm: the device (default: the kernel's card 0 device 0); now: the clock played times are on (default:
+    // sendspin-cpp's) -- both for the tests
+    AlsaOutput(int64_t latency_us, PlayedFn played, PcmFactory pcm = {}, ClockFn now = {});
     ~AlsaOutput();
     AlsaOutput(const AlsaOutput&) = delete;
     AlsaOutput& operator=(const AlsaOutput&) = delete;
@@ -40,20 +49,31 @@ public:
     void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (dac_volume.h: what AOUT3 cannot give)
     void close();
 
+    // Since this object was made: periods the device ran dry before (underruns), and times it stopped taking audio
+    uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+    uint32_t stalls() const { return stalls_.load(std::memory_order_relaxed); }
+
     static constexpr int CARD = 0, DEVICE = 0, OUT_CHANNELS = 6;
+    static constexpr uint32_t PERIOD_MS = 10, PERIODS = 4;   // 40 ms in the DMA buffer
+    static constexpr int STALL_MS = 1000;
 
 private:
-    bool open_pcm();
     void run();
+    bool write_period(const int32_t* buf, unsigned& write_errors);
     size_t take(uint8_t* dst, size_t max_bytes);
 
     int64_t latency_us_;
     PlayedFn played_;
+    PcmFactory make_pcm_;
+    ClockFn now_;
 
-    int fd_ = -1;
+    // Set by configure() (the caller's thread) while no output thread runs; frame_bytes_ also read by write() and
+    // clear(), so it changes under mu_
+    std::unique_ptr<PcmIo> pcm_;
     uint32_t rate_ = 0, period_ = 0;
     uint8_t channels_ = 0, bits_ = 0;
     size_t frame_bytes_ = 0;
+    std::atomic<uint32_t> underruns_{0}, stalls_{0};
 
     std::vector<uint8_t> ring_;
     size_t head_ = 0, tail_ = 0, fill_ = 0;

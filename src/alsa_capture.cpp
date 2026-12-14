@@ -1,13 +1,7 @@
 // sendspin-link: line-in capture straight from ALSA (alsa_capture.h says why)
 #include "alsa_capture.h"
+#include "util/clock.h"
 #include "util/log.h"
-
-#include "sendspin/client.h"
-
-#include <fcntl.h>
-#include <sound/asound.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 #include <cerrno>
 #include <chrono>
@@ -15,81 +9,35 @@
 #include <cstring>
 #include <vector>
 
-namespace {
-
-// hw_params as tinyalsa fills them: every mask and interval open, then the few we need pinned
-snd_mask* mask(snd_pcm_hw_params& p, int n) { return &p.masks[n - SNDRV_PCM_HW_PARAM_FIRST_MASK]; }
-snd_interval* ival(snd_pcm_hw_params& p, int n) { return &p.intervals[n - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL]; }
-
-void set_mask(snd_pcm_hw_params& p, int n, unsigned bit) {
-    snd_mask* m = mask(p, n);
-    std::memset(m->bits, 0, sizeof m->bits);
-    m->bits[bit >> 5] |= 1u << (bit & 31);
-}
-
-void set_int(snd_pcm_hw_params& p, int n, unsigned v) {
-    snd_interval* i = ival(p, n);
-    i->min = i->max = v;
-    i->integer = 1;
-}
-
-void hw_init(snd_pcm_hw_params& p) {
-    std::memset(&p, 0, sizeof p);
-    for (int n = SNDRV_PCM_HW_PARAM_FIRST_MASK; n <= SNDRV_PCM_HW_PARAM_LAST_MASK; n++)
-        std::memset(mask(p, n)->bits, 0xff, sizeof mask(p, n)->bits);
-    for (int n = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL; n <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; n++) {
-        ival(p, n)->min = 0;
-        ival(p, n)->max = ~0u;
+AlsaCapture::AlsaCapture(int device, double threshold_dbfs, SinkFn sink, PcmFactory pcm, ClockFn now)
+    : device_(device), sink_(std::move(sink)), make_pcm_(std::move(pcm)), now_(std::move(now)) {
+    set_threshold(threshold_dbfs);
+    if (!make_pcm_) {
+        make_pcm_ = [device] {
+            char path[64];
+            std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dc", CARD, device);
+            return kernel_pcm(path, "capture");
+        };
     }
-    p.rmask = ~0u;
-    p.info = ~0u;
+    if (!now_) now_ = sl::audio_us;
 }
-
-}  // namespace
 
 bool AlsaCapture::open_pcm() {
-    char path[64];
-    std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dc", CARD, device_);
-    fd_ = ::open(path, O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) { LOGW("capture", "%s: %s", path, sl::log::err().c_str()); return false; }
-
-    snd_pcm_hw_params hw;
-    hw_init(hw);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
-    set_int(hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, 16);
-    set_int(hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, 16 * CHANNELS);
-    set_int(hw, SNDRV_PCM_HW_PARAM_CHANNELS, CHANNELS);
-    set_int(hw, SNDRV_PCM_HW_PARAM_RATE, RATE);
-    set_int(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, PERIOD_FRAMES);
-    set_int(hw, SNDRV_PCM_HW_PARAM_PERIODS, PERIODS);
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hw)) {
-        LOGW("capture", "device %d refuses 48 kHz stereo 16-bit, %u x %u frames: %s", device_, PERIODS,
-                     PERIOD_FRAMES, sl::log::err().c_str());
-        ::close(fd_); fd_ = -1;
-        return false;
-    }
-
-    snd_pcm_sw_params sw;
-    std::memset(&sw, 0, sizeof sw);
-    sw.tstamp_mode = SNDRV_PCM_TSTAMP_ENABLE;
-    sw.period_step = 1;
-    sw.avail_min = PERIOD_FRAMES;
-    sw.start_threshold = 1;
-    sw.stop_threshold = PERIOD_FRAMES * PERIODS;      // a full buffer is an overrun: recover() starts again
-    sw.boundary = PERIOD_FRAMES * PERIODS;
-    while (sw.boundary * 2 <= 0x7fffffffu - PERIOD_FRAMES * PERIODS) sw.boundary *= 2;
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw)) {
-        LOGW("capture", "sw params: %s", sl::log::err().c_str());
-        ::close(fd_); fd_ = -1;
-        return false;
-    }
-    return recover();
+    auto pcm = make_pcm_();
+    PcmConfig c;
+    c.capture = true;
+    c.rate = RATE;
+    c.channels = CHANNELS;
+    c.sample_bits = 16;
+    c.period = PERIOD_FRAMES;
+    c.periods = PERIODS;   // a full buffer is an overrun: recover() starts again
+    if (!pcm || !pcm->open(c)) return false;
+    pcm_ = std::move(pcm);
+    return true;
 }
 
 bool AlsaCapture::recover() {
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE) || ioctl(fd_, SNDRV_PCM_IOCTL_START)) {
+    if (!pcm_->prepare() || !pcm_->start()) {
         LOGW("capture", "start: %s", sl::log::err().c_str());
         return false;
     }
@@ -108,52 +56,69 @@ bool AlsaCapture::start() {
 void AlsaCapture::stop() {
     run_.store(false);
     if (thread_.joinable()) thread_.join();
-    if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+    if (pcm_) { pcm_->close(); pcm_.reset(); }
 }
 
 void AlsaCapture::run() {
+    set_realtime("capture", 55);
     std::vector<int16_t> buf(PERIOD_FRAMES * CHANNELS);
-    unsigned overruns = 0, reopens = 0;
+    uint32_t got = 0;          // frames of the period read so far
+    unsigned reopens = 0;
+    int64_t last_data_ms = sl::mono_ms();
     // An error other than an overrun (the device gone wrong under us): closed and opened again, 1 s, 2 s, ...
     // 30 s apart, rather than the line-in going dead until the daemon restarts
     auto reopen = [&] {
-        if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+        if (pcm_) { pcm_->close(); pcm_.reset(); }
         present_.store(false);
         above_ms_ = below_ms_ = 0;
+        got = 0;
         for (unsigned wait_s = 1; run_.load(); wait_s = wait_s < 30 ? wait_s * 2 : 30) {
             for (unsigned i = 0; i < wait_s * 10 && run_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (!run_.load()) return;
             if (open_pcm()) {
                 LOGI("capture", "open again (%u)", ++reopens);
+                last_data_ms = sl::mono_ms();
                 return;
             }
         }
     };
     while (run_.load()) {
-        if (fd_ < 0) { reopen(); continue; }
-        snd_xferi x{};
-        x.buf = buf.data();
-        x.frames = PERIOD_FRAMES;
-        if (ioctl(fd_, SNDRV_PCM_IOCTL_READI_FRAMES, &x)) {
-            if (errno == EPIPE) {           // overrun: the reader fell 160 ms behind
-                ++overruns;
-                if (overruns <= 5 || overruns % 100 == 0) LOGW("capture", "overrun %u", overruns);
-                if (!recover()) reopen();
-                continue;
-            }
-            if (errno == EINTR || errno == EAGAIN) continue;
-            LOGW("capture", "read: %s", sl::log::err().c_str());
-            reopen();
+        if (!pcm_) { reopen(); continue; }
+        long r = pcm_->transfer(buf.data() + static_cast<size_t>(got) * CHANNELS, PERIOD_FRAMES - got);
+        if (r > 0) {
+            got += static_cast<uint32_t>(r);
+            last_data_ms = sl::mono_ms();
+            if (got < PERIOD_FRAMES) continue;
+            got = 0;
+            int64_t now = now_();
+            // What the driver holds beyond this period is newer: the period's first sample is that much plus one
+            // period older than now, and CAPTURE_LATENCY_US older again at the jack (the converters' own delay)
+            long delay = pcm_->delay();
+            if (delay < 0) delay = 0;
+            int64_t first_us = now - (static_cast<int64_t>(delay) + PERIOD_FRAMES) * 1000000 / RATE - CAPTURE_LATENCY_US;
+            on_period(buf.data(), first_us);
             continue;
         }
-        int64_t now = sendspin::SendspinClient::now_us();
-        // What the driver holds beyond this period is newer: the period's first sample is that much plus one
-        // period older than now, and CAPTURE_LATENCY_US older again at the jack (the converters' own delay)
-        snd_pcm_sframes_t delay = 0;
-        if (ioctl(fd_, SNDRV_PCM_IOCTL_DELAY, &delay) || delay < 0) delay = 0;
-        int64_t first_us = now - (static_cast<int64_t>(delay) + static_cast<int64_t>(x.result)) * 1000000 / RATE
-                           - CAPTURE_LATENCY_US;
-        if (x.result == static_cast<snd_pcm_sframes_t>(PERIOD_FRAMES)) on_period(buf.data(), first_us);
+        if (r == -EAGAIN) {
+            if (pcm_->wait(100) > 0) continue;
+            if (sl::mono_ms() - last_data_ms < STALL_MS) continue;
+            uint32_t n = ++stalls_;
+            if (n <= 5 || n % 100 == 0) LOGW("capture", "nothing from the device for %d ms: started again (%u)", STALL_MS, n);
+            got = 0;
+            last_data_ms = sl::mono_ms();
+            if (!recover()) reopen();
+            continue;
+        }
+        if (r == -EINTR) continue;
+        if (r == -EPIPE) {           // overrun: the reader fell 160 ms behind
+            uint32_t n = ++overruns_;
+            if (n <= 5 || n % 100 == 0) LOGW("capture", "overrun %u", n);
+            got = 0;
+            if (!recover()) reopen();
+            continue;
+        }
+        LOGW("capture", "read: %s", sl::log::err(static_cast<int>(-r)).c_str());
+        reopen();
     }
     LOGI("capture", "stopped");
     present_.store(false);

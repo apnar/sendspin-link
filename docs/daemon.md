@@ -76,8 +76,19 @@ Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs an
 - 10 ms periods, 40 ms in the DMA buffer; silence between streams keeps the clock
   running; a format change plays out what was taken, then reopens;
 - **timed by the driver**: after each period, what ALSA still holds ahead of its last real frame
-  (`SNDRV_PCM_IOCTL_DELAY`) is when that frame leaves, plus `-l` for the DAC itself. Frames dropped at a stream
-  end or a format change are reported as played (sendspin-cpp counts them as queued until they are).
+  (`SNDRV_PCM_IOCTL_DELAY`) is when that frame leaves, plus `-l` for the DAC itself. Every frame taken is reported
+  played exactly once, also when it never reaches the DAC (dropped at a stream end or a format change, lost to an
+  underrun, a write error or a stall): sendspin-cpp counts it as queued until then;
+- **glitches**: an underrun prepares the device and writes the same period again into the fresh buffer (a second
+  underrun on it loses it). The device is opened non-blocking and waited on with `poll()` in 100 ms steps, so
+  stopping never hangs on it; one that takes nothing for a second is dropped and prepared again (a *stall*). A
+  format the device refuses is tried again after 2 s, not with every chunk. Underruns and stalls are counted
+  (settings page, Home Assistant);
+- the thread runs `SCHED_FIFO` (priority 60), and the daemon's memory is locked as it is touched (`mlockall`,
+  `MCL_ONFAULT`).
+
+The PCM itself is behind a small interface (`pcm_io.h`, the kernel's in `pcm_kernel.cpp`), shared by the output
+and the capture; `tests/alsa_io_test.cpp` runs both against a fake device.
 
 The volume is the CS42526's own attenuator (`link_hw.cpp`, `dac_volume.h`), restored at start from `<state>/volume` (the library
 starts every run at 0 and reports that to the server, which would otherwise take it).
@@ -85,7 +96,8 @@ starts every run at 0 and reports that to the server, which would otherwise take
 ## Line input (`alsa_capture.cpp`)
 
 The card's "Line In Capture" PCM (the CS8422's SRC output, 48 kHz stereo), read with raw ALSA ioctls in 20 ms
-periods. Each period is stamped with
+periods (non-blocking, `SCHED_FIFO` priority 55; an overrun, or 2 s with nothing from the device, starts it again,
+and both are counted). Each period is stamped with
 its capture time from the driver's delay, less 1.445 ms for the ADC and the SRC. The RMS level drives the
 signal-present report (100 ms above the threshold = present; below it for the silence setting, 3 s by default =
 absent), which Music Assistant's plugin can use to

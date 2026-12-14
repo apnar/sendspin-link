@@ -15,12 +15,15 @@
   "hostname": "string",
   "iface": "string",
   "improv": "string",
+  "in_stalls": "number",
   "input": "string",
   "ip": "string",
   "level": "number",
   "muted": "bool",
   "name": "string",
   "net_pending": "number",
+  "out_stalls": "number",
+  "overruns": "number",
   "playing": "bool",
   "signal": "bool",
   "soc_temp": "number",
@@ -42,6 +45,7 @@
    "vproc_uv": "number"
   },
   "tz": "string",
+  "underruns": "number",
   "uptime": "number",
   "version": "string",
   "volume": "number"

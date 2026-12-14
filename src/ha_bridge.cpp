@@ -2,6 +2,7 @@
 #include "ha_bridge.h"
 
 #include <cmath>
+#include <tuple>
 
 namespace {
 
@@ -63,6 +64,14 @@ std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net, bool soc_temp) {
     if (hw) {
         v.push_back(entity(K::TEXT_SENSOR, HK_CUR_INPUT, "current_input", "Current input", "mdi:import", "", EsphomeApi::NONE));
         v.push_back(entity(K::BINARY_SENSOR, HK_HEADPHONES, "headphones", "Headphones", "", "plug", EsphomeApi::DIAGNOSTIC));
+        // since the player started (a restart starts them again: total_increasing)
+        for (auto [key, id, name] : {std::tuple{HK_UNDERRUNS, "output_underruns", "Output underruns"},
+                                     std::tuple{HK_OVERRUNS, "line_in_overruns", "Line-in overruns"}}) {
+            E x = entity(K::SENSOR, key, id, name, "mdi:waveform", "", EsphomeApi::DIAGNOSTIC);
+            x.decimals = 0;
+            x.state_class = 2;
+            v.push_back(x);
+        }
     }
     if (net) {
         v.push_back(entity(K::TEXT_SENSOR, HK_CONNECTION, "connection", "Connection", "mdi:lan-connect", "",

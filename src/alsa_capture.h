@@ -4,8 +4,9 @@
 // converter) arrives on the "echo-link" card's "Line In Capture" PCM (sendspin-link-run finds its device number),
 // 48 kHz stereo; a radio on the RCA input measures about -19 dBFS RMS there.
 //
-// Raw ioctls on /dev/snd/pcmC<card>D<device>c (the kernel's own interface: no tinyalsa needed), a reader thread,
-// 20 ms periods.  It runs whenever capture is enabled, not only while the server streams: its RMS level drives
+// Raw ioctls on /dev/snd/pcmC<card>D<device>c (the kernel's own interface, pcm_io.h: no tinyalsa needed), a reader
+// thread at SCHED_FIFO, 20 ms periods, non-blocking: a device that delivers nothing for STALL_MS is started again
+// (counted as a stall), and stop() never waits on it.  It runs whenever capture is enabled, not only while the server streams: its RMS level drives
 // the signal-present report (the server may start a Live Input on it).  While streaming, each period goes to the
 // sink with its first sample's capture time on the client's clock.
 #pragma once
@@ -15,15 +16,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <thread>
+
+#include "pcm_io.h"
 
 class AlsaCapture {
 public:
     using SinkFn = std::function<void(const uint8_t* pcm, size_t len, int64_t capture_us)>;
+    using ClockFn = std::function<int64_t()>;
 
-    AlsaCapture(int device, double threshold_dbfs, SinkFn sink) : device_(device), sink_(std::move(sink)) {
-        set_threshold(threshold_dbfs);
-    }
+    // pcm: the device (default: the kernel's card 0, this device); now: the clock capture times are on (default:
+    // sendspin-cpp's) -- both for the tests
+    AlsaCapture(int device, double threshold_dbfs, SinkFn sink, PcmFactory pcm = {}, ClockFn now = {});
     ~AlsaCapture() { stop(); }
     AlsaCapture(const AlsaCapture&) = delete;
     AlsaCapture& operator=(const AlsaCapture&) = delete;
@@ -37,9 +42,13 @@ public:
     bool streaming() const { return streaming_.load(std::memory_order_relaxed); }
     bool signal_present() const { return present_.load(std::memory_order_relaxed); }
     float level_dbfs() const { return level_.load(std::memory_order_relaxed); }
+    // Since this object was made: times the reader fell behind (overruns), and times the device delivered nothing
+    uint32_t overruns() const { return overruns_.load(std::memory_order_relaxed); }
+    uint32_t stalls() const { return stalls_.load(std::memory_order_relaxed); }
 
     static constexpr uint32_t RATE = 48000;
     static constexpr uint8_t CHANNELS = 2;
+    static constexpr int STALL_MS = 2000;
 
 private:
     bool open_pcm();
@@ -58,14 +67,17 @@ private:
 
     int device_;
     SinkFn sink_;
+    PcmFactory make_pcm_;
+    ClockFn now_;
     std::atomic<double> threshold_ms_{0};          // threshold as a mean square of int16 samples
     std::atomic<uint32_t> absent_hold_ms_{3000};   // below it this long: absent (default: gaps between tracks)
 
-    int fd_ = -1;
+    std::unique_ptr<PcmIo> pcm_;
     std::thread thread_;
     std::atomic<bool> run_{false};
     std::atomic<bool> streaming_{false};
     std::atomic<bool> present_{false};
     std::atomic<float> level_{-120.0f};
+    std::atomic<uint32_t> overruns_{0}, stalls_{0};
     uint32_t above_ms_ = 0, below_ms_ = 0;
 };

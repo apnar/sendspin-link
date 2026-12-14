@@ -30,14 +30,21 @@ struct Player : sendspin::PlayerRoleListener {
     std::atomic<uint8_t> vol{100};
     std::atomic<bool> muted{false};
     std::atomic<bool> shown{false};                 // a change to show on the LEDs (main loop)
+    int64_t retry_ms = 0;                           // a failed open of this format is tried again from then
 
     size_t on_audio_output(std::span<const uint8_t> pcm, const sendspin::AudioFormat& format, uint32_t timeout_ms) override {
         if (!open || format != fmt) {
+            // the same format that just failed: dropped until it is time to try again (not reopened, and logged,
+            // with every chunk)
+            if (!open && format == fmt && sl::mono_ms() < retry_ms) return pcm.size();
             open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
             fmt = format;
             rate.store(format.sample_rate);
             bits.store(format.bits_per_sample);
-            if (!open) return pcm.size();   // unplayable: drop rather than stall the sync task
+            if (!open) {   // unplayable: drop rather than stall the sync task
+                retry_ms = sl::mono_ms() + 2000;
+                return pcm.size();
+            }
         }
         if (!pcm.empty()) last_audio_ms.store(sl::mono_ms());
         return out.write(pcm.data(), pcm.size(), timeout_ms);

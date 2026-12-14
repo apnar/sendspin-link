@@ -48,7 +48,7 @@ public:
         float min = 0, max = 0, step = 1;   // number
         int mode = 0;                       // number: 0 auto, 1 box, 2 slider
         int decimals = 0;                   // sensor
-        int state_class = 0;                // sensor: 1 measurement
+        int state_class = 0;                // sensor: 1 measurement, 2 total increasing
         bool disabled_by_default = false;
     };
     struct State {          // a state, or a command's value: b (switch, binary), f (number, sensor), s (select, text)

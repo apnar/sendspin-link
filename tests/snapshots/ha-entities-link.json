@@ -317,6 +317,28 @@
   "disabled_by_default": false
  },
  {
+  "kind": "SensorInfo",
+  "key": 28,
+  "object_id": "output_underruns",
+  "name": "Output underruns",
+  "icon": "mdi:waveform",
+  "category": 2,
+  "accuracy_decimals": 0,
+  "state_class": 2,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "SensorInfo",
+  "key": 29,
+  "object_id": "line_in_overruns",
+  "name": "Line-in overruns",
+  "icon": "mdi:waveform",
+  "category": 2,
+  "accuracy_decimals": 0,
+  "state_class": 2,
+  "disabled_by_default": false
+ },
+ {
   "kind": "ButtonInfo",
   "key": 30,
   "object_id": "restart",

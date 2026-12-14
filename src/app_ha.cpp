@@ -96,6 +96,8 @@ EsphomeApi::State App::ha_state(uint32_t key) {
             st.missing = s.iface != "wlan0" || !s.wifi_signal;
             break;
         case HK_SOC_TEMP: st.f = s.soc_temp; st.missing = std::isnan(s.soc_temp); break;
+        case HK_UNDERRUNS: st.f = static_cast<float>(s.underruns + s.out_stalls); break;
+        case HK_OVERRUNS: st.f = static_cast<float>(s.overruns + s.in_stalls); st.missing = !cap_; break;
         default: st.missing = true;
     }
     return st;
@@ -154,6 +156,17 @@ void App::publish_status() {
         keys.push_back(HK_SOC_TEMP);
         temp_told_ms_ = now;
         temp_told_ = st.soc_temp;
+    }
+    // the glitch counters at most every 30 s
+    if (ON_LINK) {
+        const uint32_t under = st.underruns + st.out_stalls, over = st.overruns + st.in_stalls;
+        if (!told_any_ || (now - xruns_told_ms_ >= 30000 && (under != under_told_ || over != over_told_))) {
+            if (!told_any_ || under != under_told_) keys.push_back(HK_UNDERRUNS);
+            if (!told_any_ || over != over_told_) keys.push_back(HK_OVERRUNS);
+            xruns_told_ms_ = now;
+            under_told_ = under;
+            over_told_ = over;
+        }
     }
     if (now - level_told_ms_ >= 10000 && std::lround(st.level) != std::lround(told_.level)) {
         keys.push_back(HK_LEVEL);

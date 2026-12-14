@@ -1,13 +1,7 @@
 // sendspin-link: the player role's output straight to ALSA (alsa_output.h says why and how)
 #include "alsa_output.h"
+#include "util/clock.h"
 #include "util/log.h"
-
-#include "sendspin/client.h"
-
-#include <fcntl.h>
-#include <sound/asound.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -15,44 +9,27 @@
 #include <cstdio>
 #include <cstring>
 
-namespace {
-
-snd_mask* mask(snd_pcm_hw_params& p, int n) { return &p.masks[n - SNDRV_PCM_HW_PARAM_FIRST_MASK]; }
-snd_interval* ival(snd_pcm_hw_params& p, int n) { return &p.intervals[n - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL]; }
-void set_mask(snd_pcm_hw_params& p, int n, unsigned bit) {
-    std::memset(mask(p, n)->bits, 0, sizeof mask(p, n)->bits);
-    mask(p, n)->bits[bit >> 5] |= 1u << (bit & 31);
-}
-void set_int(snd_pcm_hw_params& p, int n, unsigned v) {
-    ival(p, n)->min = ival(p, n)->max = v;
-    ival(p, n)->integer = 1;
-}
-void hw_init(snd_pcm_hw_params& p) {
-    std::memset(&p, 0, sizeof p);
-    for (int n = SNDRV_PCM_HW_PARAM_FIRST_MASK; n <= SNDRV_PCM_HW_PARAM_LAST_MASK; n++)
-        std::memset(mask(p, n)->bits, 0xff, sizeof mask(p, n)->bits);
-    for (int n = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL; n <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; n++) {
-        ival(p, n)->min = 0;
-        ival(p, n)->max = ~0u;
+AlsaOutput::AlsaOutput(int64_t latency_us, PlayedFn played, PcmFactory pcm, ClockFn now)
+    : latency_us_(latency_us), played_(std::move(played)), make_pcm_(std::move(pcm)), now_(std::move(now)) {
+    if (!make_pcm_) {
+        make_pcm_ = [] {
+            char path[48];
+            std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dp", CARD, DEVICE);
+            return kernel_pcm(path, "output");
+        };
     }
-    p.rmask = ~0u;
-    p.info = ~0u;
+    if (!now_) now_ = sl::audio_us;
 }
-
-constexpr uint32_t PERIOD_MS = 10;
-constexpr uint32_t PERIODS = 4;          // 40 ms in the DMA buffer
-
-}  // namespace
 
 AlsaOutput::~AlsaOutput() { close(); }
 
 bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
-    if ((bits != 16 && bits != 24 && bits != 32) || channels < 1 || channels > 2) {
-        LOGW("output", "%u ch %u-bit audio not handled", channels, bits);
+    if ((bits != 16 && bits != 24 && bits != 32) || channels < 1 || channels > 2 || rate < 8000 || rate > 192000) {
+        LOGW("output", "%u Hz %u ch %u-bit audio not handled", rate, channels, bits);
         return false;
     }
-    if (fd_ >= 0 && rate == rate_ && channels == channels_ && bits == bits_) return true;
-    if (fd_ >= 0) {
+    if (pcm_ && rate == rate_ && channels == channels_ && bits == bits_) return true;
+    if (pcm_) {
         // The old format's audio already taken plays out first (integration guide: it counts as queued until
         // reported played); what is still there after a second is reported as played and dropped
         std::unique_lock<std::mutex> l(mu_);
@@ -62,58 +39,27 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
     rate_ = rate;
     channels_ = channels;
     bits_ = bits;
-    frame_bytes_ = static_cast<size_t>(channels) * (bits / 8);
     period_ = rate * PERIOD_MS / 1000;
+    auto pcm = make_pcm_();
+    PcmConfig c;
+    c.rate = rate;
+    c.channels = OUT_CHANNELS;
+    c.sample_bits = 32;
+    c.period = period_;
+    c.periods = PERIODS;
+    c.start_threshold = period_ * 2;   // starts once two periods are in
+    if (!pcm || !pcm->open(c)) return false;
+    pcm_ = std::move(pcm);
     {
         std::lock_guard<std::mutex> l(mu_);
+        frame_bytes_ = static_cast<size_t>(channels) * (bits / 8);
         ring_.assign(static_cast<size_t>(rate) / 2 * frame_bytes_, 0);   // 500 ms
         head_ = tail_ = fill_ = 0;
     }
-    if (!open_pcm()) return false;
     run_.store(true);
     thread_ = std::thread([this] { run(); });
     LOGI("output", "ALSA card %d device %d, %u Hz %u-bit in, %u ch S24 out, %u ms x %u, latency %lld us",
                  CARD, DEVICE, rate, bits, OUT_CHANNELS, PERIOD_MS, PERIODS, static_cast<long long>(latency_us_));
-    return true;
-}
-
-bool AlsaOutput::open_pcm() {
-    char path[48];
-    std::snprintf(path, sizeof path, "/dev/snd/pcmC%dD%dp", CARD, DEVICE);
-    fd_ = ::open(path, O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) { LOGW("output", "%s: %s", path, sl::log::err().c_str()); return false; }
-
-    snd_pcm_hw_params hw;
-    hw_init(hw);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S24_LE);
-    set_mask(hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
-    set_int(hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, 32);
-    set_int(hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, 32 * OUT_CHANNELS);
-    set_int(hw, SNDRV_PCM_HW_PARAM_CHANNELS, OUT_CHANNELS);
-    set_int(hw, SNDRV_PCM_HW_PARAM_RATE, rate_);
-    set_int(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, period_);
-    set_int(hw, SNDRV_PCM_HW_PARAM_PERIODS, PERIODS);
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hw)) {
-        LOGW("output", "%u Hz, %u ch S24, %u x %u frames refused: %s", rate_, OUT_CHANNELS, PERIODS,
-                     period_, sl::log::err().c_str());
-        ::close(fd_); fd_ = -1;
-        return false;
-    }
-    snd_pcm_sw_params sw;
-    std::memset(&sw, 0, sizeof sw);
-    sw.tstamp_mode = SNDRV_PCM_TSTAMP_ENABLE;
-    sw.period_step = 1;
-    sw.avail_min = period_;
-    sw.start_threshold = period_ * 2;        // starts once two periods are in
-    sw.stop_threshold = period_ * PERIODS;   // an empty buffer is an underrun: run() prepares it again
-    sw.boundary = period_ * PERIODS;
-    while (sw.boundary * 2 <= 0x7fffffffu - period_ * PERIODS) sw.boundary *= 2;
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) || ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE)) {
-        LOGW("output", "sw params / prepare: %s", sl::log::err().c_str());
-        ::close(fd_); fd_ = -1;
-        return false;
-    }
     return true;
 }
 
@@ -133,10 +79,55 @@ size_t AlsaOutput::take(uint8_t* dst, size_t max_bytes) {
     return got;
 }
 
+// One period into the device.  Non-blocking: waits for room in steps of 100 ms (so close() is heard), and a device
+// that takes nothing for STALL_MS is dropped and prepared again.  An underrun prepares it and writes the same period
+// once more, into the fresh buffer.  True when the whole period went in.
+bool AlsaOutput::write_period(const int32_t* buf, unsigned& write_errors) {
+    uint32_t done = 0;
+    bool retried = false;
+    int64_t stuck_since = 0;
+    while (done < period_ && run_.load()) {
+        long r = pcm_->transfer(const_cast<int32_t*>(buf) + static_cast<size_t>(done) * OUT_CHANNELS, period_ - done);
+        if (r > 0) {
+            done += static_cast<uint32_t>(r);
+            stuck_since = 0;
+            continue;
+        }
+        if (r == -EAGAIN) {
+            if (pcm_->wait(100) > 0) continue;
+            const int64_t now = sl::mono_ms();
+            if (!stuck_since) { stuck_since = now; continue; }
+            if (now - stuck_since < STALL_MS) continue;
+            uint32_t n = ++stalls_;
+            LOGW("output", "the device took nothing for %d ms: dropped and prepared again (%u)", STALL_MS, n);
+            pcm_->drop();
+            pcm_->prepare();
+            return false;
+        }
+        if (r == -EINTR) continue;
+        if (r == -EPIPE) {
+            uint32_t n = ++underruns_;
+            if (n <= 5 || n % 100 == 0) LOGW("output", "underrun %u", n);
+            pcm_->prepare();
+            if (retried) return false;
+            retried = true;   // what was in the buffer is gone; this period (the rest of it) goes in again
+            continue;
+        }
+        // a lasting error would otherwise log every period: the first few, then every 500th (~5 s)
+        ++write_errors;
+        if (write_errors <= 3 || write_errors % 500 == 0)
+            LOGW("output", "write: %s (%u)", sl::log::err(static_cast<int>(-r)).c_str(), write_errors);
+        std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
+        return false;
+    }
+    return done == period_;
+}
+
 void AlsaOutput::run() {
+    set_realtime("output", 60);
     std::vector<uint8_t> in(period_ * frame_bytes_);
     std::vector<int32_t> out(static_cast<size_t>(period_) * OUT_CHANNELS);
-    unsigned underruns = 0, write_errors = 0;
+    unsigned write_errors = 0;
     while (run_.load()) {
         size_t got = take(in.data(), in.size());
         uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
@@ -164,40 +155,26 @@ void AlsaOutput::run() {
             o[2] = s[0]; o[3] = s[1];   // AOUT2: headphones, S/PDIF
             o[4] = sub; o[5] = 0;       // AOUT3: the sub out, and a channel with no jack
         }
-        snd_xferi x{};
-        x.buf = out.data();
-        x.frames = period_;
-        if (ioctl(fd_, SNDRV_PCM_IOCTL_WRITEI_FRAMES, &x)) {
-            if (errno == EPIPE) {
-                ++underruns;
-                if (underruns <= 5 || underruns % 100 == 0) LOGW("output", "underrun %u", underruns);
-                ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE);
-                continue;
-            }
-            if (errno == EINTR) continue;
-            // a lasting error would otherwise log every period: the first few, then every 500th (~5 s)
-            ++write_errors;
-            if (write_errors <= 3 || write_errors % 500 == 0)
-                LOGW("output", "write: %s (%u)", sl::log::err().c_str(), write_errors);
-            std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
+        bool ok = write_period(out.data(), write_errors);
+        if (ok && write_errors) { LOGW("output", "writing again after %u errors", write_errors); write_errors = 0; }
+        if (!frames || !played_) continue;
+        if (!ok) {   // never reaches the DAC: played as far as the library is concerned, now
+            played_(frames, now_());
             continue;
         }
-        if (write_errors) { LOGW("output", "writing again after %u errors", write_errors); write_errors = 0; }
-        if (frames && played_) {
-            // The period's real frames come first, its silence after them: their last leaves when everything ALSA
-            // holds now, less that silence, has gone out
-            snd_pcm_sframes_t delay = 0;
-            if (ioctl(fd_, SNDRV_PCM_IOCTL_DELAY, &delay) || delay < 0) delay = static_cast<snd_pcm_sframes_t>(period_) * 2;
-            int64_t ahead = static_cast<int64_t>(delay) - static_cast<int64_t>(period_ - frames);
-            if (ahead < 0) ahead = 0;
-            played_(frames, sendspin::SendspinClient::now_us() + ahead * 1000000 / rate_ + latency_us_);
-        }
+        // The period's real frames come first, its silence after them: their last leaves when everything ALSA
+        // holds now, less that silence, has gone out
+        long delay = pcm_->delay();
+        if (delay < 0) delay = static_cast<long>(period_) * 2;
+        int64_t ahead = static_cast<int64_t>(delay) - static_cast<int64_t>(period_ - frames);
+        if (ahead < 0) ahead = 0;
+        played_(frames, now_() + ahead * 1000000 / rate_ + latency_us_);
     }
 }
 
 size_t AlsaOutput::write(const uint8_t* data, size_t len, uint32_t timeout_ms) {
-    if (fd_ < 0 || !frame_bytes_) return 0;
     std::unique_lock<std::mutex> l(mu_);
+    if (!frame_bytes_) return 0;
     room_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return ring_.size() - fill_ >= frame_bytes_; });
     size_t n = std::min(len, ring_.size() - fill_);
     n -= n % frame_bytes_;
@@ -218,7 +195,7 @@ void AlsaOutput::clear() {
     }
     room_.notify_all();
     // Taken but never played: reported played now, or the library keeps counting them as queued
-    if (dropped && played_) played_(static_cast<uint32_t>(dropped), sendspin::SendspinClient::now_us());
+    if (dropped && played_) played_(static_cast<uint32_t>(dropped), now_());
 }
 
 void AlsaOutput::close() {
@@ -226,9 +203,12 @@ void AlsaOutput::close() {
     run_.store(false);
     room_.notify_all();
     if (thread_.joinable()) thread_.join();
-    if (fd_ >= 0) {
-        ioctl(fd_, SNDRV_PCM_IOCTL_DROP);
-        ::close(fd_);
-        fd_ = -1;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        frame_bytes_ = 0;   // write() takes nothing until the next configure()
+    }
+    if (pcm_) {
+        pcm_->close();
+        pcm_.reset();
     }
 }

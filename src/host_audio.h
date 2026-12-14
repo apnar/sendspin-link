@@ -52,6 +52,8 @@ public:
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
     void set_bass(const BassConfig&) {}
     void set_sub_trim(int) {}
+    uint32_t underruns() const { return 0; }
+    uint32_t stalls() const { return 0; }
     void close() {
         if (!running_) return;
         running_ = false;
@@ -107,6 +109,8 @@ public:
     void set_absent_hold_ms(uint32_t) {}
     bool signal_present() const { return !silent_; }
     float level_dbfs() const { return silent_ ? -120.0f : -23.0f; }
+    uint32_t overruns() const { return 0; }
+    uint32_t stalls() const { return 0; }
 
 private:
     void run() {

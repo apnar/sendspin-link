@@ -383,6 +383,12 @@ async function loadStatus() {
     "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_security ? " \u00b7 " + esc(d.wifi_security) : "") +
     (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
   h += stat("Sync delay", d.delay_ms + " ms");
+  if (caps.hw) {
+    const glitches = (n, what) => n + " " + what + (n === 1 ? "" : "s");
+    let a = glitches(d.underruns, "underrun") + (d.out_stalls ? ", " + glitches(d.out_stalls, "stall") : "");
+    let c = glitches(d.overruns, "overrun") + (d.in_stalls ? ", " + glitches(d.in_stalls, "stall") : "");
+    h += stat("Audio glitches", "Output: " + a + ` <span style="color:var(--mute)">line-in: ${c}; since the player started</span>`);
+  }
   h += stat("Up", dur(d.uptime));
   if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;

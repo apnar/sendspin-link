@@ -1,5 +1,5 @@
 # Builds, tests and lints every push and pull request: the daemon for the Link (zig, static armv7 musl) and the PC,
-# the unit tests, link-net's trial logic, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
+# the unit tests (also under ThreadSanitizer), link-net's trial logic, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
 # settings page see, a minute of each fuzzer, clang-tidy, shellcheck and ruff.  (The kernel and the Alpine root
 # are not built here: both download hundreds of MB.)
 name: ci
@@ -60,6 +60,18 @@ jobs:
         run: ctest --test-dir build-fuzz --output-on-failure
       - name: fuzz, a minute each
         run: for t in http esphome mdns settings gatt; do fuzz/run.sh $t 60 2; done
+
+  tsan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive }
+      - name: unit tests under ThreadSanitizer
+        run: |
+          cmake -S . -B build-tsan -DSL_TESTS=ON -DSL_TEST_SANITIZE=thread -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-tsan -j"$(nproc)"
+          TSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-tsan --output-on-failure
 
   lint:
     runs-on: ubuntu-24.04

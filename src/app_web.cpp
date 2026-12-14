@@ -85,7 +85,8 @@ std::string App::status_json() {
         .add("playing", st.playing).add("format", fmt).add("volume", st.volume).add("muted", st.muted)
         .add("input", st.input).add("signal", st.signal).add("streaming", st.streaming).add("level", st.level, 1)
         .add("headphones", st.headphones).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
-        .add("iface", st.iface);
+        .add("iface", st.iface).add("underruns", st.underruns).add("out_stalls", st.out_stalls)
+        .add("overruns", st.overruns).add("in_stalls", st.in_stalls);
     clock_.json(j);
     if (std::string sys = ON_LINK ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);

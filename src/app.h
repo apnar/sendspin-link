@@ -147,4 +147,6 @@ private:
     int signal_told_ = 0;
     int64_t next_time_ask_ms_ = 0;
     float temp_told_ = NAN;
+    int64_t xruns_told_ms_ = -100000;
+    uint32_t under_told_ = 0, over_told_ = 0;
 };

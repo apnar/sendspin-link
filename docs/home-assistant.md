@@ -74,6 +74,9 @@ Status:
 | Headphones | binary sensor (plug, diagnostic) | |
 | Connection | text sensor (diagnostic) | Ethernet or Wi-Fi |
 | Wi-Fi signal | sensor, dBm (diagnostic) | while on Wi-Fi; sent when it moved by 2 dB, at most every 30 s |
+| SoC temperature | sensor, °C (diagnostic) | the mainline kernel's thermal zone; sent when it moved by 1 °C, at most every 30 s |
+| Output underruns | sensor, total increasing (diagnostic) | underruns and stalls of the output since the player started; at most every 30 s |
+| Line-in overruns | sensor, total increasing (diagnostic) | overruns and stalls of the line-in since the player started; at most every 30 s |
 
 Left out on purpose:
 

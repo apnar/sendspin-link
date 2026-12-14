@@ -2,6 +2,7 @@
 #include "app.h"
 
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -24,6 +25,10 @@
 
 using namespace sendspin;
 using sl::mono_ms;
+
+#ifndef MCL_ONFAULT
+#define MCL_ONFAULT 4
+#endif
 
 namespace {
 std::atomic<bool> g_quit{false};
@@ -80,6 +85,9 @@ void App::make_player() {
     PlayerRole* player = player_;
     auto played = [player](uint32_t frames, int64_t finish_us) { player->notify_audio_played(frames, finish_us); };
 
+    // The audio threads run SCHED_FIFO (pcm_kernel.cpp); with the daemon's pages locked as they are touched, a
+    // period is never late for a page the kernel dropped under memory pressure (the daemon is a few MB)
+    if (ON_LINK && mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)) LOGW("main", "mlockall: %s", sl::log::err().c_str());
     hw_.route_init();
     apply_hw(cfg_);
     hw_.poll_input();
@@ -262,6 +270,12 @@ void App::refresh_status() {
         s.signal = cap_->signal_present();
         s.level = cap_->level_dbfs();
         s.streaming = cap_->streaming();
+        s.overruns = cap_->overruns();
+        s.in_stalls = cap_->stalls();
+    }
+    if (out_) {
+        s.underruns = out_->underruns();
+        s.out_stalls = out_->stalls();
     }
     if (ON_LINK) s.input = cap_ ? Hw::name(hw_.input()) : "off";
     s.headphones = hw_.headphones();
