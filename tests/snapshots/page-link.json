@@ -71,6 +71,7 @@
    "signal_hold",
    "signal_threshold",
    "startup_volume",
+   "status_light",
    "sub_crossover",
    "sub_level",
    "sub_out",

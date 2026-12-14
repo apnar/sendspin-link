@@ -163,6 +163,9 @@ a { color:var(--accent); }
       <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1"> <span data-show="led_brightness"></span>%</div></div>
     <div class="row"><label for="led_volume">Show the volume</label>
       <div><select id="led_volume" name="led_volume"><option value="on">On the ring, for 2 s after a change</option><option value="off">Never (keep the ring dark)</option></select></div></div>
+    <div class="row"><label for="status_light">Status light</label>
+      <div><select id="status_light" name="status_light"><option value="off">Off (the button dark when idle)</option><option value="on">On: the button dim green while all is well</option></select>
+      <div class="help">All is well: Music Assistant connected and its clock synced. The other lights still show over it.</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>

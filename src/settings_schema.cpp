@@ -67,6 +67,9 @@ std::vector<SettingDef> make() {
     add({.key = "led_volume", .type = D::BOOL, .flag = &S::led_volume,
          .ha = {.key = HK_LED_VOLUME, .object_id = "show_volume_on_ring", .name = "Show volume on the ring",
                 .icon = "mdi:circle-slice-5", .hw = true}});
+    add({.key = "status_light", .type = D::BOOL, .flag = &S::status_light,
+         .ha = {.key = HK_STATUS_LIGHT, .object_id = "status_light", .name = "Status light", .icon = "mdi:led-on",
+                .hw = true}});
     add({.key = "time_source", .type = D::CHOICE, .str = &S::time_source,
          .choices = {{"auto", "Automatic"}, {"ntp", "NTP"}, {"ha", "Home Assistant"}}});
     add({.key = "improv", .type = D::BOOL, .flag = &S::improv});

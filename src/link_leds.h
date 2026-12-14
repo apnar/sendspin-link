@@ -27,15 +27,21 @@ public:
     void off();                                // dark (or the setup's resting state)
     void set_brightness(int pct);              // the AW9120's global brightness, 0..100 % of its 255
     void set_show_volume(bool on) { show_volume_ = on; }   // off: no volume bar (the flourishes still play)
+    // The status light: the button dim green while idle (and under the volume bar) when it is on and all is well
+    void set_status_light(bool on);
+    void set_status_ok(bool ok);
 
 private:
     void play(LedAnim a);
+    void update_status();
     bool write(const uint8_t* bytes, int n);
 
     LedAnim anim_ = LedAnim::NONE;
     std::chrono::steady_clock::time_point start_{}, last_frame_{};
     LedInputs in_;
     bool show_volume_ = true;
+    bool status_on_ = false, status_ok_ = false;
+    int pct_ = 40;
     uint8_t last_[13] = {};
     bool last_valid_ = false;
 };

@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 
 bool LinkLeds::write(const uint8_t* bytes, int n) {
@@ -23,12 +24,34 @@ bool LinkLeds::write(const uint8_t* bytes, int n) {
 // 40 % is the 100 Amazon's own software used)
 void LinkLeds::set_brightness(int pct) {
     pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    pct_ = pct;
+    update_status();
     int fd = ::open("/sys/class/leds/aw9120_led/brightness", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
     char b[8];
     int n = std::snprintf(b, sizeof b, "%d", (pct * 255 + 50) / 100);
     (void)!::write(fd, b, static_cast<size_t>(n));
     ::close(fd);
+}
+
+// The status light's green follows the brightness setting (the AW9120's global brightness scales only the white
+// LEDs): about 0x19 of 255 at the default 40 %, a glow rather than a light; dark at 0 %
+void LinkLeds::set_status_light(bool on) {
+    status_on_ = on;
+    update_status();
+}
+
+void LinkLeds::set_status_ok(bool ok) {
+    status_ok_ = ok;
+    update_status();
+}
+
+void LinkLeds::update_status() {
+    int g = status_on_ && status_ok_ && pct_ > 0 ? std::max(4, 0x40 * pct_ / 100) : 0;
+    if (g == in_.status_green) return;
+    in_.status_green = static_cast<uint8_t>(g);
+    if (anim_ == LedAnim::NONE) off();          // idle: shown (or taken away) now; an animation ends on it
+    else if (anim_ == LedAnim::VOLUME) last_valid_ = false;
 }
 
 void LinkLeds::play(LedAnim a) {
@@ -114,5 +137,10 @@ void LinkLeds::off() {
     anim_ = LedAnim::NONE;
     std::memset(last_, 0, sizeof last_);
     last_valid_ = true;
+    if (in_.status_green) {                 // the status light: the button dim green, the ring dark
+        last_[LED_GREEN] = in_.status_green;
+        write(last_, 13);
+        return;
+    }
     write(nullptr, 0);
 }

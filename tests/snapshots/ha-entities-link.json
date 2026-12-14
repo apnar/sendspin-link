@@ -222,6 +222,15 @@
   "disabled_by_default": false
  },
  {
+  "kind": "SwitchInfo",
+  "key": 18,
+  "object_id": "status_light",
+  "name": "Status light",
+  "icon": "mdi:led-on",
+  "category": 1,
+  "disabled_by_default": false
+ },
+ {
   "kind": "BinarySensorInfo",
   "key": 20,
   "object_id": "input_signal",

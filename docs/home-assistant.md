@@ -60,6 +60,7 @@ from either side shows on the other at once.
 | Action button | select: Play / pause, Mute / unmute, Nothing | `button` |
 | Light brightness | number 0-100 % | `led_brightness` |
 | Show volume on the ring | switch | `led_volume` |
+| Status light | switch | `status_light` |
 | Restart | button | restarts the player |
 
 Status:

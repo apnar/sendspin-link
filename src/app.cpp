@@ -238,6 +238,7 @@ void App::apply_hw(const Settings& c) {
     hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
+    hw_.set_status_light(c.status_light);
 }
 
 // The status for the page and Home Assistant, every 250 ms.  The network's state is read first, outside the settings
@@ -307,6 +308,7 @@ void App::controls() {
     // keyed to the time bursts fired again with every burst a minute apart)
     if (bool linked = client_->is_connected() && client_->is_time_synced(); linked != was_linked_) {
         was_linked_ = linked;
+        hw_.leds_status_ok(linked);   // the status light (if on) follows it
         if (linked) hw_.leds_connected();
     }
     // The recovery: the action button held 10 s (the ring fills from 3 s) resets the network to DHCP and "automatic"

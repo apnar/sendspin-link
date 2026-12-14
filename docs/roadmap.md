@@ -56,7 +56,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Recovery gesture (long button hold) | Reset network to Ethernet DHCP and clear the web password without SSH. | small | built: 10 s hold → `link-net reset` (DHCP, automatic) + password cleared; checked on the Link 2026-12-11 |
 | Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | open |
-| Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted, no network, no server. | small | open |
+| Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | open |
 | Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | open |
 | 24-bit line-in capture | Source fixed at 16-bit/48 kHz. | small | open |
 | Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | open |

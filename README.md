@@ -174,6 +174,7 @@ something.
 | **In use** | |
 | The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
 | Everything dark | the normal state, playing or not |
+| The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Light brightness* dims it |
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
 | Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password; they show even if you're still holding, then the button stays dark until you let go |
@@ -190,8 +191,8 @@ Not from this project:
 - **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link booted
   stock Fire OS, because the BROM step did not happen. Unplug both cables and start again.
 
-Nothing shows (yet) that the Link is muted, has no network outside the setup, or has no Music Assistant connected:
-the settings page and Home Assistant show those. The patterns are drawn in `src/led_frames.cpp` (and tested
+Nothing shows (yet) that the Link is muted or has no network outside the setup, and with the status light off, that
+Music Assistant isn't connected: the settings page and Home Assistant show those. The patterns are drawn in `src/led_frames.cpp` (and tested
 against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#leds).
 
 ## Installing

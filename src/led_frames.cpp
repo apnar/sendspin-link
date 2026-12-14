@@ -26,6 +26,7 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
         case LedAnim::VOLUME:
             if (t >= 2000) return LedNext::OFF;
             led_volume_bar(in.volume, b);
+            b[LED_GREEN] = in.status_green;   // the status light stays on under the bar
             break;
         case LedAnim::READY:
             // 0.5 s: the ring fills round, the button rising (teal); 0.2 s all bright; 0.6 s fading; then the volume

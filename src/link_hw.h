@@ -70,6 +70,8 @@ public:
     void leds_authorized() { leds_.authorized(); }
     void set_led_brightness(int pct) { leds_.set_brightness(pct); }
     void set_led_volume(bool on) { leds_.set_show_volume(on); }
+    void set_status_light(bool on) { leds_.set_status_light(on); }
+    void leds_status_ok(bool ok) { leds_.set_status_ok(ok); }
     bool start_controls() { return controls_.start(); }
     int take_knob() { return controls_.take_knob(); }
     int take_presses() { return controls_.take_presses(); }

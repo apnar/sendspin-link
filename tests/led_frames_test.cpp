@@ -35,6 +35,12 @@ int main() {
     led_frame(LedAnim::VOLUME, 0, in, b);
     check(whites(b) == 10, "volume 100: the whole ring");
     check(led_frame(LedAnim::VOLUME, 2000, in, b) == LedNext::OFF, "the volume shows for 2 s");
+    check(b[LED_GREEN] == 0, "the status light off: no green under the bar");
+    in.status_green = 0x19;
+    led_frame(LedAnim::VOLUME, 0, in, b);
+    check(whites(b) == 10 && b[LED_GREEN] == 0x19 && !b[LED_BLUE] && !b[LED_RED],
+          "the status light on: the button dim green under the volume bar");
+    in.status_green = 0;
 
     // Starting up: "ready" fills, flashes, fades in 1.3 s, then the volume (or "connected" if it came meanwhile)
     check(led_frame(LedAnim::READY, 600, in, b) == LedNext::DRAW && whites(b) == 10 && b[LED_BLUE] && b[LED_GREEN],

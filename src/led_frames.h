@@ -19,6 +19,7 @@ struct LedInputs {
     int hold_full_ms = 1;       // ... and when the reset comes
     int setup = 0;              // SETUP: 1 offering the setup, 2 a phone waits for the button
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
+    uint8_t status_green = 0;         // the status light (0: off): the button's green under the volume bar
 };
 
 // What to do after a frame: draw it, or the animation ended and what comes next

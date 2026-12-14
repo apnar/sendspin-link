@@ -99,6 +99,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `button` | `play_pause` | `play_pause`, `mute`, `none` |
 | `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
 | `led_volume` | `on` | `on`, `off` |
+| `status_light` | `off` | `on` (the button dim green while Music Assistant is connected and synced), `off` |
 | `sub_out` | `lowpass` | `lowpass` (the Link's crossover), `full` (full range, mono), `off` |
 | `sub_crossover` | `80` | 40 to 200 (Hz) |
 | `sub_level` | `0` | -12 to 12 (dB, against the RCA outputs) |
