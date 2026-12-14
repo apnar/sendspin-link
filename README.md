@@ -177,6 +177,7 @@ something.
 | **In use** | |
 | The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
 | Everything dark | the normal state, playing or not |
+| A soft bar on the ring moving with the music, or the ring pulsing on the beat | the *Ring visualizer* (settings page, off by default), while the Link plays |
 | The whole ring breathes together, slowly (every 3 s) | muted (the button, Home Assistant or Music Assistant); a press of the button or a turn of the knob unmutes |
 | Alternate lights of the ring on, swapping every second (a tick-tock) | no network: the Link has had no address for 5 s (a cable out, Wi-Fi lost). It stops when the address comes back |
 | The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Light brightness* dims it |

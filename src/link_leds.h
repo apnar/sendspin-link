@@ -25,6 +25,10 @@ public:
     void confirm(bool on);                     // the page waits for a press
     void muted(bool on);                       // the player muted
     void net_down(bool on);                    // no network address
+    // The visualizer's frame (led_frames.h led_visual), drawn when nothing else shows: no animation, no resting
+    // state.  visual_off(): back to dark (the status light) when it stops
+    void visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat);
+    void visual_off();
     void identify();                           // the ring spins for 3 s
     void authorized();                         // two green flashes of the button
     void tick();

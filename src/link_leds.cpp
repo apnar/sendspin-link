@@ -93,7 +93,7 @@ void LinkLeds::authorized() { play(LedAnim::AUTHORIZED); }
 
 // The resting states (led_frames.h REST): shown now when nothing else plays, or after what plays
 void LinkLeds::rest_changed() {
-    if (anim_ != LedAnim::NONE && anim_ != LedAnim::REST) return;   // an animation ends on off(), which shows them
+    if (anim_ != LedAnim::NONE && anim_ != LedAnim::REST && anim_ != LedAnim::VISUAL) return;   // an animation ends on off()
     if (led_resting(in_)) {
         if (anim_ != LedAnim::REST) play(LedAnim::REST);
     } else {
@@ -126,8 +126,26 @@ void LinkLeds::net_down(bool on) {
     rest_changed();
 }
 
+void LinkLeds::visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat) {
+    if ((anim_ != LedAnim::NONE && anim_ != LedAnim::VISUAL) || led_resting(in_)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (anim_ == LedAnim::VISUAL && now - last_frame_ < std::chrono::milliseconds(30)) return;
+    anim_ = LedAnim::VISUAL;
+    last_frame_ = now;
+    uint8_t b[13];
+    led_visual(beat_mode, loudness, since_beat_ms, downbeat, in_.status_green, b);
+    if (last_valid_ && std::memcmp(b, last_, sizeof b) == 0) return;
+    std::memcpy(last_, b, sizeof b);
+    last_valid_ = true;
+    write(b, 13);
+}
+
+void LinkLeds::visual_off() {
+    if (anim_ == LedAnim::VISUAL) off();
+}
+
 void LinkLeds::tick() {
-    if (anim_ == LedAnim::NONE) return;
+    if (anim_ == LedAnim::NONE || anim_ == LedAnim::VISUAL) return;
     const auto now = std::chrono::steady_clock::now();
     // ~30 frames a second at most; the setup's slow resting state ~16
     const auto gap = std::chrono::milliseconds(anim_ == LedAnim::REST ? 60 : 30);

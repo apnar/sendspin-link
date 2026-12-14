@@ -183,6 +183,9 @@ private:
     Player player_listener_;
     Controller controller_listener_;
     ClientEvents client_events_;
+    Visual visual_;
+    bool visual_on_ = false, visual_beat_ = false;   // the visualizer role added, and its mode (the setting, at start)
+    void visual_tick();
     int presses_ = 0;                        // presses in a row, not acted on yet (two: next, three: previous)
     int64_t last_press_ms_ = 0;
     int64_t pause_check_ms_ = 0;             // a pause sent: the group should have stopped by then, else muted

@@ -223,6 +223,10 @@ a { color:var(--accent); }
     <div class="row"><label for="button">Action button</label>
       <div><select id="button" name="button"><option value="play_pause">Play / pause</option><option value="mute">Mute / unmute</option><option value="none">Nothing</option></select></div></div>
     <p class="note">Two presses in a row skip to the next track, three go back. A live input (the line-in) cannot be paused: the button mutes it instead.</p>
+    <div class="row"><label for="visualizer">Ring visualizer</label>
+      <div><select id="visualizer" name="visualizer"><option value="off">Off</option><option value="level">The level (a bar)</option><option value="beat">The beat (a pulse)</option></select>
+      <div class="help">The music on the ring while the Link plays, in time with it (Music Assistant works it out).
+      Muting, no network and the button's wait still show over it. Saving restarts the player.</div></div></div>
     <div class="row"><label for="led_brightness">Light brightness</label>
       <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1"> <span data-show="led_brightness"></span>%</div></div>
     <div class="row"><label for="led_volume">Show the volume</label>

@@ -82,6 +82,7 @@
    "knob_step": "2",
    "knob_target": "player",
    "button": "play_pause",
+   "visualizer": "off",
    "led_brightness": "40",
    "led_volume": "on",
    "status_light": "off",

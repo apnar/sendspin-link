@@ -67,6 +67,7 @@ from either side shows on the other at once.
 | Knob sensitivity | number 1-10 | `knob_step` |
 | Knob sets | select: This player, The whole group | `knob_target` |
 | Action button | select: Play / pause, Mute / unmute, Nothing | `button` |
+| Ring visualizer | select: Off, The level, The beat (restarts the player) | `visualizer` |
 | Light brightness | number 0-100 % | `led_brightness` |
 | Show volume on the ring | switch | `led_volume` |
 | Status light | switch | `status_light` |

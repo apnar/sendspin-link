@@ -111,6 +111,17 @@ void App::make_player() {
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
     controller_->set_listener(&controller_listener_);
+    // the ring's visualizer: loudness and beats from the server, in time with the music (only when set: a role)
+    if (ON_LINK && cfg_.visualizer != "off") {
+        VisualizerRoleConfig vc;
+        vc.support.buffer_capacity = 4096;
+        vc.stream.types = {VisualizerDataType::LOUDNESS, VisualizerDataType::BEAT};
+        vc.stream.rate_max = 30;
+        vc.display_offset_ms = 10;   // (the LED write's own few ms)
+        client_->add_visualizer(vc).set_listener(&visual_);
+        visual_on_ = true;
+        visual_beat_ = cfg_.visualizer == "beat";
+    }
 
     if (opt_.capdev >= 0) {
         SourceRoleConfig sc;
@@ -463,6 +474,7 @@ void App::controls() {
     }
     page_controls();
     monitor_tick();
+    visual_tick();
     hw_.leds_muted(player_listener_.muted.load());
     network_light();
     press_tick();
@@ -607,6 +619,20 @@ void App::tone_run() {
 void App::tone_join() {
     tone_abort_.store(true);
     if (tone_thread_.joinable()) tone_thread_.join();
+}
+
+// The visualizer on the ring while data comes (the last loudness under 300 ms old, or a beat in the last 2 s)
+void App::visual_tick() {
+    if (!visual_on_) return;
+    const int64_t now = mono_ms();
+    const bool beat = visual_beat_;
+    const bool live = visual_.streaming.load() && !player_listener_.muted.load() &&
+                      (beat ? now - visual_.beat_ms.load() < 2000 : now - visual_.loudness_ms.load() < 300);
+    if (!live) {
+        hw_.leds_visual_off();
+        return;
+    }
+    hw_.leds_visual(beat, visual_.loudness.load(), static_cast<long>(now - visual_.beat_ms.load()), visual_.downbeat.load());
 }
 
 // The local monitor: on when the setting allows (no_server: while no Music Assistant is connected; idle: whenever

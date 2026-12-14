@@ -96,6 +96,10 @@ std::vector<SettingDef> make() {
          .choices = {{"play_pause", "Play / pause"}, {"mute", "Mute / unmute"}, {"none", "Nothing"}},
          .ha = {.key = HK_BUTTON, .object_id = "action_button", .name = "Action button",
                 .icon = "mdi:gesture-tap-button", .hw = true}});
+    add({.key = "visualizer", .type = D::CHOICE, .str = &S::visualizer,
+         .choices = {{"off", "Off"}, {"level", "The level"}, {"beat", "The beat"}}, .restart = true,
+         .ha = {.key = HK_VISUALIZER, .object_id = "ring_visualizer", .name = "Ring visualizer", .icon = "mdi:equalizer",
+                .hw = true}});
     add({.key = "led_brightness", .type = D::INT, .num = &S::led_brightness, .lo = 0, .hi = 100, .range = "0 to 100 %",
          .ha = {.key = HK_LED_BRIGHTNESS, .object_id = "light_brightness", .name = "Light brightness",
                 .icon = "mdi:brightness-6", .unit = "%", .mode = 2, .hw = true}});

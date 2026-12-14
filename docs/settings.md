@@ -184,6 +184,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `knob_step` | `2` | 1 to 10 |
 | `knob_target` | `player` | `player` (this player's volume), `group` (the group's) |
 | `button` | `play_pause` | `play_pause`, `mute`, `none` (whatever it is, two presses: next, three: previous; `none`: nothing) |
+| `visualizer` | `off` | `off`, `level` (the loudness as a bar on the ring), `beat` (a pulse of the ring on each beat); from Music Assistant, in time with the music (restarts the player) |
 | `led_brightness` | `40` | 0 to 100 (% of the AW9120's 255; 40 ≈ what Amazon's LED service sets) |
 | `led_volume` | `on` | `on`, `off` |
 | `status_light` | `off` | `on` (the button dim green while Music Assistant is connected and synced), `off` |

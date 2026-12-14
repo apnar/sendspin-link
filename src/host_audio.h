@@ -194,6 +194,8 @@ public:
     void leds_confirm(bool) {}
     void leds_muted(bool) {}
     void leds_net_down(bool) {}
+    void leds_visual(bool, uint16_t, long, bool) {}
+    void leds_visual_off() {}
     void leds_identify() {}
     void leds_authorized() {}
     void set_led_brightness(int) {}

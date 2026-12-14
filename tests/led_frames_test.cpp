@@ -117,6 +117,20 @@ int main() {
               whites(b) == 4 && led_frame(LedAnim::IDENTIFY, 3000, in, b) == LedNext::OFF,
           "identify: a white button and a spinning light for 3 s");
 
+    // The visualizer: a softer bar for the loudness; the whole ring on a beat, fading in 200 ms
+    led_visual(false, 32768, -1, false, 0, b);
+    check(whites(b) == 5 && b[LED_WHITE + RING[0]] == 0x60 && b[LED_WHITE + RING[5]] == 0, "level: half the loudness, half the ring");
+    led_visual(false, 0, -1, false, 0x19, b);
+    check(whites(b) == 0 && b[LED_GREEN] == 0x19, "level: silence dark, the status light kept");
+    led_visual(true, 0, 0, false, 0, b);
+    uint8_t beat0 = b[LED_WHITE];
+    led_visual(true, 0, 150, false, 0, b);
+    check(whites(b) == 10 && beat0 == 0x50 && b[LED_WHITE] < beat0, "beat: the whole ring, fading");
+    led_visual(true, 0, 0, true, 0, b);
+    check(b[LED_WHITE] == 0x90, "a downbeat brighter");
+    led_visual(true, 0, 250, false, 0, b);
+    check(whites(b) == 0, "beat: dark again after 200 ms");
+
     // The button
     using A = ButtonAction;
     ButtonState st;

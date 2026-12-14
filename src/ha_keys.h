@@ -17,5 +17,5 @@ enum : uint32_t {
     // added later (settings, status, actions alike: each new one takes the next number)
     HK_KNOB_TARGET = 31, HK_MA_CONNECTED, HK_LAST_RESTART, HK_REBOOT, HK_LINE_IN_GAIN, HK_CLIPPING, HK_SUB_DELAY,
     HK_TEST_TONE, HK_BASS, HK_TREBLE, HK_BALANCE, HK_RCA_MONO, HK_MONITOR,
-    HK_HP_MUTES_RCA,
+    HK_HP_MUTES_RCA, HK_VISUALIZER,
 };

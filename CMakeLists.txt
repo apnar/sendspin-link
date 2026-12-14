@@ -6,7 +6,7 @@ project(sendspin-link CXX C)
 set(SENDSPIN_ENABLE_METADATA OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_ENABLE_ARTWORK OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_ENABLE_COLOR OFF CACHE BOOL "" FORCE)
-set(SENDSPIN_ENABLE_VISUALIZER OFF CACHE BOOL "" FORCE)
+set(SENDSPIN_ENABLE_VISUALIZER ON CACHE BOOL "" FORCE)   # the ring's visualizer (visualizer setting)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_USE_CCACHE OFF CACHE BOOL "" FORCE)
 # sendspin-cpp's dependencies by commit, not by tag (a tag can move): declared before its own declarations, which

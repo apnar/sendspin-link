@@ -83,6 +83,10 @@ public:
     void leds_confirm(bool on) { leds_.confirm(on); }
     void leds_muted(bool on) { leds_.muted(on); }
     void leds_net_down(bool on) { leds_.net_down(on); }
+    void leds_visual(bool beat, uint16_t loudness, long since_beat_ms, bool downbeat) {
+        leds_.visual(beat, loudness, since_beat_ms, downbeat);
+    }
+    void leds_visual_off() { leds_.visual_off(); }
     void leds_identify() { leds_.identify(); }
     void leds_authorized() { leds_.authorized(); }
     void set_led_brightness(int pct) { leds_.set_brightness(pct); }

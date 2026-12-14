@@ -13,6 +13,7 @@
 #include "sendspin/controller_role.h"
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
+#include "sendspin/visualizer_role.h"
 #include "util/clock.h"
 #include "util/log.h"
 
@@ -130,6 +131,25 @@ struct ClientEvents : sendspin::SendspinClientListener {
         LOGI("pairing", "waiting for a press of the action button to allow pairing");
     }
     void on_close_pairing_window() override { window_wanted.store(false); }
+};
+
+// The visualizer's data (loudness, beats), delivered by the library at each frame's display time on its drain thread;
+// the main loop draws the latest on the ring
+struct Visual : sendspin::VisualizerRoleListener {
+    std::atomic<uint16_t> loudness{0};
+    std::atomic<int64_t> loudness_ms{-100000}, beat_ms{-100000};
+    std::atomic<bool> downbeat{false}, streaming{false};
+    void on_loudness(int64_t, uint16_t l) override {
+        loudness.store(l);
+        loudness_ms.store(sl::mono_ms());
+    }
+    void on_beat(int64_t, bool down) override {
+        downbeat.store(down);
+        beat_ms.store(sl::mono_ms());
+    }
+    void on_visualizer_stream_started(const sendspin::VisualizerStream&) override { streaming.store(true); }
+    void on_visualizer_stream_end() override { streaming.store(false); }
+    void on_visualizer_stream_clear() override { streaming.store(false); }
 };
 
 template <typename Capture>

@@ -20,6 +20,24 @@ void led_volume_bar(uint8_t volume, uint8_t b[13]) {
     if (volume == 0) b[LED_WHITE + RING[0]] = 0x10;    // a glimmer at 7 o'clock: at zero, not off
 }
 
+void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, uint8_t status_green, uint8_t b[13]) {
+    std::memset(b, 0, 13);
+    if (beat_mode) {
+        if (since_beat_ms >= 0 && since_beat_ms < 200) {
+            const int top = downbeat ? 0x90 : 0x50;
+            const auto v = static_cast<uint8_t>(top - top * since_beat_ms / 200);
+            for (int i = 0; i < 10; i++) b[LED_WHITE + i] = v;
+        }
+    } else {
+        double lit = loudness / 65535.0 * 10.0;
+        for (int i = 0; i < 10; i++) {
+            double part = lit - i;
+            b[LED_WHITE + RING[i]] = part >= 1 ? 0x60 : part > 0 ? static_cast<uint8_t>(part * 0x60) : 0;
+        }
+    }
+    b[LED_GREEN] = status_green;
+}
+
 LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
     std::memset(b, 0, 13);
     switch (a) {
@@ -123,6 +141,7 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
             }
             break;
         case LedAnim::NONE:
+        case LedAnim::VISUAL:   // (drawn by led_visual, not as an animation)
             return LedNext::OFF;
     }
     return LedNext::DRAW;

@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, REST, IDENTIFY, AUTHORIZED };
+enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, REST, IDENTIFY, AUTHORIZED, VISUAL };
 
 // The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its maximum;
 // there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4
@@ -38,3 +38,8 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]);
 
 // The ring as a bar for a volume, filling clockwise: whole LEDs full, the last one dimmed by what is left over
 void led_volume_bar(uint8_t volume, uint8_t b[13]);
+
+// The visualizer (Music Assistant's loudness and beats, in time with the music): level, a softer bar for the
+// loudness (0..65535); beat, the whole ring flashing on each beat and fading over 200 ms (since: ms since the beat,
+// downbeat: brighter).  The button is left as the status light has it
+void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, uint8_t status_green, uint8_t b[13]);
