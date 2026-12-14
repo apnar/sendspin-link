@@ -64,6 +64,7 @@ from either side shows on the other at once.
 | Show volume on the ring | switch | `led_volume` |
 | Status light | switch | `status_light` |
 | Restart | button | restarts the player |
+| Reboot | button | reboots the Link (back into sendspin-link through kexec) |
 
 Status:
 
@@ -79,6 +80,8 @@ Status:
 | SoC temperature | sensor, °C (diagnostic) | the mainline kernel's thermal zone; sent when it moved by 1 °C, at most every 30 s |
 | Output underruns | sensor, total increasing (diagnostic) | underruns and stalls of the output since the player started; at most every 30 s |
 | Line-in overruns | sensor, total increasing (diagnostic) | overruns and stalls of the line-in since the player started; at most every 30 s |
+| Music Assistant | binary sensor (connectivity, diagnostic) | a Music Assistant server is connected |
+| Last restart | text sensor (diagnostic) | why the player last started: the Link started, new settings, an update, restarted from the page or Home Assistant, a new host name, stopped (a reboot, or by hand), or after a crash |
 
 Left out on purpose:
 

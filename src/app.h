@@ -94,6 +94,9 @@ private:
     void set_muted(bool m);
     bool group_playing() const;      // the server's group state; else audio in the last 1.5 s
     void network_light();
+    void page_controls();                    // the main loop: what the page asked for (control_mu_)
+    std::mutex control_mu_;
+    std::vector<std::pair<std::string, int>> control_asked_;   // ("volume", 0..100), ("mute", 0), ...
     void announce_cycle();
     void persist_volume();
     void source_signal();
@@ -142,6 +145,15 @@ private:
     Status status_;
     std::atomic<bool> cfg_changed_{true};    // the main loop applies cfg_ (true: once at start)
     std::atomic<int64_t> restart_at_{0};     // mono_ms to exit at, for init to start us again (0: none)
+    // Why the player stops (string literals): written to /run at an orderly stop, read at the next start as the
+    // "last restart" (none there: the first start since boot, or a crash)
+    std::atomic<const char*> stop_reason_{"stopped (a reboot, or by hand)"};
+    std::string start_reason_;
+    void restart_for(const char* why, int64_t after_ms) {
+        stop_reason_.store(why);
+        restart_at_.store(sl::mono_ms() + after_ms);
+    }
+    std::string diagnostics();               // app_web.cpp: GET /api/diagnostics
 
     ClockSync clock_{ON_LINK};
     NetControl net_;

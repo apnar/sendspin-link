@@ -177,6 +177,13 @@ int App::run() {
     // the start-up volume at the first start since the Link booted; a restart (new settings, an update, a crash)
     // keeps the volume it had (/run is emptied at boot)
     const bool first_start = !ON_LINK || !sl::fs::exists("/run/sendspin-link.started");
+    if (std::string why; ON_LINK && sl::fs::read_all("/run/sendspin-link.stop-reason", &why, 256)) {
+        start_reason_ = sl::trim(why);
+        unlink("/run/sendspin-link.stop-reason");
+    } else {
+        start_reason_ = first_start ? "the Link started" : "after a crash, or killed";
+    }
+    LOGI("main", "start: %s", start_reason_.c_str());
     if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.started", "", 0644);
     if (cfg_.startup_volume != "last" && first_start)
         saved_volume_ = static_cast<uint8_t>(sl::to_long(cfg_.startup_volume, saved_volume_));
@@ -202,6 +209,7 @@ int App::run() {
     last_level_log_ms_ = mono_ms();
     while (!g_quit.load() && loop_once()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     stop();
+    if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.stop-reason", std::string(stop_reason_.load()) + "\n", 0644);
     if (updater_) updater_->stopped();   // (an update on trial: this start ended in order, not in a crash)
     return 0;
 }
@@ -221,7 +229,10 @@ bool App::loop_once() {
     }
     clock_.tick(time_source, api_ && api_->keyed_connected() > 0);
     publish_status();
-    if (!host_name_same()) return false;
+    if (!host_name_same()) {
+        stop_reason_.store("a new host name");
+        return false;
+    }
     controls();
     if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_, !opt_.web_port || web_ != nullptr);
     rotate_log();
@@ -400,6 +411,7 @@ void App::controls() {
             LOGI("button", "the group still plays (a live source has no pause): muted instead; the next press unmutes");
         }
     }
+    page_controls();
     hw_.leds_muted(player_listener_.muted.load());
     network_light();
     press_tick();
@@ -455,6 +467,31 @@ void App::button_presses(int count, const std::string& button) {
             LOGI("button", "unmute and play");
             return;
         case ButtonAction::NOT_OFFERED: LOGI("button", "%d presses: the server offers no %s now", count, count == 2 ? "next" : "previous"); return;
+    }
+}
+
+void App::page_controls() {
+    std::vector<std::pair<std::string, int>> asked;
+    {
+        std::lock_guard<std::mutex> l(control_mu_);
+        asked.swap(control_asked_);
+    }
+    using C = SendspinControllerCommand;
+    for (const auto& [a, v] : asked) {
+        if (a == "volume") {
+            if (player_listener_.muted.load()) set_muted(false);
+            player_listener_.vol.store(static_cast<uint8_t>(v));
+            player_listener_.volume(static_cast<uint8_t>(v), false);
+            player_->update_volume(static_cast<uint8_t>(v));
+            hw_.leds_volume(static_cast<uint8_t>(v));
+        } else if (a == "mute" || a == "unmute") {
+            set_muted(a == "mute");
+        } else {
+            C c = a == "play" ? C::PLAY : a == "pause" ? C::PAUSE : a == "next" ? C::NEXT : C::PREVIOUS;
+            controller_->send_command({.command = c});
+            if (c == C::PAUSE) pause_check_ms_ = mono_ms() + PAUSE_CHECK_MS;   // (a live input: muted instead)
+        }
+        LOGI("page", "%s%s", a.c_str(), a == "volume" ? (" " + std::to_string(v)).c_str() : "");
     }
 }
 
@@ -547,7 +584,7 @@ std::string App::change_settings(const std::map<std::string, std::string>& form,
         std::string list;
         for (const auto& k : changed) list += " " + k;
         LOGI("settings", "changed%s", list.c_str());
-        if (restart) restart_at_.store(mono_ms() + 500);
+        if (restart) restart_for("new settings", 500);
     }
     if (restart_out) *restart_out = restart;
     return "";

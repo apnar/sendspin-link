@@ -21,7 +21,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 
 - **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
   volume, the selected input and its signal level, whether the input is streaming, headphones, the connection (on
-  Wi-Fi: network, WPA2 or WPA3, signal), sync delay, uptime, the kernel.
+  Wi-Fi: network, WPA2 or WPA3, signal), sync delay, uptime and why the player last started, the kernel.
+- **Control**: the volume (a slider), mute, and previous / play-pause / next, as the knob and the button do them.
 - **System** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
   supply voltage (the RT5738) with the range it may use, the SoC temperature with the point where the CPUs slow down
   (85 °C) and where the kernel switches the Link off (115 °C), whether thermal throttling is active and the speed
@@ -69,7 +70,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
   (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
 - **Backup**: the settings as a file, and a restore from one. See *Backup* below.
-- **Maintenance**: the daemon's log, restart the daemon, reboot the Link (it restarts straight back into
+- **Maintenance**: the daemon's log, a diagnostics file for a bug report (version, status, the settings without
+  passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon, reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
@@ -286,6 +288,8 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |
 | `GET /api/backup` | the backup file (with the header `X-Sendspin-Link: 1`); `?secrets=1` with the passwords (only while the page has one) |
+| `GET /api/diagnostics` | the diagnostics file (with the header `X-Sendspin-Link: 1`); no passwords in it |
+| `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
 | `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "network", "note"}` |
 | `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`) |
 | `POST /api/update/install` | downloads, checks and stages the latest release; the player restarts into it: `{"ok", "version"}` |

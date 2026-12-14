@@ -15,5 +15,5 @@ enum : uint32_t {
     // actions
     HK_RESTART = 30,
     // added later (settings, status, actions alike: each new one takes the next number)
-    HK_KNOB_TARGET = 31,
+    HK_KNOB_TARGET = 31, HK_MA_CONNECTED, HK_LAST_RESTART, HK_REBOOT,
 };

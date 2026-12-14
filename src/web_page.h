@@ -69,6 +69,17 @@ a { color:var(--accent); }
   <div class="grid" id="status"></div>
 </section>
 
+<section>
+  <h2>Control</h2>
+  <div class="row"><label for="ctl-vol">Volume</label>
+    <div><input type="range" id="ctl-vol" min="0" max="100" step="1"> <span id="ctl-vol-n">?</span>%
+    <button type="button" class="plain" id="ctl-mute" style="margin-left:6px">Mute</button></div></div>
+  <div class="row"><label>Playback</label>
+    <div><button type="button" class="plain" id="ctl-prev">&#9198; Previous</button>
+    <button type="button" class="plain" id="ctl-play">&#9199; Play / pause</button>
+    <button type="button" class="plain" id="ctl-next">Next &#9197;</button> <span class="msg" id="ctl-msg"></span></div></div>
+</section>
+
 <section id="system-sec" class="hidden">
   <h2>System</h2>
   <p class="note">Read-only. The CPU speed and its supply voltage follow the load; the CPUs slow down by themselves
@@ -335,6 +346,7 @@ a { color:var(--accent); }
   <h2>Maintenance</h2>
   <div class="actions" style="margin-top:0">
     <button class="plain" id="log-btn">Show the log</button>
+    <button class="plain" id="diag-btn">Download diagnostics</button>
     <button class="plain" id="restart-btn">Restart the player</button>
     <button class="danger hw-linux" id="reboot-btn">Reboot the Link</button>
     <button class="danger hidden" id="factory-btn">Factory reset</button>
@@ -461,6 +473,9 @@ async function loadStatus() {
     ` <span style="color:var(--mute)">rename one of them (Player name, or the host name under Network)</span>`);
   h += stat("Playing", d.playing ? esc(d.format) : "Idle");
   h += stat("Volume", d.muted ? "Muted" : d.volume + " %");
+  ctlState = d;
+  if (document.activeElement !== $("#ctl-vol")) { $("#ctl-vol").value = d.volume; $("#ctl-vol-n").textContent = d.volume; }
+  $("#ctl-mute").textContent = d.muted ? "Unmute" : "Mute";
   if (caps.hw) {
     h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : "") +
       (d.no_pcm ? ` <span style="color:var(--warn)">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
@@ -477,7 +492,7 @@ async function loadStatus() {
     let c = glitches(d.overruns, "overrun") + (d.in_stalls ? ", " + glitches(d.in_stalls, "stall") : "");
     h += stat("Audio glitches", "Output: " + a + ` <span style="color:var(--mute)">line-in: ${c}; since the player started</span>`);
   }
-  h += stat("Up", dur(d.uptime));
+  h += stat("Up", dur(d.uptime) + (d.last_restart ? ` <span style="color:var(--mute)">player started: ${esc(d.last_restart)}</span>` : ""));
   if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;
   renderSystem(d.system, d.soc_temp);
@@ -584,6 +599,21 @@ $("#ha-forget").addEventListener("click", async () => {
   }
   catch (e) { msg(m, e.message, "err"); }
 });
+// Control: as the knob and the button do (the Link's main loop carries it out)
+let ctlState = {};
+async function control(data) {
+  try {
+    const r = await post("/api/control", data);
+    msg($("#ctl-msg"), r.ok ? "" : (r.errors || "Not done"), r.ok ? "" : "err");
+    setTimeout(loadStatus, 400);
+  } catch (e) { msg($("#ctl-msg"), e.message, "err"); }
+}
+$("#ctl-vol").addEventListener("input", () => { $("#ctl-vol-n").textContent = $("#ctl-vol").value; });
+$("#ctl-vol").addEventListener("change", () => control({ action: "volume", volume: $("#ctl-vol").value }));
+$("#ctl-mute").addEventListener("click", () => control({ action: ctlState.muted ? "unmute" : "mute" }));
+$("#ctl-prev").addEventListener("click", () => control({ action: "previous" }));
+$("#ctl-next").addEventListener("click", () => control({ action: "next" }));
+$("#ctl-play").addEventListener("click", () => control({ action: ctlState.playing ? "pause" : "play" }));
 // Backup and restore
 $("#backup-btn").addEventListener("click", async () => {
   // fetched with the page's header (another site cannot have a browser fetch it), then saved as a file
@@ -654,6 +684,17 @@ $("#upd-upload").addEventListener("click", () => {
     updAction("/api/update/upload", "Uploading " + f.name, f);
 });
 
+$("#diag-btn").addEventListener("click", async () => {
+  try {
+    const r = await fetch("/api/diagnostics", { headers: { "X-Sendspin-Link": "1" } });
+    if (!r.ok) throw new Error(r.status + " " + (await r.text()));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = "sendspin-link-diagnostics.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) { msg($("#maint-msg"), "No diagnostics: " + e.message, "err"); }
+});
 $("#log-btn").addEventListener("click", async () => {
   const p = $("#log");
   p.classList.remove("hidden");

@@ -65,16 +65,35 @@ void App::start_web() {
             return sl::json_ok(ok);
         });
     };
+    // Volume, mute and playback from the page: queued for the main loop, which does it as the knob and button do
+    wh.control = [this](const std::map<std::string, std::string>& form) -> std::string {
+        auto it = form.find("action");
+        if (it == form.end()) return sl::json_fail("action= is needed");
+        const std::string& a = it->second;
+        int v = 0;
+        if (a == "volume") {
+            auto vi = form.find("volume");
+            long n = vi == form.end() ? -1 : sl::to_long(vi->second, -1);
+            if (n < 0 || n > 100) return sl::json_fail("volume: 0 to 100");
+            v = static_cast<int>(n);
+        } else if (a != "mute" && a != "unmute" && a != "play" && a != "pause" && a != "next" && a != "previous") {
+            return sl::json_fail("action: volume, mute, unmute, play, pause, next or previous");
+        }
+        std::lock_guard<std::mutex> l(control_mu_);
+        if (control_asked_.size() < 16) control_asked_.emplace_back(a, v);
+        return sl::json_ok(true);
+    };
     wh.save_network = [this](const std::map<std::string, std::string>& form) { return net_.save(form); };
     wh.confirm_network = [this] { return net_.confirm(); };
     wh.restart = [this] {
-        restart_at_.store(sl::mono_ms() + 300);
+        restart_for("restarted from the settings page", 300);
         return sl::json_ok(true);
     };
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [this] { return net_.scan_json(); };
     wh.wifi_test = [this](const std::map<std::string, std::string>& form) { return net_.test_json(form); };
     wh.backup = [this](bool secrets) { return backup_file(secrets); };
+    wh.diagnostics = [this] { return diagnostics(); };
     // A factory reset (the Link's run script does it at the next start: sendspin-link-run)
     if (ON_LINK && net_.enabled())
         wh.factory_reset = [this](const std::map<std::string, std::string>& form) {
@@ -83,7 +102,7 @@ void App::start_web() {
             return with_press("reset the Link to its factory settings", [this] {
                 if (!sl::fs::write_atomic(opt_.state + "/factory-reset", "", 0600)) return sl::json_fail("could not mark it");
                 LOGW("main", "factory reset asked for on the settings page: restarting into it");
-                restart_at_.store(sl::mono_ms() + RESTART_AFTER_MS);
+                restart_for("a factory reset", RESTART_AFTER_MS);
                 return sl::Json().add("ok", true).add("url", "http://" + node_ + ".local/").str();
             });
         };
@@ -93,7 +112,7 @@ void App::start_web() {
     if (updater_->enabled()) {
         Updater* u = updater_.get();
         auto restarting = [this](bool r, std::string j) {
-            if (r) restart_at_.store(sl::mono_ms() + RESTART_AFTER_MS);   // after the page has had the answer
+            if (r) restart_for("an update", RESTART_AFTER_MS);   // after the page has had the answer
             return j;
         };
         wh.update_check = [u] { return u->check_json(); };
@@ -154,7 +173,7 @@ std::string App::status_json() {
         .add("input", st.input).add("signal", st.signal).add("streaming", st.streaming).add("level", st.level, 1)
         .add("headphones", st.headphones).add("no_pcm", st.no_pcm).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
         .add("iface", st.iface).add("underruns", st.underruns).add("out_stalls", st.out_stalls)
-        .add("overruns", st.overruns).add("in_stalls", st.in_stalls);
+        .add("overruns", st.overruns).add("in_stalls", st.in_stalls).add("last_restart", start_reason_);
     clock_.json(j);
     if (std::string sys = ON_LINK ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);
@@ -206,6 +225,40 @@ std::string App::backup_file(bool secrets) {
     std::lock_guard<std::mutex> l(cfg_mu_);
     const bool with = secrets && !cfg_.web_password.empty();
     return backup_text(cfg_, net_.enabled() ? &n : nullptr, with, SENDSPIN_LINK_VERSION, date, node_);
+}
+
+// Everything a bug report needs in one file, nothing secret: the version and status, the settings without passwords,
+// the update and network state, the kernel's last messages and the player's log
+std::string App::diagnostics() {
+    // the last lines of a text (all of it when it has fewer; "" for "")
+    auto tail = [](const std::string& text, size_t lines) -> std::string {
+        size_t at = text.size(), n = 0;
+        while (at > 0 && n <= lines) {
+            at = text.rfind('\n', at - 1);
+            if (at == std::string::npos) return text;
+            n++;
+        }
+        return at < text.size() ? text.substr(at + 1) : text;
+    };
+    std::string out = "# sendspin-link diagnostics: " + std::string(SENDSPIN_LINK_VERSION) + ", unit " + node_ + "\n";
+    struct utsname un {};
+    uname(&un);
+    out += "kernel " + std::string(un.release) + " " + un.version + "\n";
+    out += "\n== status\n" + status_json() + "\n";
+    out += "\n== settings (no passwords)\n" + backup_file(false);
+    if (updater_ && updater_->enabled()) {
+        out += "\n== updates\n" + sl::proc::capture({"/usr/local/bin/link-update", "status"}, 10);
+        std::string ul;
+        if (sl::fs::read_all("/data/sendspin-linux/update/log", &ul, 1 << 20)) out += tail(ul, 20);
+    }
+    if (ON_LINK) {
+        std::string nl;
+        if (sl::fs::read_all("/run/link-net.log", &nl, 1 << 20)) out += "\n== network (link-net)\n" + tail(nl, 40);
+        out += "\n== kernel log (the last 150 lines)\n" + tail(sl::proc::capture({"/bin/dmesg"}, 10), 150);
+    }
+    const std::string log = opt_.state + "/log";
+    out += "\n== player log (the last 64 kB)\n" + (sl::fs::exists(log) ? sl::fs::read_tail(log, 65536) : std::string("(none)\n"));
+    return out;
 }
 
 // A backup back: its [settings] as if saved on the page, its [network] only with network=on (on trial, like the

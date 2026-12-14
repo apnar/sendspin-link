@@ -48,9 +48,12 @@ public:
         std::function<std::string()> restart;
         std::function<std::string()> reboot;
         std::function<std::string()> forget_ha;   // Home Assistant's key forgotten: it adopts the device again
+        // action=volume (volume=0..100), mute, unmute, play, pause, next, previous: as the knob and the button do
+        std::function<std::string(const std::map<std::string, std::string>&)> control;
         std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
         std::function<std::string(bool secrets)> backup;   // the backup file's text
+        std::function<std::string()> diagnostics;          // a text file for a bug report (no secrets)
         std::function<std::string(const std::map<std::string, std::string>&)> factory_reset;   // confirm=erase
         std::function<std::string(const std::map<std::string, std::string>&)> restore;
         std::function<std::string()> update_check, update_install, update_rollback;

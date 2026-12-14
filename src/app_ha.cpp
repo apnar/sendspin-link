@@ -1,5 +1,6 @@
 // sendspin-link: Home Assistant (esphome_api.h): the API's handlers, the status entities' states, their updates
 #include <cmath>
+#include <memory>
 
 #include "app.h"
 #include "ha_bridge.h"
@@ -7,6 +8,7 @@
 #include "util/clock.h"
 #include "util/log.h"
 #include "util/netinfo.h"
+#include "util/proc.h"
 
 #ifndef SENDSPIN_LINK_VERSION
 #define SENDSPIN_LINK_VERSION "dev"
@@ -29,7 +31,10 @@ void App::start_api() {
         return d;
     };
     // (the SoC's temperature on the Link alone: a PC's own thermal zone is no business of Home Assistant's here)
-    ah.entities = [] { return ha_entities(ON_LINK, ON_LINK, ON_LINK && !std::isnan(soc_temp())); };
+    // (built once: the list does not change while the player runs, and publishing a state looks it up)
+    auto list = std::make_shared<const std::vector<EsphomeApi::Entity>>(
+        ha_entities(ON_LINK, ON_LINK && net_.enabled(), ON_LINK && !std::isnan(soc_temp())));
+    ah.entities = [list] { return *list; };
     ah.state = [this](uint32_t key) { return ha_state(key); };
     ah.command = [this](uint32_t key, const EsphomeApi::State& v) { ha_command(key, v); };
     ah.sendspin_client_id = [this] { return client_id_; };
@@ -98,6 +103,8 @@ EsphomeApi::State App::ha_state(uint32_t key) {
         case HK_SOC_TEMP: st.f = s.soc_temp; st.missing = std::isnan(s.soc_temp); break;
         case HK_UNDERRUNS: st.f = static_cast<float>(s.underruns + s.out_stalls); break;
         case HK_OVERRUNS: st.f = static_cast<float>(s.overruns + s.in_stalls); st.missing = !cap_; break;
+        case HK_MA_CONNECTED: st.b = s.connected; break;
+        case HK_LAST_RESTART: st.s = start_reason_; break;
         default: st.missing = true;
     }
     return st;
@@ -108,7 +115,10 @@ void App::ha_command(uint32_t key, const EsphomeApi::State& v) {
     if (!ha_setting_command(key, v, &form)) {
         if (key == HK_RESTART) {
             LOGI("restart", "asked by Home Assistant");
-            restart_at_.store(sl::mono_ms() + 300);
+            restart_for("restarted from Home Assistant", 300);
+        } else if (key == HK_REBOOT && net_.enabled()) {
+            LOGI("reboot", "asked by Home Assistant");
+            sl::proc::run({"/sbin/reboot"}, false);
         }
         return;
     }
@@ -136,6 +146,7 @@ void App::publish_status() {
     }
     const int64_t now = sl::mono_ms();
     if (!told_any_ || st.signal != told_.signal) keys.push_back(HK_SIGNAL);
+    if (!told_any_ || st.connected != told_.connected) keys.push_back(HK_MA_CONNECTED);
     if (!told_any_ || st.streaming != told_.streaming) keys.push_back(HK_STREAMING);
     if (!told_any_ || st.input != told_.input) keys.push_back(HK_CUR_INPUT);
     if (!told_any_ || st.headphones != told_.headphones) keys.push_back(HK_HEADPHONES);

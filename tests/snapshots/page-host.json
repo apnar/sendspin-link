@@ -18,6 +18,7 @@
   "in_stalls": "number",
   "input": "string",
   "ip": "string",
+  "last_restart": "string",
   "level": "number",
   "muted": "bool",
   "name": "string",

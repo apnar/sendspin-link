@@ -92,5 +92,24 @@
   "category": 1,
   "device_class": "restart",
   "disabled_by_default": false
+ },
+ {
+  "kind": "BinarySensorInfo",
+  "key": 32,
+  "object_id": "music_assistant",
+  "name": "Music Assistant",
+  "icon": "mdi:music",
+  "category": 2,
+  "device_class": "connectivity",
+  "disabled_by_default": false
+ },
+ {
+  "kind": "TextSensorInfo",
+  "key": 33,
+  "object_id": "last_restart",
+  "name": "Last restart",
+  "icon": "mdi:restart-alert",
+  "category": 2,
+  "disabled_by_default": false
  }
 ]

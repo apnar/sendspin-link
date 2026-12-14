@@ -89,7 +89,12 @@ std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net, bool soc_temp) {
         t.state_class = 1;
         v.push_back(t);
     }
+    v.push_back(entity(K::BINARY_SENSOR, HK_MA_CONNECTED, "music_assistant", "Music Assistant", "mdi:music",
+                       "connectivity", EsphomeApi::DIAGNOSTIC));
+    v.push_back(entity(K::TEXT_SENSOR, HK_LAST_RESTART, "last_restart", "Last restart", "mdi:restart-alert", "",
+                       EsphomeApi::DIAGNOSTIC));
     v.push_back(entity(K::BUTTON, HK_RESTART, "restart", "Restart", "", "restart", EsphomeApi::CONFIG));
+    if (net) v.push_back(entity(K::BUTTON, HK_REBOOT, "reboot", "Reboot", "mdi:restart", "restart", EsphomeApi::CONFIG));
     return v;
 }
 

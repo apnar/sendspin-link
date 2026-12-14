@@ -1,5 +1,6 @@
 // sendspin-link: the settings page's HTTP server (web_ui.h)
 #include "web_ui.h"
+
 #include "util/log.h"
 
 #include "util/text.h"
@@ -21,6 +22,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <cstring>
 #include <string>
 
@@ -123,7 +125,13 @@ void WebUi::run() {
         if (fd < 0) continue;
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        serve(fd);
+        // a handler's exception (a bug) answers 500 and is logged, instead of ending the whole player
+        try {
+            serve(fd);
+        } catch (const std::exception& e) {
+            LOGW("web", "a request failed: %s", e.what());
+            respond(fd, 500, "text/plain", "internal error\n");
+        }
         ::close(fd);
     }
 }
@@ -212,8 +220,11 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
-        else if (path == "/api/backup" && h_.backup && hdr["x-sendspin-link"] != "1")
+        else if ((path == "/api/backup" || path == "/api/diagnostics") && hdr["x-sendspin-link"] != "1")
             respond(fd, 403, "text/plain", "missing X-Sendspin-Link header\n");
+        else if (path == "/api/diagnostics" && h_.diagnostics)
+            respond(fd, 200, "text/plain; charset=utf-8", h_.diagnostics(),
+                    "Content-Disposition: attachment; filename=\"sendspin-link-diagnostics.txt\"\r\n");
         else if (path == "/api/backup" && h_.backup)
             respond(fd, 200, "text/plain; charset=utf-8", h_.backup(query == "secrets=1"),
                     "Content-Disposition: attachment; filename=\"sendspin-link-backup.txt\"\r\n");
@@ -245,6 +256,7 @@ void WebUi::serve(int fd) {
     else if (path == "/api/restart") respond(fd, 200, "application/json", h_.restart());
     else if (path == "/api/reboot") respond(fd, 200, "application/json", h_.reboot());
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
+    else if (path == "/api/control" && h_.control) respond(fd, 200, "application/json", h_.control(form));
     else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
     else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
     else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));

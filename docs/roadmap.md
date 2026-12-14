@@ -57,7 +57,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | done 2026-12-14: the group's state from the server, two presses next, three previous, `knob_target` player/group |
 | Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | done: mute silences every output 5087348; the ring breathes when muted and ticks (alternate lights) with no network, 2026-12-14 |
-| Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | partly: underrun/overrun counts 7dade94 |
+| Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | done but remote syslog: underrun/overrun counts 7dade94; Music Assistant connected, last restart, a reboot button 2026-12-14 (the version is the device's) |
 | 24-bit line-in capture | Source fixed at 16-bit/48 kHz. | small | open |
 | Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | done 5087348 (review M5); check with a real signal |
 | 88.2/96 kHz output | Codecs can do it; card is single-speed. | medium–large | open |
@@ -116,7 +116,7 @@ reset). All items **open** unless marked.
 | F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | fixed 8e5a7de (banner; a button press to forget the key without a password) |
 | F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | open |
 | F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | fixed 145523c |
-| F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | open |
+| F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | fixed 2026-12-14 (built once) |
 | F20 | med | Music Assistant reconnection rests on the withdraw/re-announce cycle; the upstream reports are drafted, not filed. File them, and send a close frame on stop in the pinned sendspin-cpp; keep the cycle as a fallback. | `src/app.cpp`, `docs/upstream.md` | mostly b74fa34: clean stops and reboots need no cycle (checked), cycle logged as a fallback; the aiosendspin report (draft 3) waits for the owner's OK to file |
 | F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | fixed 7dade94 |
 | F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | fixed 7dade94 |
@@ -135,8 +135,8 @@ reset). All items **open** unless marked.
 | M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | done 5087348; check: a real digital signal (loopback) not yet tried |
 | M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | done 5087348; check: the fallback and its return with a real signal |
 | M7 | Input gain and clip indication | med | small | A setting for "CS42526 ADC Gain" (fixed at 23 today), a peak meter on the page, a clipping binary sensor. Pair with 24-bit capture. | open |
-| M8 | Observability (already should-have) | med | small | Add playing/format, mute, a reboot button, last-restart reason, sync delay, xrun counters; a diagnostics download (log, link-net log, dmesg tail, status JSON). | open |
-| M9 | Volume, mute and input on the page | low-med | small | Through the existing listener paths. | open |
+| M8 | Observability (already should-have) | med | small | Add playing/format, mute, a reboot button, last-restart reason, sync delay, xrun counters; a diagnostics download (log, link-net log, dmesg tail, status JSON). | done 2026-12-14 (the page had playing/format, mute and the sync delay already) |
+| M9 | Volume, mute and input on the page | low-med | small | Through the existing listener paths. | done 2026-12-14: a Control section (volume, mute, previous/play-pause/next; the input was a setting already), `POST /api/control` |
 | M10 | Button and knob (already should-have) | med | small | Also: turning the knob while muted unmutes; button pause falls back to mute while the line-in plays. | done 2026-12-14 |
 | M11 | LED for muted and no network (already should-have) | med | small | Dim amber button for muted; slow blink for no network outside setup. | done 2026-12-14 on the ring instead (it faces the room; the button is on the back): muted breathes, no network ticks; the page's wait for a press blinks the ring too |
 | M12 | Balance/mono/tone/EQ (already nice-to-have) | med | small–medium | Shelves on the RCA pair with the existing biquads, bit-exact bypass when flat. | open |
