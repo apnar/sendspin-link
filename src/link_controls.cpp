@@ -51,6 +51,8 @@ bool LinkControls::start() {
 }
 
 int LinkControls::held_ms() const {
+    // a hold that already fired the recovery is over: its lights (the green flashes) aren't drawn over again
+    if (long_taken_.load()) return 0;
     int64_t at = down_at_ms_.load();
     return at ? static_cast<int>(sl::mono_ms() - at) : 0;
 }

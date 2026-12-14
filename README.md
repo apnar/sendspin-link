@@ -47,7 +47,7 @@ written down in [`docs/`](docs/).
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
 | Optical/coax outputs | **work** (verified by loopback), unattenuated |
-| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Not yet checked by ear on a subwoofer |
+| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Checked by ear on the Link (2026-12-13): low-pass, full range, crossover, level, polarity and the RCA high-pass; at a positive sub level near full volume, loud bass clips (as the settings help says) |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
 | Volume knob, action button, LED ring | **work**: volume, play/pause (or mute), a 10 s hold to reset the network, lights for start-up, volume, the reset and the phone setup ([The lights](#the-lights)) |
@@ -57,7 +57,7 @@ written down in [`docs/`](docs/).
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
-| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). The Home Assistant phone apps are not yet tried |
+| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. Improv's own phone apps are not yet tried |
 | Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
@@ -170,13 +170,13 @@ something.
 | **Starting up** | |
 | The button pulses blue, with a short cyan blink each second | the kernel is starting (the LED driver's own pulse, as Amazon's); also during a software reboot |
 | The ring fills round clockwise, the button teal; a bright flash, then everything fades | "ready": the player has started; the volume follows |
-| Two quick pulses of the ring and the button | Music Assistant connected (and its clock is synced); once each time it connects |
+| Two quick pulses of the ring and the button | Music Assistant connected (and its clock is synced); once each time it connects. If it connects during "ready", the pulses come straight after it, before the volume |
 | **In use** | |
 | The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
 | Everything dark | the normal state, playing or not |
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
-| Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password |
+| Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password; they show even if you're still holding, then the button stays dark until you let go |
 | **Setup from a phone** (only while the Link has no network) | |
 | The button breathes blue, slowly (every 3 s) | the setup is offered over Bluetooth |
 | The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
