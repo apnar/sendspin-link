@@ -104,10 +104,10 @@ reset). All items **open** unless marked.
 | F3 | med | No real-time scheduling or `mlockall` for the audio threads (10 ms periods, 40 ms buffer, scripts forked every few seconds). Impact unverified. | `src/`, kernel config | fixed 7dade94 |
 | F4 | low | A failed output open is retried and logged on every chunk. | `src/player_glue.h` | fixed 7dade94 |
 | F5 | low | `frame_bytes_`, `rate_`, `period_` read across threads without the lock. | `alsa_output.cpp` | fixed 7dade94 |
-| F6 | low | The main loop forks and waits for `link-net status` every 5 s on Wi-Fi; knob and LEDs stall meanwhile (audio does not). | `src/net_control.cpp` | open |
+| F6 | low | The main loop forks and waits for `link-net status` every 5 s on Wi-Fi; knob and LEDs stall meanwhile (audio does not). | `src/net_control.cpp` | fixed 2026-12-14 (a thread of its own) |
 | F7 | low-med | The daemon log on userdata is rotated only at daemon start, so it grows unbounded in a long run. | `sendspin-link-run` | fixed 8e5a7de |
 | F8 | low | `startup_volume` is applied on every daemon start, including restarts the daemon triggers itself. | `src/app.cpp` | fixed 2026-12-14 (only the first start after a boot) |
-| F9 | low | `fork()` in a multithreaded process, then allocation in the child. | process runner | open |
+| F9 | low | `fork()` in a multithreaded process, then allocation in the child. | process runner | fixed 2026-12-14 (the argument vector made before the fork; the child async-signal-safe) |
 | F10 | low-med | Everything runs as root in one process; no privilege drop for the parsers. | whole daemon | open |
 | F11 | med | mDNS has no probing or conflict handling, and every unit defaults to `echo-link.local` and "Echo Link". Default the host name to `echo-link-xxxxxx` (or probe). Needed before the second unit. | `src/mdns_responder.cpp`, `src/settings.h` | fixed 3b5ca10 (unique default host name; conflicts shown, no probing) |
 | F12 | low | mDNS gaps: unicast replies omit the question section; an ANY query returns SRV but not TXT; no NSEC for AAAA; no re-announce after a carrier flap with the same address (may explain "Home Assistant keeps an old address"); old interface's group never left. | `src/mdns_responder.cpp` | open |
@@ -115,13 +115,13 @@ reset). All items **open** unless marked.
 | F14 | low | Fire OS's system partition is mounted `ro` without `noload`; a journal replay would write to it. Unverified whether it has a journal. | `link-net` firmware copy | check |
 | F15 | low | Wi-Fi power save and roaming left at driver defaults. Unverified impact. | `link-net` | check |
 | F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | fixed 8e5a7de (banner; a button press to forget the key without a password) |
-| F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | open |
+| F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | fixed 2026-12-14 (five wrong passwords in 5 minutes lock the page for a minute) |
 | F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | fixed 145523c |
 | F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | fixed 2026-12-14 (built once) |
 | F20 | med | Music Assistant reconnection rests on the withdraw/re-announce cycle; the upstream reports are drafted, not filed. File them, and send a close frame on stop in the pinned sendspin-cpp; keep the cycle as a fallback. | `src/app.cpp`, `docs/upstream.md` | mostly b74fa34: clean stops and reboots need no cycle (checked), cycle logged as a fallback; the aiosendspin report (draft 3) waits for the owner's OK to file |
 | F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | fixed 7dade94 |
 | F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | fixed 7dade94 |
-| F23 | low | Tests: Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
+| F23 | low | Tests (partly fixed 2026-12-14: `tests/web_api_test.py` asserts the Host check, the header, the password and its lockout, the limits, in CI): Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
 | F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | partly 145523c: a release workflow builds tagged binaries; no tag yet, packages unpinned, kernel/rootfs not in CI |
 | F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | fixed 7dade94, 8e5a7de |
 

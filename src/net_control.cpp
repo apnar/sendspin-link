@@ -225,20 +225,31 @@ void NetControl::poll() {
     const std::string was = iface_;
     iface_ = sl::net::linknet_iface();
     if (iface_ != "wlan0") {
+        std::lock_guard<std::mutex> l(wifi_mu_);
         wifi_signal_ = 0;
         wifi_security_.clear();
         return;
     }
     const int64_t now = sl::mono_ms();
-    if (was == "wlan0" && now - wifi_read_ms_ < 5000) return;
+    if ((was == "wlan0" && now - wifi_read_ms_ < 5000) || reading_.load()) return;
     wifi_read_ms_ = now;
-    // link-net status: "iface=", "wpa_state=", "security=", "signal=" lines
-    wifi_security_.clear();
-    wifi_signal_ = 0;
-    for (const auto& line : sl::words(sl::proc::capture({LINK_NET, "status"}, 5))) {
-        if (line.rfind("security=", 0) == 0) wifi_security_ = line.substr(9);
-        else if (line.rfind("signal=", 0) == 0) wifi_signal_ = static_cast<int>(sl::to_long(line.substr(7), 0));
-    }
+    if (reader_.joinable()) reader_.join();   // (finished: reading_ is false)
+    reading_.store(true);
+    reader_ = std::thread([this] {
+        // link-net status: "iface=", "wpa_state=", "security=", "signal=" lines
+        std::string security;
+        int signal = 0;
+        for (const auto& line : sl::words(sl::proc::capture({LINK_NET, "status"}, 5))) {
+            if (line.rfind("security=", 0) == 0) security = line.substr(9);
+            else if (line.rfind("signal=", 0) == 0) signal = static_cast<int>(sl::to_long(line.substr(7), 0));
+        }
+        {
+            std::lock_guard<std::mutex> l(wifi_mu_);
+            wifi_security_ = security;
+            wifi_signal_ = signal;
+        }
+        reading_.store(false);
+    });
 }
 
 std::string NetControl::hostname_changed() const {

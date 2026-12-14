@@ -77,6 +77,7 @@ bool send_all(int fd, const char* p, size_t n) {
 void respond(int fd, int code, const char* type, const std::string& body, const char* extra = "") {
     const char* text = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request"
                      : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found"
+                     : code == 429 ? "Too Many Requests"
                      : code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large"
                      : code == 421 ? "Misdirected Request" : code == 500 ? "Internal Server Error" : "Error";
     char head[512];
@@ -209,7 +210,23 @@ void WebUi::serve(int fd) {
             if (!sl::b64_decode(sl::trim(auth.substr(6)), &cred)) cred.clear();
             if (size_t c = cred.find(':'); c != std::string::npos) got = cred.substr(c + 1);
         }
+        // wrong passwords: five within 5 minutes lock the page for a minute (a request with none at all is a
+        // browser asking which one: not counted).  The server is one thread: no lock needed
+        const auto now = std::chrono::steady_clock::now();
+        if (now < locked_until_) {
+            respond(fd, 429, "text/plain", "too many wrong passwords: try again in a minute\n");
+            return;
+        }
         if (!same(got, pw)) {
+            if (!auth.empty()) {
+                std::erase_if(fails_, [now](auto t) { return now - t > std::chrono::minutes(5); });
+                fails_.push_back(now);
+                if (fails_.size() >= 5) {
+                    locked_until_ = now + std::chrono::minutes(1);
+                    fails_.clear();
+                    LOGW("web", "five wrong passwords: the page refuses for a minute");
+                }
+            }
             respond(fd, 401, "text/plain", "password needed\n", "WWW-Authenticate: Basic realm=\"sendspin-link\"\r\n");
             return;
         }

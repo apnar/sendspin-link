@@ -33,6 +33,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <chrono>
 #include <vector>
 
 class WebUi {
@@ -84,4 +85,6 @@ private:
     std::thread thread_;
     std::atomic<bool> run_{false};
     sl::Waker wake_;                 // the stop
+    std::vector<std::chrono::steady_clock::time_point> fails_;   // wrong passwords of the last 5 minutes
+    std::chrono::steady_clock::time_point locked_until_{};       // refused until then after five
 };

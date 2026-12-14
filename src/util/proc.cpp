@@ -15,16 +15,25 @@ namespace sl::proc {
 
 namespace {
 
-// In the child: its own session, stdio only, the default SIGPIPE, then the program (exits 127 when it cannot run)
-[[noreturn]] void exec_child(const std::vector<std::string>& args) {
-    setsid();
-    for (int fd = 3; fd < 1024; fd++) close(fd);
+// The argument vector, made before the fork: the child of a process with threads may only make async-signal-safe
+// calls (another thread may have held the allocator's lock at the fork), so it allocates nothing
+std::vector<char*> argv_of(const std::vector<std::string>& args) {
     std::vector<char*> av;
     av.reserve(args.size() + 1);
     for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);
-    signal(SIGPIPE, SIG_DFL);
-    execv(av[0], av.data());
+    return av;
+}
+
+// In the child: its own session, stdio only, the default SIGPIPE, then the program (exits 127 when it cannot run).
+// Async-signal-safe calls only
+[[noreturn]] void exec_child(char* const* av) {
+    setsid();
+    for (int fd = 3; fd < 1024; fd++) close(fd);
+    struct sigaction sa {};
+    sa.sa_handler = SIG_DFL;
+    sigaction(SIGPIPE, &sa, nullptr);
+    execv(av[0], av);
     _exit(127);
 }
 
@@ -39,11 +48,12 @@ int wait_status(pid_t pid) {
 
 int run(const std::vector<std::string>& args, bool wait) {
     if (args.empty()) return -1;
+    std::vector<char*> av = argv_of(args);
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
         if (!wait && fork() != 0) _exit(0);
-        exec_child(args);
+        exec_child(av.data());
     }
     int st = wait_status(pid);
     return wait ? st : 0;
@@ -51,6 +61,7 @@ int run(const std::vector<std::string>& args, bool wait) {
 
 std::string capture(const std::vector<std::string>& args, int secs, size_t max) {
     if (args.empty()) return "";
+    std::vector<char*> av = argv_of(args);
     int fd[2];
     if (pipe2(fd, O_CLOEXEC)) return "";
     pid_t pid = fork();
@@ -63,7 +74,7 @@ std::string capture(const std::vector<std::string>& args, int secs, size_t max) 
         dup2(fd[1], 1);
         int nul = open("/dev/null", O_RDWR);
         if (nul >= 0) dup2(nul, 2);
-        exec_child(args);
+        exec_child(av.data());
     }
     close(fd[1]);
     std::string out;

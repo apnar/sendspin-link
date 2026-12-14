@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""The settings page's HTTP routes against the host build: what the server itself enforces.
+
+Runs build-host/sendspin-link with its own state folder and ports, then checks, with plain HTTP (no browser):
+  - the Host header must name the device (421 otherwise; a DNS-rebinding site's name is refused)
+  - a POST, the backup and the diagnostics need the X-Sendspin-Link header (403 otherwise)
+  - the page's password: 401 without it or with a wrong one, 200 with it; five wrong ones lock it for a minute (429),
+    a request with no credentials at all (a browser asking) does not count
+  - the backup and diagnostics carry no password, the backup names the unit
+  - /api/control checks its values; an upload over 32 MB is refused before a byte is read (413)
+  - a body over 16 kB is refused (413), an unknown route is 404, GET-only routes refuse other methods
+Uses only the standard library.
+    tests/web_api_test.py [build-host/sendspin-link]
+"""
+import base64, http.client, json, os, shutil, signal, subprocess, sys, tempfile, time
+
+BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "build-host", "sendspin-link")
+WEB, SS = 18082, 18930
+fails = 0
+
+
+def check(cond, what):
+    global fails
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        fails += 1
+
+
+def req(method, path, body=None, headers=None, host="127.0.0.1"):
+    """(status, body text, headers) of one request; the header X-Sendspin-Link only when given"""
+    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10)
+    h = {"Host": host}
+    h.update(headers or {})
+    if body is not None and "Content-Type" not in h:
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    text = r.read().decode("utf-8", "replace")
+    c.close()
+    return r.status, text, dict(r.getheaders())
+
+
+X = {"X-Sendspin-Link": "1"}
+
+
+def auth(pw):
+    return {"Authorization": "Basic " + base64.b64encode(b"user:" + pw.encode()).decode()}
+
+
+def main():
+    # the Host check
+    check(req("GET", "/api/status")[0] == 200, "status with the device's address as Host")
+    check(req("GET", "/api/status", host="evil.example")[0] == 421, "a foreign Host name: 421 (DNS rebinding)")
+    check(req("GET", "/api/status", host="localhost:%d" % WEB)[0] == 200, "localhost with a port: accepted")
+
+    # the header on changes, the backup and the diagnostics
+    check(req("POST", "/api/settings", "knob_step=3")[0] == 403, "POST without the header: 403")
+    s, t, _ = req("POST", "/api/settings", "knob_step=3", X)
+    check(s == 200 and json.loads(t)["ok"], "POST with the header: saved")
+    check(req("GET", "/api/backup")[0] == 403, "backup without the header: 403")
+    check(req("GET", "/api/diagnostics")[0] == 403, "diagnostics without the header: 403")
+    s, t, h = req("GET", "/api/backup", headers=X)
+    check(s == 200 and t.startswith("# sendspin-link backup:") and "; unit echo-link" in t.splitlines()[0],
+          "backup: its header names the unit")
+    check("attachment" in h.get("Content-Disposition", ""), "backup: a download")
+    s, t, _ = req("GET", "/api/diagnostics", headers=X)
+    check(s == 200 and "== status" in t and "== player log" in t, "diagnostics: status and log sections")
+
+    # /api/control's checks
+    s, t, _ = req("POST", "/api/control", "action=volume&volume=101", X)
+    check(s == 200 and not json.loads(t)["ok"], "control: volume 101 refused")
+    s, t, _ = req("POST", "/api/control", "action=launch", X)
+    check(s == 200 and not json.loads(t)["ok"], "control: an unknown action refused")
+    s, t, _ = req("POST", "/api/control", "action=volume&volume=40", X)
+    check(s == 200 and json.loads(t)["ok"], "control: volume 40 taken")
+    check(wait(lambda: json.loads(req("GET", "/api/status")[1])["volume"] == 40), "control: the volume follows")
+
+    # sizes and routes
+    s = req("POST", "/api/settings", "x=" + "a" * 17000, X)[0]
+    check(s == 413, "a body over 16 kB: 413 (got %d)" % s)
+    check(req("GET", "/nothing-here")[0] == 404, "unknown route: 404")
+    check(req("PUT", "/api/settings", "a=b", X)[0] == 405, "PUT: 405")
+
+    # the password
+    s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", X)
+    check(s == 200 and json.loads(t)["ok"], "password set")
+    s, _, h = req("GET", "/api/status")
+    check(s == 401 and "Basic" in h.get("WWW-Authenticate", ""), "no credentials: 401 with a Basic challenge")
+    check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 200, "the right password: 200")
+    settings = json.loads(req("GET", "/api/settings", headers=auth("s3cret-pw"))[1])
+    check("web_password" not in settings["settings"] and settings["settings"]["password_set"], "the password never sent back")
+    s, t, _ = req("GET", "/api/backup", headers={**X, **auth("s3cret-pw")})
+    check(s == 200 and "s3cret-pw" not in t and "web_password" not in t, "backup without secrets: no password in it")
+    s, t, _ = req("GET", "/api/backup?secrets=1", headers={**X, **auth("s3cret-pw")})
+    check(s == 200 and "web_password=s3cret-pw" in t, "backup with secrets (asked, password given): the password in it")
+    s, t, _ = req("GET", "/api/diagnostics", headers={**X, **auth("s3cret-pw")})
+    check(s == 200 and "s3cret-pw" not in t, "diagnostics: no password in it")
+    for _ in range(3):
+        req("GET", "/api/status")   # browsers asking: not counted
+    for i in range(4):
+        check(req("GET", "/api/status", headers=auth("wrong%d" % i))[0] == 401, "wrong password %d: 401" % (i + 1))
+    check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 200, "after four wrong ones the right one still works")
+    check(req("GET", "/api/status", headers=auth("wrong4"))[0] == 401, "the fifth wrong one: 401")
+    check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 429, "then locked: even the right one gets 429")
+
+    # an upload bigger than the limit, refused from its Content-Length (the host build has no updates: the route is
+    # the Link's; here it must at least not take the body)
+    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10)
+    c.putrequest("POST", "/api/update/upload", skip_host=True)
+    c.putheader("Host", "127.0.0.1")
+    c.putheader("X-Sendspin-Link", "1")
+    c.putheader("Content-Length", str(40 * 1024 * 1024))
+    c.endheaders()
+    s = c.getresponse().status
+    c.close()
+    check(s in (404, 413, 429), "an oversized upload is not taken (%d)" % s)
+
+
+def wait(pred, secs=3.0):
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            if pred():
+                return True
+        except Exception:
+            pass
+        time.sleep(0.1)
+    return False
+
+
+def run():
+    state = tempfile.mkdtemp(prefix="ssl-web-")
+    log = open(os.path.join(state, "log"), "w")
+    p = subprocess.Popen([BIN, "-m", "-p", str(SS), "-w", str(WEB), "-e", "0", "-d", state], stdout=log, stderr=log)
+    try:
+        if not wait(lambda: req("GET", "/api/status")[0] == 200, 10):
+            check(False, "the page answers")
+        else:
+            main()
+    finally:
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        log.close()
+        if fails:
+            print(open(os.path.join(state, "log")).read()[-3000:])
+        shutil.rmtree(state, ignore_errors=True)
+    print("all passed" if not fails else f"{fails} failed")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    run()

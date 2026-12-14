@@ -45,6 +45,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aioesphomeapi
           "$RUNNER_TEMP/venv/bin/python" tests/esphome_api_test.py build-host/sendspin-link
           PY="$RUNNER_TEMP/venv/bin/python" tests/host-snapshots.sh
+      - name: the settings page's routes (Host check, header, password and its lockout, limits)
+        run: python3 -I tests/web_api_test.py build-host/sendspin-link
 
   tests-fuzz:
     runs-on: ubuntu-24.04

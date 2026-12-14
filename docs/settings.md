@@ -270,7 +270,7 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **The `Host` header must name the Link:** an IP address, `localhost`, its host name or `<host name>.local`
   (anything else gets `421`). A website that points its own DNS name at the Link's address (DNS rebinding) is
   same-origin and could send the header above, but its requests still carry its own name.
-- **With a password set**, every request needs HTTP Basic authentication (any user name). The password is never
+- **With a password set**, every request needs HTTP Basic authentication (any user name). Five wrong passwords within 5 minutes lock the page for a minute (429); a request with none at all, a browser asking, does not count. The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
 - **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
   forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client

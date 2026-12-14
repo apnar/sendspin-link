@@ -4,10 +4,12 @@
 // minute or two).  Off the Link (enabled false) nothing runs and the answers say so
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "settings.h"
@@ -16,6 +18,11 @@ class NetControl {
 public:
     NetControl(bool enabled, std::string netconf, std::string mdns_host, unsigned web_port)
         : enabled_(enabled), netconf_(std::move(netconf)), mdns_host_(std::move(mdns_host)), web_port_(web_port) {}
+    ~NetControl() {
+        if (reader_.joinable()) reader_.join();
+    }
+    NetControl(const NetControl&) = delete;
+    NetControl& operator=(const NetControl&) = delete;
 
     bool enabled() const { return enabled_; }
     // The host name announced (network.conf's, read at start): before the other threads run
@@ -40,12 +47,18 @@ public:
     // The 10 s hold: DHCP and automatic, a trial dropped
     void reset();
 
-    // Main loop: the interface in use, and on Wi-Fi its signal and security (link-net status, outside any lock; at
-    // most every 5 s)
+    // Main loop: the interface in use, and on Wi-Fi its signal and security (link-net status, at most every 5 s, on a
+    // thread of its own: the main loop never waits for it)
     void poll();
     const std::string& iface() const { return iface_; }
-    int wifi_signal() const { return wifi_signal_; }
-    const std::string& wifi_security() const { return wifi_security_; }
+    int wifi_signal() const {
+        std::lock_guard<std::mutex> l(wifi_mu_);
+        return wifi_signal_;
+    }
+    std::string wifi_security() const {
+        std::lock_guard<std::mutex> l(wifi_mu_);
+        return wifi_security_;
+    }
     // Main loop: the host name network.conf now has, when it differs from ours and no change is on trial ("": none)
     std::string hostname_changed() const;
 
@@ -60,7 +73,11 @@ private:
     const unsigned web_port_;
     std::mutex change_mu_;
     int64_t last_apply_ms_ = -100000;   // when the page last started a trial (link-net apply)
-    std::string iface_, wifi_security_;
+    std::string iface_;
+    mutable std::mutex wifi_mu_;   // wifi_signal_, wifi_security_ (the reader writes them)
+    std::string wifi_security_;
     int wifi_signal_ = 0;
     int64_t wifi_read_ms_ = -100000;
+    std::thread reader_;
+    std::atomic<bool> reading_{false};
 };

@@ -221,6 +221,7 @@ its sanitizer runtimes; zig's clang has neither), and the scripts through shellc
 ```sh
 # the ESPHome API as Home Assistant drives it (aioesphomeapi), against the PC build
 pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendspin-link
+python3 tests/web_api_test.py build-host/sendspin-link   # the settings page's routes (standard library only)
 
 # libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
