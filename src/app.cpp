@@ -494,8 +494,10 @@ void App::controls() {
     hw_.leds_muted(player_listener_.muted.load());
     network_light();
     press_tick();
+    ap_tick();
+    // the setup offered: Bluetooth's state, or the access point's (the slow blue breath)
+    hw_.leds_setup(std::max(improv_ ? improv_->ring() : 0, ap_on_ ? 1 : 0));
     if (improv_) {
-        hw_.leds_setup(improv_->ring());
         if (improv_->take_identify()) hw_.leds_identify();
         if (improv_->take_authorized()) hw_.leds_authorized();
     }

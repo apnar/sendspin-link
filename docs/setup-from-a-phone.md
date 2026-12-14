@@ -11,6 +11,9 @@ Link.
 
 A Link with an Ethernet cable needs none of this: it is on the network the moment it has an address.
 
+**Without the Home Assistant app**, the Link also offers a Wi-Fi network of its own (below, *The setup access
+point*): join it from any phone or laptop and the setup page opens by itself.
+
 ## When the Link offers it
 
 | The Link | Offers the setup | Needs the action button |
@@ -100,6 +103,27 @@ its next step. Between those connections the ring stops showing the wait: a pres
 If the Bluetooth connection drops while the Link changes network, Home Assistant's flow can stay on
 "provisioning" (its client does not notice the drop). The Link still finishes on its own: on the new network if it
 worked, back on the old settings if not. Close the flow and start again from **Add device**.
+
+## The setup access point
+
+Beside Bluetooth, a Link with no network offers an open Wi-Fi network named "*its player name* Setup *four hex
+digits*" (the end of its Ethernet MAC, so two Links nearby differ), on channel 6. It comes when the Bluetooth setup
+would: 20 s without a network for a new Link, 10 minutes for one that was set up (an outage is usually short). The
+ring and the button show the same slow blue breath.
+
+- **Join it** from a phone or a laptop. Its DNS answers every name with the Link's address there (192.168.73.1), and
+  the Link's page sends any other site's request to its own page, so a phone opens it by itself as a captive portal
+  ("Sign in to the network"); else open `http://192.168.73.1/`.
+- **The page** shows *Set up Wi-Fi* at the top: pick your network (*Scan*), give its password, *Join*. The Link tests
+  the network, switches to it and confirms it once it has an address (the same steps as the Bluetooth setup), then
+  shows its new address. On a set-up Link with no page password it waits for the action button first (the purple
+  blink): the access point is open to anyone in range.
+- **It goes away** a minute after the Link has a network again (Ethernet or Wi-Fi), or at once when the setting
+  *Setup Wi-Fi network* (settings page, *Setup from a phone*) is off.
+
+It runs on the Wi-Fi chip's own access-point interface (`ap0`, beside `wlan0`), with `wpa_supplicant` in AP mode and
+`dnsmasq` for DHCP and DNS (`link-net ap start` / `ap stop`). The MT7668 driver logged a warning for each action
+frame a neighbour sent while it was on (about 15 a second); kernel patch 5005 puts that at TRACE.
 
 ## How it works
 

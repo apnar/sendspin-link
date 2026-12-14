@@ -50,7 +50,8 @@ struct Settings {
     int led_brightness = 40;               // % (40: the 100 of 255 Amazon's LED HAL leaves)
     bool led_volume = true;                // show the volume on the ring when it changes
     bool status_light = false;             // the button dim green while all is well (Music Assistant connected)
-    bool button_color = false;             // the button in the music's colour while it plays (the colour role)
+    bool button_color = false;
+    bool setup_ap = true;                  // the setup access point while the Link has no network (app_setup.cpp)             // the button in the music's colour while it plays (the colour role)
     std::string web_password;              // empty: no password
     std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
     bool improv = true;                    // offer the setup over Bluetooth (Improv) while there is no network

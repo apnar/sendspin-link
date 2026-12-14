@@ -21,7 +21,7 @@ MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
 APK_STATIC=apk-tools-static-3.0.12-r0.apk
 # ssl_client and ca-certificates-bundle: busybox wget's HTTPS with the certificate checked (link-update's downloads)
-PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw wireless-regdb ssl_client ca-certificates-bundle"
+PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw wireless-regdb ssl_client ca-certificates-bundle dnsmasq"
 D="$H"/dl R="$H"/rootfs O="$H"/out
 mkdir -p "$D" "$O"
 [ -f "$D"/"$MINI" ] || curl -fsSL -o "$D"/"$MINI" https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/"$MINI"

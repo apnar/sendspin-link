@@ -75,7 +75,9 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   IPv4, announced over mDNS as AAAA records; the page, Home Assistant's API and the player answer on both; off: IPv4
   only). The status shows the IPv6 addresses. See *Wi-Fi* below.
   Changes are tried first; see below.
-- **Setup from a phone** (Linux only): what the Bluetooth setup is doing, and whether the Link offers it at all
+- **Setup from a phone** (Linux only): what the Bluetooth setup is doing, whether the Link offers it at all, and
+  whether it also offers its setup access point (*Setup Wi-Fi network*). While that is on, the page opens with a *Set
+  up Wi-Fi* form
   ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
@@ -193,6 +195,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `led_volume` | `on` | `on`, `off` |
 | `status_light` | `off` | `on` (the button dim green while Music Assistant is connected and synced), `off` |
 | `button_color` | `off` | `on`: the button in the music's colour while it plays (the dominant colour of its cover art, from Music Assistant's colour role; as dim as the status light), `off` |
+| `setup_ap` | `on` | `on`: the setup access point while the Link has no network ([setup-from-a-phone.md](setup-from-a-phone.md)); `off` |
 | `sub_out` | `lowpass` | `lowpass` (the Link's crossover), `full` (full range, mono), `off` |
 | `sub_crossover` | `80` | 40 to 200 (Hz) |
 | `sub_level` | `0` | -12 to 12 (dB, against the RCA outputs) |
@@ -318,6 +321,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `ipv6` (`on`/`off`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
 | `POST /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
 | `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
+| `POST /api/setup/join` | `wifi_ssid`, `wifi_password`: the setup access point's join (only while it is on); `{"ok", "job"}` (its answer later in the status' `press_done`), or `{"press": true, ...}` first on a set-up Link without a password |
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |

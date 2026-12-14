@@ -46,6 +46,9 @@ public:
 
     // The 10 s hold: DHCP and automatic, a trial dropped
     void reset();
+    // The setup access point (link-net ap start / stop, in the background: its log in /run/link-net.log).  name:
+    // letters, digits, spaces and dashes (the caller's)
+    void ap(bool on, const std::string& name = "");
 
     // Main loop: the interface in use, and on Wi-Fi its signal and security (link-net status, at most every 5 s, on a
     // thread of its own: the main loop never waits for it)

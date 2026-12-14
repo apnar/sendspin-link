@@ -35,6 +35,7 @@
   },
   "peak": "number",
   "playing": "bool",
+  "setup_ap": "bool",
   "signal": "bool",
   "streaming": "bool",
   "synced": "bool",
@@ -91,6 +92,7 @@
    "syslog": "",
    "time_source": "auto",
    "improv": "on",
+   "setup_ap": "on",
    "password_set": false
   },
   "network": []

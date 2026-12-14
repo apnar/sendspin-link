@@ -93,6 +93,7 @@ void App::start_web() {
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [this] { return net_.scan_json(); };
     wh.wifi_test = [this](const std::map<std::string, std::string>& form) { return net_.test_json(form); };
+    wh.setup_join = [this](const std::map<std::string, std::string>& form) { return setup_join(form); };
     wh.backup = [this](bool secrets) { return backup_file(secrets); };
     wh.diagnostics = [this] { return diagnostics(); };
     // A factory reset (the Link's run script does it at the next start: sendspin-link-run)
@@ -175,7 +176,8 @@ std::string App::status_json() {
         .add("peak", st.peak, 1).add("clipping", st.clipping).add("clips", st.clips)
         .add("headphones", st.headphones).add("no_pcm", st.no_pcm).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
         .add("iface", st.iface).add("underruns", st.underruns).add("out_stalls", st.out_stalls)
-        .add("overruns", st.overruns).add("in_stalls", st.in_stalls).add("last_restart", start_reason_);
+        .add("overruns", st.overruns).add("in_stalls", st.in_stalls).add("last_restart", start_reason_)
+        .add("setup_ap", ap_flag_.load());
     {   // the IPv6 addresses of the interface in use (none with IPv6 off)
         std::string list;
         for (const auto& a6 : sl::net::ipv6_addrs(st.iface)) list += (list.empty() ? "" : ",") + sl::json_str(sl::net::ipv6_str(a6));
@@ -380,6 +382,11 @@ bool App::take_press() {
     LOGI("button", "pressed: %s", p->what.c_str());
     hw_.leds_confirm(false);
     hw_.leds_authorized();
+    launch(std::move(p));
+    return true;
+}
+
+void App::launch(std::unique_ptr<PressWait> p) {
     if (press_worker_.joinable()) press_worker_.join();   // (the last one has finished: press_busy_ was 0)
     press_busy_ = p->id;
     // (a thread of its own: a download takes minutes, and the main loop keeps the LEDs and the button going)
@@ -390,7 +397,16 @@ bool App::take_press() {
         press_done_ = answer;
         press_busy_ = 0;
     });
-    return true;
+}
+
+std::string App::start_job(const std::string& what, std::function<std::string()> run) {
+    std::lock_guard<std::mutex> l(press_mu_);
+    if (press_busy_ || press_) return sl::json_fail("the Link is busy with another request: try again in a moment");
+    auto p = std::make_unique<PressWait>(PressWait{what, std::move(run), {}, 0, ++press_ids_});
+    const auto id = static_cast<int>(p->id);
+    LOGI("page", "%s", what.c_str());
+    launch(std::move(p));
+    return sl::Json().add("ok", true).add("job", id).str();
 }
 
 void App::press_tick() {

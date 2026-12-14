@@ -22,6 +22,9 @@
 #   link-net wifi-test SSIDHEX PSK|-|@/run/link-net.wifitest [PASSHEX]   join that network beside the active
 #                            interface and say whether it worked (the file: key and passphrase on two lines, removed)
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
+#   link-net ap start NAME   the setup access point: an open network NAME on ap0 (the driver's own AP interface,
+#   link-net ap stop         beside wlan0), the Link at 192.168.73.1, DHCP and every DNS name answered with that
+#                            address by dnsmasq (a phone then opens the settings page as a captive portal)
 #
 # network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
 #   HOSTNAME=echo-link-a1b2c3                                 also the mDNS name (<HOSTNAME>.local); default:
@@ -50,7 +53,7 @@ R=${LINK_NET_ROOT:-}
 # with a test root, every tool that changes the system must be a stub: a shell that runs its own applets before the
 # PATH (busybox ash on a PC) would otherwise rename the host and flush its addresses
 if [ -n "$R" ]; then
-    for t in hostname ip udhcpc pkill wpa_supplicant wpa_cli iw arping ntpd insmod mount umount dmesg reboot; do
+    for t in hostname ip udhcpc pkill pgrep wpa_supplicant wpa_cli iw arping ntpd insmod mount umount dmesg reboot dnsmasq; do
         case "$(command -v $t)" in "$LINK_NET_PATH"/*) ;; *) echo "link-net: a test root, but $t is not a stub" >&2; exit 3 ;; esac
     done
 fi
@@ -202,12 +205,14 @@ security_of() {
 
 # Every wpa_supplicant (the connection's and a test's one a killed wifi-test left behind: it daemonises out of the
 # test's process group), and the test's files
+# wlan0's wpa_supplicant (the connection's, and a test join's): not the setup access point's on ap0
+WPA_WLAN='wpa_supplicant .*-i wlan0 '
 wpa_stop() {
     [ -f $R/run/wpa_supplicant.pid ] && kill "$(cat $R/run/wpa_supplicant.pid)" 2>/dev/null
-    pkill -x wpa_supplicant 2>/dev/null
+    pkill -f "$WPA_WLAN" 2>/dev/null
     rm -f $R/run/wpa_supplicant.pid
-    i=0; while pidof wpa_supplicant > /dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
-    pkill -9 -x wpa_supplicant 2>/dev/null
+    i=0; while pgrep -f "$WPA_WLAN" > /dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    pkill -9 -f "$WPA_WLAN" 2>/dev/null
     rm -rf $R/run/wpa-test $R/run/wpa-test.conf $R/run/wpa-test.pid $R/run/wpa-test.ip $R/run/wpa-test.dhcp
 }
 
@@ -388,6 +393,20 @@ netcheck() {
     if [ $fails = 4 ] || [ -n "$again" ]; then
         if [ $ifc = eth0 ]; then ip link set eth0 down; sleep 1; ip link set eth0 up; fi
         locked_up
+    fi
+}
+
+# The setup access point (ap start / ap stop)
+AP_IP=192.168.73.1
+ap_stop() {
+    for p in wpa_ap dnsmasq-ap; do
+        [ -f $R/run/$p.pid ] && kill "$(cat $R/run/$p.pid)" 2>/dev/null
+        rm -f $R/run/$p.pid
+    done
+    rm -rf $R/run/wpa_ap $R/run/wpa_ap.conf $R/run/dnsmasq-ap.leases
+    if [ -e $R/sys/class/net/ap0 ]; then
+        ip -4 addr flush dev ap0 2>/dev/null
+        ip link set ap0 down 2>/dev/null
     fi
 }
 
@@ -654,8 +673,41 @@ wifi-test)
       ip link set wlan0 down
     ) 9> $LOCK
     ;;
+ap)
+    case "$2" in
+        start)
+            NAME=$3
+            # (a name the caller made: letters, digits, spaces and dashes only, at most 32)
+            case "$NAME" in ""|*[!A-Za-z0-9\ -]*) echo "link-net: ap start: a name of letters, digits, spaces and dashes" >&2; exit 2 ;; esac
+            [ ${#NAME} -le 32 ] || { echo "link-net: ap start: a name of 32 at most" >&2; exit 2; }
+            # the driver (and with it ap0) loads with the Wi-Fi firmware, also on a Link that has no Wi-Fi network
+            if [ ! -e $R/sys/class/net/ap0 ]; then
+                ( timeout 60 flock 9 || exit 1; wifi_load ) 9> $LOCK > /dev/null 2>&1
+            fi
+            [ -e $R/sys/class/net/ap0 ] || { echo "link-net: no ap0 (no Wi-Fi driver)" >&2; exit 1; }
+            ap_stop
+            ip link set ap0 up
+            ip addr add $AP_IP/24 dev ap0
+            ( umask 077; printf 'ctrl_interface=%s\nnetwork={\n    ssid="%s"\n    mode=2\n    frequency=2437\n    key_mgmt=NONE\n}\n' \
+                $R/run/wpa_ap "$NAME" > $R/run/wpa_ap.conf )
+            wpa_supplicant -B -i ap0 -D nl80211 -c $R/run/wpa_ap.conf -P $R/run/wpa_ap.pid 9>&- ||
+                { echo "link-net: the access point did not start" >&2; ap_stop; exit 1; }
+            dnsmasq --conf-file=/dev/null --interface=ap0 --except-interface=lo --bind-interfaces --listen-address=$AP_IP --no-resolv --no-hosts \
+                --dhcp-range=192.168.73.10,192.168.73.100,255.255.255.0,10m --dhcp-option=option:router,$AP_IP \
+                --dhcp-option=option:dns-server,$AP_IP --address=/#/$AP_IP --dhcp-leasefile=$R/run/dnsmasq-ap.leases \
+                --pid-file=$R/run/dnsmasq-ap.pid 9>&- ||
+                { echo "link-net: dnsmasq did not start" >&2; ap_stop; exit 1; }
+            echo "link-net: the setup access point \"$NAME\" on $AP_IP"
+            ;;
+        stop)
+            ap_stop
+            echo "link-net: the setup access point stopped"
+            ;;
+        *) echo "usage: link-net ap start NAME | ap stop" >&2; exit 2 ;;
+    esac
+    ;;
 *)
-    echo "usage: link-net up | watch | apply NEWFILE | confirm | revert | online [SECS] | reset | ntp | status | scan | wifi-test SSIDHEX PSK|-" >&2
+    echo "usage: link-net up | watch | apply NEWFILE | confirm | revert | online [SECS] | reset | ntp | status | scan | wifi-test SSIDHEX PSK|- | ap start NAME | ap stop" >&2
     exit 2
     ;;
 esac

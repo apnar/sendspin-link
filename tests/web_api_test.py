@@ -91,6 +91,8 @@ def main():
     check(s == 413, "a body over 16 kB: 413 (got %d)" % s)
     check(req("GET", "/nothing-here")[0] == 404, "unknown route: 404")
     check(req("PUT", "/api/settings", "a=b", X)[0] == 405, "PUT: 405")
+    s, t2, _ = req("POST", "/api/setup/join", "wifi_ssid=x&wifi_password=12345678", X)
+    check(s == 200 and not json.loads(t2)["ok"] and "not on" in json.loads(t2)["errors"], "setup join without the access point: refused")
 
     # an upload bigger than the limit, refused from its Content-Length (the host build has no updates: the route is
     # the Link's; here it must at least not take the body).  Before the password: an answer of the size check or the

@@ -64,6 +64,23 @@ a { color:var(--accent); }
   <div class="actions"><button id="confirm-btn">Keep these settings</button></div>
 </div>
 
+<section id="ap-sec" class="hidden">
+  <h2>Set up Wi-Fi</h2>
+  <p class="note">The Link has no network and offers this page on its own Wi-Fi network. Pick your Wi-Fi and give its
+  password: the Link joins it, and this network goes away a minute later. Then put your phone back on your Wi-Fi and
+  open the address shown below.</p>
+  <form id="ap-form">
+    <div class="row"><label for="ap_ssid">Wi-Fi network</label>
+      <div><input type="text" id="ap_ssid" maxlength="32" autocomplete="off">
+        <button type="button" class="plain" id="ap-scan" style="margin-left:6px">Scan</button>
+        <div id="ap-list" class="hidden"></div></div></div>
+    <div class="row"><label for="ap_password">Password</label>
+      <div><input type="password" id="ap_password" maxlength="63" autocomplete="off">
+      <div class="help">Empty for an open network.</div></div></div>
+    <div class="actions"><button>Join</button><span class="msg" id="ap-msg"></span></div>
+  </form>
+</section>
+
 <section>
   <h2>Status</h2>
   <div class="grid" id="status"></div>
@@ -320,6 +337,13 @@ a { color:var(--accent); }
   other times.</p>
   <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="improv-now">?</div></div></div>
   <form data-api="/api/settings">
+    <div class="row"><label for="setup_ap">Setup Wi-Fi network</label>
+      <div><select id="setup_ap" name="setup_ap"><option value="on">When there is no network</option>
+        <option value="off">Never</option></select>
+      <div class="help">Without a network (20 s for a new Link, 10 minutes for one that was set up) the Link also
+      offers an open Wi-Fi network, "&lt;its name&gt; Setup &lt;id&gt;", whose page (http://192.168.73.1/, which a phone
+      opens by itself) joins your Wi-Fi. A set-up Link without a page password takes it only with its action
+      button.</div></div></div>
     <div class="row"><label for="improv">Offer the setup</label>
       <div><select id="improv" name="improv"><option value="on">When there is no network</option>
         <option value="off">Never (Bluetooth stays off)</option></select>
@@ -572,6 +596,7 @@ async function loadStatus() {
   h += stat("Up", dur(d.uptime) + (d.last_restart ? ` <span style="color:var(--mute)">player started: ${esc(d.last_restart)}</span>` : ""));
   if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;
+  $("#ap-sec").classList.toggle("hidden", !d.setup_ap);
   renderSystem(d.system, d.soc_temp);
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
@@ -639,6 +664,51 @@ $("#nopw-hide").addEventListener("click", () => {
 $("#confirm-btn").addEventListener("click", async () => {
   try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
   catch (e) { alert("Not confirmed: " + e.message); }
+});
+// The setup access point's join: a press of the button first (a set-up Link without a password), or a job at once;
+// either way the answer comes in the status (press_done)
+async function viaJob(r, m) {
+  if (r.press) return viaButton(r, m);
+  if (!r.job) return r;
+  msg(m, "Joining (this can take up to two minutes)\u2026", "warn");
+  const end = Date.now() + 180000;
+  while (Date.now() < end) {
+    await sleep(1000);
+    try {
+      const d = await (await fetch("/api/status")).json();
+      if (d.press_done && d.press_done.id === r.job) return d.press_done.result;
+    } catch (e) { /* the access point may be busy for a moment */ }
+  }
+  return { ok: false, errors: "No answer: look for the Link on your Wi-Fi, or try again." };
+}
+$("#ap-form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const m = $("#ap-msg");
+  try {
+    let r = await post("/api/setup/join", { wifi_ssid: $("#ap_ssid").value, wifi_password: $("#ap_password").value });
+    r = await viaJob(r, m);
+    if (r.ok) msg(m, "Joined. Put your phone back on that Wi-Fi and open " + (r.url || "the Link's address") + " .", "ok");
+    else msg(m, "Not joined: " + (r.errors || "?"), "bad");
+  } catch (e) { msg(m, "Not joined: " + e.message, "bad"); }
+});
+$("#ap-scan").addEventListener("click", async () => {
+  const box = $("#ap-list"), b = $("#ap-scan");
+  b.disabled = true; b.textContent = "Scanning\u2026";
+  try {
+    const d = await post("/api/wifi/scan", {});
+    box.innerHTML = "";
+    if (!d.networks || !d.networks.length) box.textContent = d.errors || "No networks found.";
+    for (const n of d.networks || []) {
+      const r = document.createElement("button");
+      r.type = "button"; r.className = "plain";
+      r.style.cssText = "display:block;margin:3px 0;text-align:left;width:100%;max-width:320px";
+      r.textContent = n.ssid + "   " + n.signal + " dBm";
+      r.addEventListener("click", () => { $("#ap_ssid").value = n.ssid; box.classList.add("hidden"); $("#ap_password").focus(); });
+      box.appendChild(r);
+    }
+    box.classList.remove("hidden");
+  } catch (e) { box.textContent = "Scan failed: " + e.message; box.classList.remove("hidden"); }
+  b.disabled = false; b.textContent = "Scan";
 });
 $("#wifi-scan").addEventListener("click", async () => {
   const box = $("#wifi-list"), b = $("#wifi-scan");

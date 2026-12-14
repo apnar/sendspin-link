@@ -1,0 +1,20 @@
+Subject: wifi: mt7668: no warning for each unfiltered action frame
+
+In AP mode (the setup access point) every action frame a neighbouring device sends reaches
+p2pFuncValidateRxActionFrame with no filter registered, and the driver logged a WARN for each:
+about 15 a second, washing the rest of the kernel log away. Now at TRACE, which is not printed.
+
+---
+--- a/drivers/net/wireless/mediatek/mt7668/mgmt/p2p_func.c
++++ b/drivers/net/wireless/mediatek/mt7668/mgmt/p2p_func.c
+@@ -2519,7 +2519,9 @@
+ 			else
+ 				prNetdevice = prGlueP2pInfo->aprRoleHandler;
+ 			if (prNetdevice && prNetdevice->name) {
+-				DBGLOG(P2P, WARN,
++				/* (TRACE, not WARN: in AP mode every action frame
++				 * a neighbour sends lands here, ~15 a second) */
++				DBGLOG(P2P, TRACE,
+ 					"[%s] unregistered p2p action packet filter 0x%x\n",
+ 					prNetdevice->name,
+ 					u4PacketFilter);

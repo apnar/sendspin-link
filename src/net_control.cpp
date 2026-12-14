@@ -220,6 +220,13 @@ void NetControl::reset() {
     if (enabled_) sl::proc::run({LINK_NET, "reset"}, false);
 }
 
+void NetControl::ap(bool on, const std::string& name) {
+    if (!enabled_) return;
+    // (the name as an argument of the shell, not in its script: nothing in it is ever read as shell)
+    if (on) sl::proc::run({"/bin/sh", "-c", std::string(LINK_NET) + " ap start \"$1\" >> /run/link-net.log 2>&1", "sh", name}, false);
+    else sl::proc::run({"/bin/sh", "-c", std::string(LINK_NET) + " ap stop >> /run/link-net.log 2>&1"}, false);
+}
+
 void NetControl::poll() {
     if (!enabled_) return;
     const std::string was = iface_;

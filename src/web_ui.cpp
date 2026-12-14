@@ -80,7 +80,8 @@ void respond(int fd, int code, const char* type, const std::string& body, const 
                      : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found"
                      : code == 429 ? "Too Many Requests"
                      : code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large"
-                     : code == 421 ? "Misdirected Request" : code == 500 ? "Internal Server Error" : "Error";
+                     : code == 421 ? "Misdirected Request" : code == 500 ? "Internal Server Error"
+                     : code == 302 ? "Found" : "Error";
     char head[512];
     int n = std::snprintf(head, sizeof head,
                           "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
@@ -128,11 +129,14 @@ void WebUi::run() {
         int fd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&sa), &sl, SOCK_CLOEXEC);
         if (fd < 0) continue;
         const std::string peer = sl::net::peer_str(sa);
+        sockaddr_storage la{};
+        socklen_t ll = sizeof la;
+        const std::string local = ::getsockname(fd, reinterpret_cast<sockaddr*>(&la), &ll) == 0 ? sl::net::peer_str(la) : "";
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         // a handler's exception (a bug) answers 500 and is logged, instead of ending the whole player
         try {
-            serve(fd, peer);
+            serve(fd, peer, local);
         } catch (const std::exception& e) {
             LOGW("web", "a request failed: %s", e.what());
             respond(fd, 500, "text/plain", "internal error\n");
@@ -171,7 +175,7 @@ bool WebUi::host_ok(const std::string& host_hdr) const {
     return false;
 }
 
-void WebUi::serve(int fd, const std::string& peer) {
+void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     std::string req;
     char buf[2048];
@@ -208,7 +212,17 @@ void WebUi::serve(int fd, const std::string& peer) {
         i = e + 2;
     }
 
-    if (!host_ok(hdr.count("host") ? hdr["host"] : "")) { respond(fd, 421, "text/plain", "wrong host name\n"); return; }
+    if (!host_ok(hdr.count("host") ? hdr["host"] : "")) {
+        // on the setup access point every name leads here (its DNS answers all of them with this address): a phone's
+        // connectivity check is sent to the page, which it then opens as a captive portal.  Elsewhere a foreign name
+        // is refused (DNS rebinding)
+        if (local == SETUP_AP) {
+            respond(fd, 302, "text/plain", "the setup page\n", (std::string("Location: http://") + SETUP_AP + "/\r\n").c_str());
+            return;
+        }
+        respond(fd, 421, "text/plain", "wrong host name\n");
+        return;
+    }
 
     if (std::string pw = h_.password(); !pw.empty()) {
         std::string auth = hdr["authorization"], got;
@@ -294,6 +308,7 @@ void WebUi::serve(int fd, const std::string& peer) {
     else if (path == "/api/test-tone" && h_.test_tone) respond(fd, 200, "application/json", h_.test_tone());
     else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
     else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
+    else if (path == "/api/setup/join" && h_.setup_join) respond(fd, 200, "application/json", h_.setup_join(form));
     else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));
     else if (path == "/api/factory-reset" && h_.factory_reset) respond(fd, 200, "application/json", h_.factory_reset(form));
     else if (path == "/api/update/check" && h_.update_check) respond(fd, 200, "application/json", h_.update_check());

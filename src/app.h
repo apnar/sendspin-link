@@ -80,6 +80,19 @@ private:
     void start_api();     // app_ha.cpp
     void start_web();     // app_web.cpp
     void start_setup();   // app_setup.cpp
+    // Set up: Home Assistant adopted the Link, the page has a password, or it has been on a network (the mark on
+    // userdata): then a phone's setup, by Bluetooth or the access point, needs the action button
+    bool is_set_up();
+    void mark_online();
+    // The setup access point (app_setup.cpp): an open Wi-Fi network the Link offers while it has none, its settings
+    // page at 192.168.73.1 (a phone opens it as a captive portal), with a form that joins a Wi-Fi network
+    void ap_tick();
+    std::string setup_join(const std::map<std::string, std::string>& form);   // POST /api/setup/join
+    bool ap_on_ = false;                         // (main loop; ap_flag_ its read for other threads)
+    std::atomic<bool> ap_flag_{false}, ap_joining_{false};
+    int64_t ap_offline_since_ms_ = -1, ap_online_since_ms_ = -1, ap_next_ms_ = 0;
+    bool ap_adopted_ = false;                    // one left running by the last start looked for
+    std::string ap_name_;
     void stop();
 
     // The main loop's parts (app.cpp): false from loop_once ends it
@@ -125,6 +138,10 @@ private:
     };
     std::string with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped = {});
     bool take_press();                       // the main loop: a press for the waiting action (true: taken)
+    // An action run at once on press_worker_ (no press needed), followed like a confirmed one: {"ok", "job": id};
+    // the page waits for press_done with that id
+    std::string start_job(const std::string& what, std::function<std::string()> run);
+    void launch(std::unique_ptr<PressWait> p);   // under press_mu_: press_worker_ runs it
     void press_tick();                       // the main loop: a wait that ran out, and the light
     void press_status(sl::Json& j);          // status_json: "press" while waiting, "press_busy", "press_done"
     void press_join();                       // stop(): the action running

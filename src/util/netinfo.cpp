@@ -9,6 +9,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "util/fs.h"
@@ -80,11 +81,18 @@ std::vector<std::array<uint8_t, 16>> ipv6_addrs(const std::string& iface) {
         const std::string line = text.substr(at, e - at);
         at = e + 1;
         // "<32 hex> <ifindex> <prefix length> <scope> <flags> <name>", all hex but the name
-        char hex[33] = "", name[IF_NAMESIZE + 1] = "";
-        unsigned idx = 0, plen = 0, scope = 0, flags = 0;
-        if (std::sscanf(line.c_str(), "%32s %x %x %x %x %16s", hex, &idx, &plen, &scope, &flags, name) != 6) continue;
+        const std::vector<std::string> w = words(line);
+        if (w.size() != 6 || w[0].size() != 32 || w[5] != iface) continue;
+        auto num = [](const std::string& x, unsigned long* v) {
+            char* end = nullptr;
+            *v = std::strtoul(x.c_str(), &end, 16);
+            return !x.empty() && end && *end == 0;
+        };
+        unsigned long scope = 0, flags = 0;
+        if (!num(w[3], &scope) || !num(w[4], &flags)) continue;
         // (scope 0: global; IFA_F_TEMPORARY 0x01, DADFAILED 0x08, DEPRECATED 0x20, TENTATIVE 0x40)
-        if (iface != name || scope != 0 || (flags & (0x01 | 0x08 | 0x20 | 0x40)) || std::strlen(hex) != 32) continue;
+        if (scope != 0 || (flags & (0x01 | 0x08 | 0x20 | 0x40))) continue;
+        const char* hex = w[0].c_str();
         std::array<uint8_t, 16> a{};
         bool ok = true;
         for (int i = 0; i < 16 && ok; i++) {

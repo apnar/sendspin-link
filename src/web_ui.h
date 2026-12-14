@@ -11,6 +11,7 @@
 //   POST /api/esphome/forget    forget Home Assistant's key (esphome_api.h)
 //   POST /api/wifi/scan         Wi-Fi networks in range (link-net scan)
 //   POST /api/wifi/test         wifi_ssid, wifi_password, wifi_open: join beside the active interface, say how it went
+//   POST /api/setup/join        wifi_ssid, wifi_password: the setup access point's join (a job, or a press first)
 //   GET  /api/backup[?secrets=1] the settings as a file (backup.h); the passwords only when asked and the page has one
 //   POST /api/restore           backup (the file's text), network (on: also the network settings, on trial)
 //   POST /api/update/check | /api/update/install | /api/update/rollback   (updater.h)
@@ -54,6 +55,7 @@ public:
         std::function<std::string()> test_tone;   // left, right, then 50 Hz for the sub, while nothing plays
         std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
+        std::function<std::string(const std::map<std::string, std::string>&)> setup_join;  // the access point's join
         std::function<std::string(bool secrets)> backup;   // the backup file's text
         std::function<std::string()> diagnostics;          // a text file for a bug report (no secrets)
         std::function<std::string(const std::map<std::string, std::string>&)> factory_reset;   // confirm=erase
@@ -71,11 +73,12 @@ public:
     WebUi& operator=(const WebUi&) = delete;
 
     bool start();
-    void serve_fd(int fd) { serve(fd, "fuzz"); }   // one request on a connected socket, as run() does (fuzz harness)
+    void serve_fd(int fd) { serve(fd, "fuzz", ""); }   // one request on a connected socket, as run() does (fuzz harness)
+    static constexpr const char* SETUP_AP = "192.168.73.1";   // the setup access point's address (link-net ap)
 
 private:
     void run();
-    void serve(int fd, const std::string& peer);
+    void serve(int fd, const std::string& peer, const std::string& local);
     void upload(int fd, size_t len, const std::string& start);
     bool host_ok(const std::string& host_hdr) const;
 

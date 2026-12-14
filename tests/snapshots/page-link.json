@@ -37,6 +37,14 @@
   },
   "peak": "number",
   "playing": "bool",
+  "press_done": {
+   "id": "number",
+   "result": {
+    "errors": "string",
+    "ok": "bool"
+   }
+  },
+  "setup_ap": "bool",
   "signal": "bool",
   "soc_temp": "number",
   "streaming": "bool",
@@ -97,6 +105,7 @@
    "name",
    "password_set",
    "rca_mono",
+   "setup_ap",
    "signal_hold",
    "signal_threshold",
    "startup_volume",

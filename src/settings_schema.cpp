@@ -116,6 +116,7 @@ std::vector<SettingDef> make() {
     add({.key = "time_source", .type = D::CHOICE, .str = &S::time_source,
          .choices = {{"auto", "Automatic"}, {"ntp", "NTP"}, {"ha", "Home Assistant"}}});
     add({.key = "improv", .type = D::BOOL, .flag = &S::improv});
+    add({.key = "setup_ap", .type = D::BOOL, .flag = &S::setup_ap});
     add({.key = "web_password", .type = D::PASSWORD, .str = &S::web_password, .hi = 64});
     return v;
 }

@@ -22,7 +22,7 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
   volume-controlled, the sub out, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or
   WPA3);
 - set up **from a phone** when it has no network: it offers Improv Wi-Fi over Bluetooth, and the Home Assistant
-  app puts it on your Wi-Fi.
+  app puts it on your Wi-Fi; or, from any phone, a Wi-Fi network of its own whose page joins yours.
 
 It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
 knob, Wi-Fi and Bluetooth: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only
@@ -186,12 +186,12 @@ something.
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
 | Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password; they show even if you're still holding, then the button stays dark until you let go |
 | **Setup from a phone** (only while the Link has no network) | |
-| The button breathes blue, slowly (every 3 s) | the setup is offered over Bluetooth |
+| The button breathes blue, slowly (every 3 s) | the setup is offered: over Bluetooth, and (with *Setup Wi-Fi network* on) as its own Wi-Fi network |
 | The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
 | **The settings page waits for the button** (only while the page has no password) | |
-| The whole ring and the button (purple) blink together, twice a second | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key: up to 30 s), or a Sendspin server asks to pair by code (up to a minute), and a press confirms it: press only if **you** asked for it. Two green flashes take the press |
+| The whole ring and the button (purple) blink together, twice a second | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key, joining a Wi-Fi network from the setup access point: up to 30 s), or a Sendspin server asks to pair by code (up to a minute), and a press confirms it: press only if **you** asked for it. Two green flashes take the press |
 
 Not from this project:
 

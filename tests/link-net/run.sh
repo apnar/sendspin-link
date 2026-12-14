@@ -237,6 +237,23 @@ printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.con
 "$LN" up > /dev/null 2>&1
 check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 0)" "IPv6 on (the default): enabled again"
 
+# The setup access point: wpa_supplicant in AP mode on ap0 and dnsmasq; stopped again; a bad name refused; and
+# wlan0's wpa_supplicant is stopped by its own pattern, not every wpa_supplicant (the access point's survives a change)
+fresh
+mkdir -p "$R/sys/class/net/ap0"
+"$LN" ap start "Echo Link Setup a1b2c3" > "$R/out" 2>&1
+check "$(grep -q 'ip addr add 192.168.73.1/24 dev ap0' "$R/calls" && grep -q 'wpa_supplicant -B -i ap0' "$R/calls" &&
+    grep -q 'dnsmasq .*--interface=ap0' "$R/calls" && grep -q 'address=/#/192.168.73.1' "$R/calls"; echo $?)" "ap start: AP mode on ap0, DHCP and DNS"
+check "$(grep -q 'ssid="Echo Link Setup a1b2c3"' "$R/run/wpa_ap.conf" && grep -q 'mode=2' "$R/run/wpa_ap.conf"; echo $?)" "ap start: the network open, named"
+"$LN" ap stop > /dev/null 2>&1
+if [ -e "$R/run/wpa_ap.conf" ]; then r=1; else r=0; fi
+check $r "ap stop: its files gone"
+"$LN" ap start 'bad"name' > /dev/null 2>&1; rc=$?
+check "$(is $rc 2)" "ap start: a name with a quote refused"
+fresh
+"$LN" up > /dev/null 2>&1
+check "$(grep -q "pkill -f wpa_supplicant .\*-i wlan0 " "$R/calls" && ! grep -q 'pkill -x wpa_supplicant' "$R/calls"; echo $?)" "up: only wlan0's wpa_supplicant stopped"
+
 # The default host name: echo-link- and the MAC's last three bytes
 fresh
 rm "$R/data/sendspin-linux/network.conf"
