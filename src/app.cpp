@@ -50,7 +50,10 @@ App::App(Options o)
     : opt_(std::move(o)), settings_path_(opt_.state + "/settings.conf"), vol_path_(opt_.state + "/volume"),
       net_(ON_LINK, opt_.netconf, opt_.mdns_host, opt_.web_port), hw_(opt_.verbose) {}
 
-App::~App() { press_join(); }
+App::~App() {
+    press_join();
+    tone_join();
+}
 
 // Settings: the command line's as defaults, then settings.conf (the page's).  The mDNS host from network.conf
 void App::load_settings() {
@@ -86,7 +89,10 @@ void App::make_player() {
     }
     player_ = &client_->add_player(std::move(pc));
     PlayerRole* player = player_;
-    auto played = [player](uint32_t frames, int64_t finish_us) { player->notify_audio_played(frames, finish_us); };
+    // (a test tone's frames are not the stream's: not reported)
+    auto played = [this, player](uint32_t frames, int64_t finish_us) {
+        if (!tone_on_.load()) player->notify_audio_played(frames, finish_us);
+    };
 
     // The audio threads run SCHED_FIFO (pcm_kernel.cpp); with the daemon's pages locked as they are touched, a
     // period is never late for a page the kernel dropped under memory pressure (the daemon is a few MB)
@@ -255,6 +261,7 @@ void App::apply_settings() {
     bc.level_db = c.sub_level;
     bc.invert = c.sub_polarity == "inverted";
     bc.mains_highpass = c.mains_highpass;
+    bc.delay_ms = c.sub_delay;
     out_->set_bass(bc);
     hw_.set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
     if (cap_) {
@@ -500,6 +507,68 @@ void App::page_controls() {
     }
 }
 
+// The test tone: 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz on both (the sub plays that through
+// its low-pass), at -12 dBFS with 20 ms fades, through the normal output path at the player's volume.  Refused while
+// anything plays; a stream that starts meanwhile ends it at once and keeps the output
+std::string App::test_tone() {
+    if (!ON_LINK) return sl::json_fail("no outputs on this build");
+    if (tone_on_.load()) return sl::json_fail("a test tone is playing");
+    if (player_listener_.playing() || group_playing()) return sl::json_fail("something is playing: stop it first");
+    if (player_listener_.muted.load()) return sl::json_fail("the player is muted: unmute it first");
+    if (player_listener_.vol.load() == 0) return sl::json_fail("the volume is 0: turn it up first");
+    tone_join();
+    tone_on_.store(true);
+    tone_abort_.store(false);
+    tone_thread_ = std::thread([this] { tone_run(); });
+    return sl::Json().add("ok", true).add("seconds", 6).str();
+}
+
+void App::tone_run() {
+    constexpr uint32_t RATE = 48000, CHUNK = RATE / 50;   // 20 ms
+    struct Part { int ch; double hz, s; };                // ch: 1 left, 2 right, 3 both, 0 silence
+    const Part parts[] = {{1, 440, 1.5}, {0, 0, 0.4}, {2, 440, 1.5}, {0, 0, 0.4}, {3, 50, 2.0}};
+    LOGI("tone", "test tone: left, right, then 50 Hz for the sub");
+    bool taken = false;   // a stream started: the output is its now
+    if (out_->configure(RATE, 2, 16)) {
+        std::vector<int16_t> buf(CHUNK * 2);
+        const double amp = 0.25 * 32767;
+        for (const Part& p : parts) {
+            const auto n = static_cast<uint32_t>(p.s * RATE);
+            double ph = 0;
+            for (uint32_t done = 0; done < n && !taken;) {
+                if (tone_abort_.load() || sl::mono_ms() - player_listener_.last_audio_ms.load() < 1000) {
+                    taken = !tone_abort_.load();
+                    break;
+                }
+                const uint32_t k = std::min(CHUNK, n - done);
+                for (uint32_t i = 0; i < k; i++, done++) {
+                    const double fade = std::min({1.0, done / (0.02 * RATE), (n - done) / (0.02 * RATE)});
+                    const auto v = static_cast<int16_t>(p.ch ? amp * fade * std::sin(ph) : 0);
+                    ph += 2 * M_PI * p.hz / RATE;
+                    buf[i * 2] = p.ch & 1 ? v : 0;
+                    buf[i * 2 + 1] = p.ch & 2 ? v : 0;
+                }
+                const auto* b = reinterpret_cast<const uint8_t*>(buf.data());
+                for (size_t at = 0, len = k * 4; at < len && !tone_abort_.load();) at += out_->write(b + at, len - at, 100);
+            }
+            if (taken || tone_abort_.load()) break;
+        }
+        // the buffered half second plays out, then the output is closed and the player configures it again
+        for (int i = 0; i < 7 && !taken && !tone_abort_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!taken) {
+            out_->close();
+            player_listener_.reopen.store(true);
+        }
+    }
+    LOGI("tone", "%s", taken ? "stopped: a stream started" : "done");
+    tone_on_.store(false);
+}
+
+void App::tone_join() {
+    tone_abort_.store(true);
+    if (tone_thread_.joinable()) tone_thread_.join();
+}
+
 // No network address for 5 s: the ring's tick-tock (led_frames.h), once a second looked at
 void App::network_light() {
     const int64_t now = mono_ms();
@@ -598,6 +667,7 @@ std::string App::change_settings(const std::map<std::string, std::string>& form,
 void App::stop() {
     LOGI("main", "stopping");
     press_join();                   // an action confirmed with the button finishes first (it may use the parts below)
+    tone_join();
     web_.reset();                   // first: its status handler reads the setup's state
     if (improv_) improv_->stop();   // the radio off, before the link it uses goes
     ble_.reset();

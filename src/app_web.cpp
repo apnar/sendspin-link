@@ -83,6 +83,7 @@ void App::start_web() {
         if (control_asked_.size() < 16) control_asked_.emplace_back(a, v);
         return sl::json_ok(true);
     };
+    if (ON_LINK) wh.test_tone = [this] { return test_tone(); };
     wh.save_network = [this](const std::map<std::string, std::string>& form) { return net_.save(form); };
     wh.confirm_network = [this] { return net_.confirm(); };
     wh.restart = [this] {

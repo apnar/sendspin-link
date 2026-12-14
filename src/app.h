@@ -155,6 +155,13 @@ private:
     }
     std::string diagnostics();               // app_web.cpp: GET /api/diagnostics
 
+    // A test tone on the outputs while nothing plays (app.cpp): left, right, then 50 Hz for the sub
+    std::string test_tone();
+    void tone_run();
+    void tone_join();
+    std::atomic<bool> tone_on_{false}, tone_abort_{false};
+    std::thread tone_thread_;
+
     ClockSync clock_{ON_LINK};
     NetControl net_;
     Hw hw_;

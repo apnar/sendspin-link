@@ -9,7 +9,8 @@
 //   - mains: the RCA outputs (AOUT1), optionally (with the sub on) through the matching Linkwitz-Riley high-pass, so
 //            the two sum flat and in phase at the crossover
 // The headphones and the S/PDIF outputs (AOUT2) always get the stream as it is.  The filters run sample by sample,
-// with no buffering, so the timing the player reports is unchanged.
+// with no buffering, so the timing the player reports is unchanged.  The sub can be delayed (0-10 ms), to line it up
+// with mains nearer the listener: only the sub's own samples wait.
 //
 // Headroom: a filter raises the peaks of some signals above the input's (a high-pass on a loud, bass-heavy master
 // by 2-3 dB, the low-pass's overshoot on a sharp bass note by about 1 dB), and the samples are clipped at full scale
@@ -22,6 +23,7 @@
 // so a mode switch does not start one from silence; a level, polarity or mode step is a short fade, not a click.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -33,9 +35,10 @@ struct BassConfig {
     int level_db = 0;        // -12..+12, the sub against the mains (AOUT3's volume, dac_volume.h; set_trim beyond)
     bool invert = false;     // the sub's polarity
     bool mains_highpass = false;
+    int delay_ms = 0;        // 0..10, the sub's delay
     bool operator==(const BassConfig& o) const {
         return sub == o.sub && crossover_hz == o.crossover_hz && level_db == o.level_db && invert == o.invert &&
-               mains_highpass == o.mains_highpass;
+               mains_highpass == o.mains_highpass && delay_ms == o.delay_ms;
     }
     bool operator!=(const BassConfig& o) const { return !(*this == o); }
     bool highpass_on() const { return mains_highpass && sub != OFF; }   // (with the sub off: nothing takes the bass)
@@ -113,6 +116,7 @@ public:
         sub_t_ = c.sub == BassConfig::OFF ? 0.0 : pad_ * std::pow(10.0, trim / 40.0) * (c.invert ? -1.0 : 1.0);
         lp_t_ = c.sub == BassConfig::FULL ? 0.0 : 1.0;
         hp_t_ = c.highpass_on() ? 1.0 : 0.0;
+        delay_n_ = std::min<uint32_t>(static_cast<uint32_t>(c.delay_ms) * rate / 1000, DELAY_MAX - 1);
     }
     // One frame, 24-bit samples in an int32: the mains (RCA) pair in place, and the sub's sample
     void run(int32_t& l, int32_t& r, int32_t& sub) {
@@ -122,6 +126,13 @@ public:
         lp_m_ = glide(lp_m_, lp_t_);
         hp_m_ = glide(hp_m_, hp_t_);
         sub = sub_g_ == 0.0 ? 0 : clamp(sub_g_ * (lp_m_ * lp + (1.0 - lp_m_) * m));
+        if (delay_n_) {   // (the line keeps running at 0 ms too: no old samples come back when a delay is set again)
+            delay_[pos_] = sub;
+            sub = delay_[(pos_ + DELAY_MAX - delay_n_) % DELAY_MAX];
+        } else {
+            delay_[pos_] = sub;
+        }
+        pos_ = (pos_ + 1) % DELAY_MAX;
         if (hp_m_ != 0.0) {
             l = clamp((1.0 - hp_m_) * l + hp_m_ * pad_ * hl);
             r = clamp((1.0 - hp_m_) * r + hp_m_ * pad_ * hr);
@@ -140,7 +151,7 @@ private:
     static uint32_t pack(const BassConfig& c) {
         return static_cast<uint32_t>(c.sub) | static_cast<uint32_t>(c.crossover_hz & 0xfff) << 2 |
                static_cast<uint32_t>((c.level_db + 64) & 0x7f) << 14 | (c.invert ? 1u << 21 : 0) |
-               (c.mains_highpass ? 1u << 22 : 0) | 1u << 31;
+               (c.mains_highpass ? 1u << 22 : 0) | static_cast<uint32_t>(c.delay_ms & 0xf) << 23 | 1u << 31;
     }
     static BassConfig unpack(uint32_t p) {
         BassConfig c;
@@ -149,6 +160,7 @@ private:
         c.level_db = static_cast<int>(p >> 14 & 0x7f) - 64;
         c.invert = p >> 21 & 1;
         c.mains_highpass = p >> 22 & 1;
+        c.delay_ms = static_cast<int>(p >> 23 & 0xf);
         return c;
     }
 
@@ -161,4 +173,7 @@ private:
     double pad_ = 1, sub_t_ = 0, lp_t_ = 1, hp_t_ = 0;     // targets
     double sub_g_ = 0, lp_m_ = 1, hp_m_ = 0;               // where the glides are
     LR4 sub_lp_, main_hp_[2];
+    static constexpr uint32_t DELAY_MAX = 2048;           // 10 ms at up to 192 kHz
+    int32_t delay_[DELAY_MAX] = {};
+    uint32_t pos_ = 0, delay_n_ = 0;
 };

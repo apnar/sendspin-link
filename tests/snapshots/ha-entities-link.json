@@ -426,5 +426,29 @@
   "category": 2,
   "device_class": "problem",
   "disabled_by_default": false
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 37,
+  "object_id": "sub_delay",
+  "name": "Sub delay",
+  "icon": "mdi:timer-outline",
+  "category": 1,
+  "min_value": 0.0,
+  "max_value": 10.0,
+  "step": 1.0,
+  "unit_of_measurement": "ms",
+  "device_class": "duration",
+  "mode": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "ButtonInfo",
+  "key": 38,
+  "object_id": "test_tone",
+  "name": "Test tone",
+  "icon": "mdi:sine-wave",
+  "category": 1,
+  "disabled_by_default": false
  }
 ]

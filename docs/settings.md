@@ -43,8 +43,10 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   the volume in the samples, 24-bit with dither, the headphones' DAC held at its calibrated level so they are
   attenuated once). Muting the player silences every output, fixed ones and optical/coax too. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
   4th-order Linkwitz-Riley, Amazon's choice too), full range (mono), or off; its level (±12 dB against the RCA
-  outputs) and polarity; and optionally a matching high-pass on the RCA outputs, for small speakers with a sub
-  (only while the sub out is on). The sub follows the RCA outputs' volume (fixed or variable); headphones and
+  outputs), polarity and delay (0-10 ms, about 1 ms for each 34 cm the sub is nearer the listener than the main
+  speakers); and optionally a matching high-pass on the RCA outputs, for small speakers with a sub (only while the
+  sub out is on). *Play a test tone* (while nothing plays) sends 1.5 s of 440 Hz to the left, then the right, then
+  2 s of 50 Hz that the sub should play: a quick check of the wiring. The sub follows the RCA outputs' volume (fixed or variable); headphones and
   S/PDIF stay full range. The filtered paths are 3 dB down in the samples, made up on the DAC (a filter raises
   some peaks, and the samples clip before the DAC's volume), and the sub level is the DAC's too; only a level
   above 0 dB near full volume is partly digital and can clip on loud bass.
@@ -173,6 +175,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `sub_level` | `0` | -12 to 12 (dB, against the RCA outputs) |
 | `sub_polarity` | `normal` | `normal`, `inverted` |
 | `mains_highpass` | `off` | `on` (the RCA outputs high-passed at the crossover), `off` |
+| `sub_delay` | `0` | 0 to 10 (ms: the sub alone, for a sub nearer the listener than the mains) |
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
@@ -291,6 +294,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |
 | `GET /api/backup` | the backup file (with the header `X-Sendspin-Link: 1`); `?secrets=1` with the passwords (only while the page has one) |
 | `GET /api/diagnostics` | the diagnostics file (with the header `X-Sendspin-Link: 1`); no passwords in it |
+| `POST /api/test-tone` | while nothing plays: 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz for the sub, at the player's volume; `{"ok", "seconds"}` or why not |
 | `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
 | `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "network", "note"}` |
 | `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`) |

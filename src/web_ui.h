@@ -50,6 +50,7 @@ public:
         std::function<std::string()> forget_ha;   // Home Assistant's key forgotten: it adopts the device again
         // action=volume (volume=0..100), mute, unmute, play, pause, next, previous: as the knob and the button do
         std::function<std::string(const std::map<std::string, std::string>&)> control;
+        std::function<std::string()> test_tone;   // left, right, then 50 Hz for the sub, while nothing plays
         std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
         std::function<std::string(bool secrets)> backup;   // the backup file's text

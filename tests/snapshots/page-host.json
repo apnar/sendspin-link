@@ -66,6 +66,7 @@
    "sub_crossover": "80",
    "sub_level": "0",
    "sub_polarity": "normal",
+   "sub_delay": "0",
    "mains_highpass": "off",
    "startup_volume": "last",
    "knob_step": "2",

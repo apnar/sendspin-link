@@ -89,6 +89,7 @@
    "startup_volume",
    "status_light",
    "sub_crossover",
+   "sub_delay",
    "sub_level",
    "sub_out",
    "sub_polarity",

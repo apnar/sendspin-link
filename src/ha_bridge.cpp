@@ -96,6 +96,7 @@ std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net, bool soc_temp) {
     v.push_back(entity(K::TEXT_SENSOR, HK_LAST_RESTART, "last_restart", "Last restart", "mdi:restart-alert", "",
                        EsphomeApi::DIAGNOSTIC));
     v.push_back(entity(K::BUTTON, HK_RESTART, "restart", "Restart", "", "restart", EsphomeApi::CONFIG));
+    if (hw) v.push_back(entity(K::BUTTON, HK_TEST_TONE, "test_tone", "Test tone", "mdi:sine-wave", "", EsphomeApi::CONFIG));
     if (net) v.push_back(entity(K::BUTTON, HK_REBOOT, "reboot", "Reboot", "mdi:restart", "restart", EsphomeApi::CONFIG));
     return v;
 }

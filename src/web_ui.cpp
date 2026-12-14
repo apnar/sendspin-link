@@ -257,6 +257,7 @@ void WebUi::serve(int fd) {
     else if (path == "/api/reboot") respond(fd, 200, "application/json", h_.reboot());
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
     else if (path == "/api/control" && h_.control) respond(fd, 200, "application/json", h_.control(form));
+    else if (path == "/api/test-tone" && h_.test_tone) respond(fd, 200, "application/json", h_.test_tone());
     else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
     else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
     else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));

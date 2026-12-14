@@ -109,6 +109,30 @@ int main() {
         CHECK(std::fabs(g - 3.0) < 0.01, "trim +6 dB with the 3 dB pad: %+.3f dB", g);
     }
 
+    {   // the sub's delay: an impulse comes out that many samples later on the sub, the mains untouched
+        Crossover x;
+        BassConfig c;
+        c.sub = BassConfig::FULL;
+        c.delay_ms = 5;
+        x.set(c);
+        x.prepare(48000);
+        int at = -1, mains_at = -1;
+        for (int i = 0; i < 1000; i++) {
+            int32_t l = i == 10 ? 1000000 : 0, r = l, sub = 0;
+            x.run(l, r, sub);
+            if (sub != 0 && at < 0) at = i;
+            if (l != 0 && mains_at < 0) mains_at = i;
+        }
+        CHECK(at == 10 + 240, "sub 5 ms (240 samples) later: at %d", at);
+        CHECK(mains_at == 10, "the mains not delayed: at %d", mains_at);
+        c.delay_ms = 0;
+        x.set(c);
+        x.prepare(48000);
+        int32_t l = 1000000, r = l, sub = 0;
+        x.run(l, r, sub);
+        CHECK(sub != 0, "no delay: at once");
+    }
+
     std::printf("%s (%d failed)\n", failed ? "FAILED" : "all passed", failed);
     return failed ? 1 : 0;
 }

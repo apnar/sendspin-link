@@ -117,6 +117,8 @@ void App::ha_command(uint32_t key, const EsphomeApi::State& v) {
         if (key == HK_RESTART) {
             LOGI("restart", "asked by Home Assistant");
             restart_for("restarted from Home Assistant", 300);
+        } else if (key == HK_TEST_TONE) {
+            LOGI("tone", "asked by Home Assistant: %s", one_line(test_tone()).c_str());
         } else if (key == HK_REBOOT && net_.enabled()) {
             LOGI("reboot", "asked by Home Assistant");
             sl::proc::run({"/sbin/reboot"}, false);

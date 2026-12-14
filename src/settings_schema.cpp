@@ -59,6 +59,9 @@ std::vector<SettingDef> make() {
          .choices = {{"normal", "Normal"}, {"inverted", "Inverted"}},
          .ha = {.key = HK_SUB_POLARITY, .object_id = "sub_polarity", .name = "Sub polarity",
                 .icon = "mdi:swap-vertical", .hw = true}});
+    add({.key = "sub_delay", .type = D::INT, .num = &S::sub_delay, .lo = 0, .hi = 10, .range = "0 to 10 ms",
+         .ha = {.key = HK_SUB_DELAY, .object_id = "sub_delay", .name = "Sub delay", .icon = "mdi:timer-outline",
+                .unit = "ms", .device_class = "duration", .mode = 1, .hw = true}});
     add({.key = "mains_highpass", .type = D::BOOL, .flag = &S::mains_highpass,
          .ha = {.key = HK_MAINS_HP, .object_id = "rca_high_pass", .name = "RCA high-pass at the crossover",
                 .icon = "mdi:filter", .hw = true}});

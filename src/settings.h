@@ -35,6 +35,7 @@ struct Settings {
     int sub_level = 0;                     // dB, -12..+12, the sub against the mains
     std::string sub_polarity = "normal";   // normal | inverted
     bool mains_highpass = false;           // the RCA outputs through the matching high-pass (sub on)
+    int sub_delay = 0;                     // 0..10 ms, the sub's delay (placement)
     std::string startup_volume = "last";   // last | 0..100
     int knob_step = 2;                     // volume points per knob step
     std::string button = "play_pause";     // play_pause | mute | none (two presses: next, three: previous)

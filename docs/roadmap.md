@@ -144,7 +144,7 @@ reset). All items **open** unless marked.
 | M13 | 24-bit capture; 88.2/96 kHz (already listed) | low-med | small; medium–large | As listed. | 24-bit done 2026-12-14; 88.2/96 kHz open |
 | M14 | Low-latency local monitor (already should-have) | med | medium | Reviewer weights it up: it makes the Link a preamp when Music Assistant or the network is down. | open |
 | M15 | Pairing without Home Assistant (already should-have) | med | small | Token as text/QR on the page only with a password set, or behind a button press. | open |
-| M16 | Sub delay and test tone | low | small | 0–10 ms delay for placement; a test-tone button. | open |
+| M16 | Sub delay and test tone | low | small | 0–10 ms delay for placement; a test-tone button. | done 2026-12-14 (`sub_delay`; the tone on the page and in Home Assistant, only while nothing plays) |
 | M17 | Bluetooth sink, setup AP, IPv6, visualizer (already nice-to-have) | low-med | large/medium | None before M1–M5. | open |
 
 Complete enough for now: first-run setup, network recovery, Home Assistant settings entities, sub crossover,

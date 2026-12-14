@@ -171,6 +171,10 @@ a { color:var(--accent); }
     <div class="row sub-row"><label for="sub_polarity">Sub polarity</label>
       <div><select id="sub_polarity" name="sub_polarity"><option value="normal">Normal</option><option value="inverted">Inverted</option></select>
       <div class="help">Try both from the listening spot: keep the one with more bass around the crossover.</div></div></div>
+    <div class="row sub-row"><label for="sub_delay">Sub delay</label>
+      <div><input type="range" id="sub_delay" name="sub_delay" min="0" max="10" step="1"> <span data-show="sub_delay"></span> ms
+      <div class="help">Delays the sub alone, when it stands farther forward than the main speakers: about 1 ms for
+      each 34 cm it is nearer to you than they are. With the polarity, tune it by ear at the crossover.</div></div></div>
     <div class="row sub-row"><label for="mains_highpass">RCA high-pass</label>
       <div><select id="mains_highpass" name="mains_highpass"><option value="off">Off (full range)</option><option value="on">On, at the crossover</option></select>
       <div class="help">Takes the deep bass off the RCA outputs, so small speakers play louder and cleaner. The
@@ -178,6 +182,10 @@ a { color:var(--accent); }
       nothing would play the bass).</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
+  <div class="actions"><button type="button" class="plain" id="tone-btn">Play a test tone</button>
+    <span class="msg" id="tone-msg"></span></div>
+  <p class="note">While nothing plays: 1.5 s on the left, 1.5 s on the right, then 2 s of a 50 Hz tone the sub should
+  play, at the player's volume.</p>
 </section>
 
 <section class="hw">
@@ -623,6 +631,13 @@ $("#ctl-mute").addEventListener("click", () => control({ action: ctlState.muted 
 $("#ctl-prev").addEventListener("click", () => control({ action: "previous" }));
 $("#ctl-next").addEventListener("click", () => control({ action: "next" }));
 $("#ctl-play").addEventListener("click", () => control({ action: ctlState.playing ? "pause" : "play" }));
+$("#tone-btn").addEventListener("click", async () => {
+  const m = $("#tone-msg");
+  try {
+    const r = await post("/api/test-tone", {});
+    msg(m, r.ok ? "Playing: left, right, then the sub (" + r.seconds + " s)" : (r.errors || "Not played"), r.ok ? "ok" : "err");
+  } catch (e) { msg(m, e.message, "err"); }
+});
 // Backup and restore
 $("#backup-btn").addEventListener("click", async () => {
   // fetched with the page's header (another site cannot have a browser fetch it), then saved as a file
