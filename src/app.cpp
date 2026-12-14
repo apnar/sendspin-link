@@ -171,7 +171,11 @@ int App::run() {
     config.manufacturer = "Amazon";
     config.software_version = SENDSPIN_LINK_VERSION;
     config.server_port = static_cast<uint16_t>(opt_.port);
+    // pairing by a code: the settings page shows it (this device's display), the action button opens the window
+    config.pairing_code_out_channels = {SendspinPairingCodeChannel::DISPLAY};
+    config.pairing_code_formats = {SendspinPairingCodeFormat::DIGITS};
     client_ = std::make_unique<SendspinClient>(std::move(config));
+    client_->set_listener(&client_events_);
     make_player();
     if (!start_client()) return 1;
     if (ON_LINK && opt_.mdns) {
@@ -406,6 +410,13 @@ void App::controls() {
         }
         // an action asked for on the page, with no password to vouch for it: this press confirms it
         if (take_press()) continue;
+        // a server asks to pair by a code: this press opens the pairing window that admits it
+        if (client_events_.window_wanted.exchange(false)) {
+            client_->confirm_pairing_window();
+            LOGI("button", "pairing allowed");
+            hw_.leds_authorized();
+            continue;
+        }
         presses_++;
         last_press_ms_ = now;
     }

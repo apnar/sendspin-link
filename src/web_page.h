@@ -293,6 +293,20 @@ a { color:var(--accent); }
   </form>
 </section>
 
+<section>
+  <h2>Pairing with Music Assistant</h2>
+  <p class="note">With Home Assistant, Music Assistant pairs by itself (below). Without it, add the player in Music
+  Assistant (its Sendspin player settings) and choose pairing by code: the code shows here, and a press of the
+  Link's action button (the ring and the button blink) allows it. With a page password, the pairing token below works
+  too.</p>
+  <div class="banner" id="pair-banner" style="display:none"></div>
+  <div class="grid"><div class="stat"><div class="k">Paired session</div><div class="v" id="pair-state">?</div></div>
+    <div class="stat"><div class="k">Last attempt</div><div class="v" id="pair-last">none</div></div></div>
+  <div class="row hidden" id="pair-token-row"><label for="pair-token">Pairing token</label>
+    <div><input type="text" id="pair-token" readonly>
+    <div class="help">A secret: whoever has it can pair a server with this Link. Shown only while the page has a password.</div></div></div>
+</section>
+
 <section id="ha-card" class="hidden">
   <h2>Home Assistant</h2>
   <p class="note">The Link appears in Home Assistant as an ESPHome device (<span id="ha-node"></span>): open Settings,
@@ -436,6 +450,8 @@ async function loadSettings() {
   $("#nopw-banner").style.display = d.settings.password_set || localStorage.getItem("nopw-hidden") ? "none" : "block";
   $("#update-sec").classList.toggle("hidden", !caps.update);
   $("#factory-btn").classList.toggle("hidden", !caps.factory_reset);
+  $("#pair-token-row").classList.toggle("hidden", !d.pairing_token);
+  $("#pair-token").value = d.pairing_token || "";
   if (caps.update && d.update) {
     $("#upd-version").textContent = caps.version;
     $("#upd-last").textContent = d.update.last || "-";
@@ -520,6 +536,13 @@ async function loadStatus() {
     $("#clock-src").textContent = d.clock_source === "Home Assistant" && d.clock_set ?
       "Home Assistant (" + Math.max(0, Math.round((d.clock - d.clock_set) / 60)) + " min ago)" : (d.clock_source || "?");
   }
+  const pr = d.pairing || {};
+  $("#pair-state").innerHTML = dot(pr.paired, "Yes", "No");
+  $("#pair-last").textContent = pr.last || "none";
+  const pb = $("#pair-banner");
+  if (pr.window) { pb.style.display = "block"; pb.innerHTML = "<b>A server asks to pair.</b> Press the Link's action button to allow it (only if you started it)."; }
+  else if (pr.code) { pb.style.display = "block"; pb.innerHTML = "<b>Pairing code: " + esc(pr.code) + "</b> &mdash; type it into Music Assistant."; }
+  else pb.style.display = "none";
   $("#ha-card").classList.toggle("hidden", !d.ha_api);
   if (d.ha_api) {
     $("#ha-node").textContent = d.ha_node;

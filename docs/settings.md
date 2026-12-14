@@ -72,6 +72,12 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
   (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
 - **Backup**: the settings as a file, and a restore from one. See *Backup* below.
+- **Pairing with Music Assistant**: whether the session is a paired one, and how the last attempt ended. Without Home
+  Assistant (which hands Music Assistant the pairing token by itself), add the player in Music Assistant and choose
+  pairing by code: the Link offers a six-digit code (Sendspin's dynamic pairing code), which this page shows while
+  the attempt runs; a press of the action button opens the pairing window that admits it (the ring and the button
+  blink while a server waits). With a page password, the page also shows the pairing token, for Music Assistant's
+  token pairing.
 - **Maintenance**: the daemon's log, a diagnostics file for a bug report (version, status, the settings without
   passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon, reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory

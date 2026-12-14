@@ -54,7 +54,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Item | Why | Size | Status |
 |---|---|---|---|
 | Recovery gesture (long button hold) | Reset network to Ethernet DHCP and clear the web password without SSH. | small | built: 10 s hold → `link-net reset` (DHCP, automatic) + password cleared; checked on the Link 2026-12-11 |
-| Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
+| Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | done 2026-12-14: a dynamic pairing code shown on the page, the action button opens the window; the token on the page with a password. Hand test open: an actual pairing by code from Music Assistant |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | done 2026-12-14: the group's state from the server, two presses next, three previous, `knob_target` player/group |
 | Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | done: mute silences every output 5087348; the ring breathes when muted and ticks (alternate lights) with no network, 2026-12-14 |
 | Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | done but remote syslog: underrun/overrun counts 7dade94; Music Assistant connected, last restart, a reboot button 2026-12-14 (the version is the device's) |
@@ -143,7 +143,7 @@ reset). All items **open** unless marked.
 | M12 | Balance/mono/tone/EQ (already nice-to-have) | med | small–medium | Shelves on the RCA pair with the existing biquads, bit-exact bypass when flat. | open |
 | M13 | 24-bit capture; 88.2/96 kHz (already listed) | low-med | small; medium–large | As listed. | 24-bit done 2026-12-14; 88.2/96 kHz open |
 | M14 | Low-latency local monitor (already should-have) | med | medium | Reviewer weights it up: it makes the Link a preamp when Music Assistant or the network is down. | open |
-| M15 | Pairing without Home Assistant (already should-have) | med | small | Token as text/QR on the page only with a password set, or behind a button press. | open |
+| M15 | Pairing without Home Assistant (already should-have) | med | small | Token as text/QR on the page only with a password set, or behind a button press. | done 2026-12-14 (see the should-have row) |
 | M16 | Sub delay and test tone | low | small | 0–10 ms delay for placement; a test-tone button. | done 2026-12-14 (`sub_delay`; the tone on the page and in Home Assistant, only while nothing plays) |
 | M17 | Bluetooth sink, setup AP, IPv6, visualizer (already nice-to-have) | low-med | large/medium | None before M1–M5. | open |
 

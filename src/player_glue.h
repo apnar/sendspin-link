@@ -4,8 +4,10 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
@@ -83,6 +85,49 @@ struct Controller : sendspin::ControllerRoleListener {
         group_volume.store(-1);
     }
     bool can(sendspin::SendspinControllerCommand c) const { return supported.load() & (1u << static_cast<unsigned>(c)); }
+};
+
+// Pairing with a Sendspin server by a code (the server asks; the code shows on the settings page, which is this
+// device's "display"; a press of the action button opens the pairing window that admits it).  Callbacks on the main
+// loop; the page reads it from its own thread
+struct ClientEvents : sendspin::SendspinClientListener {
+    std::mutex mu;
+    std::string code;                    // "123-456" while one is shown
+    std::string last;                    // how the last attempt ended
+    std::atomic<bool> window_wanted{false};   // an attempt waits for the button
+    void on_pairing_attempt(std::string_view) override {
+        std::lock_guard<std::mutex> l(mu);
+        last = "pairing with a server";
+        LOGI("pairing", "a server asks to pair");
+    }
+    void on_paired(std::string_view) override {
+        std::lock_guard<std::mutex> l(mu);
+        last = "paired";
+        LOGI("pairing", "paired");
+    }
+    void on_pairing_aborted(std::string_view, sendspin::SendspinPairAbortReason r) override {
+        static constexpr const char* WHY[] = {"timed out", "another attempt", "method not supported",
+                                              "the code did not match", "cancelled", "unknown"};
+        auto i = static_cast<unsigned>(r);
+        const char* why = i < sizeof WHY / sizeof *WHY ? WHY[i] : "unknown";
+        std::lock_guard<std::mutex> l(mu);
+        last = std::string("not paired: ") + why;
+        LOGI("pairing", "not paired: %s", why);
+    }
+    void on_pairing_code(std::string_view c, sendspin::SendspinPairingCodeFormat) override {
+        std::lock_guard<std::mutex> l(mu);
+        code = c.size() == 6 ? std::string(c.substr(0, 3)) + "-" + std::string(c.substr(3)) : std::string(c);
+        LOGI("pairing", "a pairing code is shown on the settings page");
+    }
+    void on_clear_pairing_code() override {
+        std::lock_guard<std::mutex> l(mu);
+        code.clear();
+    }
+    void on_open_pairing_window() override {
+        window_wanted.store(true);
+        LOGI("pairing", "waiting for a press of the action button to allow pairing");
+    }
+    void on_close_pairing_window() override { window_wanted.store(false); }
 };
 
 template <typename Capture>

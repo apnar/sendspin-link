@@ -184,6 +184,14 @@ std::string App::status_json() {
     if (announce_)
         if (std::string c = announce_->conflict(); !c.empty()) j.add("mdns_conflict", c);   // two devices named alike
     press_status(j);
+    {
+        std::lock_guard<std::mutex> l(client_events_.mu);
+        sl::Json p;
+        p.add("paired", client_->is_paired()).add("window", client_events_.window_wanted.load());
+        if (!client_events_.code.empty()) p.add("code", client_events_.code);
+        if (!client_events_.last.empty()) p.add("last", client_events_.last);
+        j.raw("pairing", p.str());
+    }
     j.add("ha_api", api_ != nullptr);
     if (api_) j.add("ha_key", api_->has_key()).add("ha_clients", api_->connected()).add("ha_node", node_);
     return j.str();
@@ -209,6 +217,12 @@ std::string App::settings_json() {
                       .add("factory_reset", ON_LINK && net_.enabled())
                       .add("version", SENDSPIN_LINK_VERSION).str());
     if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
+    // the pairing token (it lets a server pair without Home Assistant): only while the page has a password, whoever
+    // reads this gave it
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        if (!cfg_.web_password.empty() && !pairing_token_.empty()) j.add("pairing_token", pairing_token_);
+    }
     return j.str();
 }
 
@@ -381,7 +395,7 @@ void App::press_tick() {
         }
         waiting = press_ != nullptr;
     }
-    hw_.leds_confirm(waiting);
+    hw_.leds_confirm(waiting || client_events_.window_wanted.load());   // (a server waits to pair: the same)
 }
 
 void App::press_status(sl::Json& j) {

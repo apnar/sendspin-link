@@ -28,6 +28,10 @@
   "no_pcm": "bool",
   "out_stalls": "number",
   "overruns": "number",
+  "pairing": {
+   "paired": "bool",
+   "window": "bool"
+  },
   "peak": "number",
   "playing": "bool",
   "signal": "bool",
