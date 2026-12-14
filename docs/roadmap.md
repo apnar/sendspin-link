@@ -57,7 +57,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | open |
 | Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | open |
-| Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | open |
+| Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | partly: underrun/overrun counts 7dade94 |
 | 24-bit line-in capture | Source fixed at 16-bit/48 kHz. | small | open |
 | Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | open |
 | 88.2/96 kHz output | Codecs can do it; card is single-speed. | medium–large | open |
@@ -66,7 +66,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Subwoofer output | The Link has a SUB OUT jack after all (AOUT3's left channel, found by test tones 2026-12-11). Bass management: mono low-pass crossover, level, polarity, optional RCA high-pass, on the page and in Home Assistant. Second review (2026-12-12): the filtered paths padded 3 dB and made up on the DAC, the sub level on AOUT3's volume, glides instead of filter resets (tests/crossover_test.cpp). | medium | done (checked by ear 2026-12-13) |
 | Wi-Fi setup without Ethernet | Improv over Bluetooth LE from the Home Assistant app (echo-dot-assist's design and rules); Bluetooth on mainline needed kernel patch 7001. End-to-end tested through Home Assistant's improv_ble flow and a Bluetooth proxy (2026-12-12), from Ethernet and from Wi-Fi, a good and a wrong password. Review findings (Fable, 2026-12-12) fixed: Wi-Fi-to-Wi-Fi changes on trial, "set up" includes having been on a network, phone changes confirmed only with an address and DHCP, prepare-queue cap, time caps on a phone's link, radio off after a crash, controller loss handled, kernel quirk limited to the MT7668. Second review (Fable and Claude, 2026-12-12) fixed, and tested on the Link through Home Assistant: a slow switch while online ended the link before the phone heard the result; a wrong password on the test join starved Bluetooth for up to 25 s; a press renewed by failed switches without end (now three within 5 minutes); the 10 s reset confirmed a phone's change on trial (now drops it); a new phone could read the last one's address; controller loss noticed only on an advertising change (now asked every 30 s); drop() by descriptor number; log lines a peer could repeat; kexec reboots kept arguments a new image dropped. Left: password copies stay in a few buffers until overwritten; a late answer to a timed-out management command could pass for the next one of the same kind; a unit upgraded from an older build without Home Assistant or a password is open to any phone in its first outage, until it has been online once. Hand test 2026-12-13: the Home Assistant phone app (it showed the Link by name) and a real press of the button worked. Open: the improv-wifi.com web client (Web Bluetooth in Chrome or Edge; not iOS Safari) untested; the device info and address do not fit a 23-byte MTU; patch 7001 not in upstream form. | large | done |
 | Home Assistant keeps an old address | After the Link moved from Wi-Fi back to Ethernet (2026-12-12), Home Assistant kept retrying the Wi-Fi address for ~10 minutes although the Link re-announced; a player restart (a fresh announcement) fixed it. Look at what Home Assistant's ESPHome discovery ignores. | small | open |
-| Player stuck while stopping | Once (2026-12-12), stopping the player hung: the output thread in a blocking PCM write, the main thread waiting in the client's stop. Not reproduced since; link-alive kills it after ~75 s and it restarts. | small | open |
+| Player stuck while stopping | Once (2026-12-12), stopping the player hung: the output thread in a blocking PCM write, the main thread waiting in the client's stop. Not reproduced since; link-alive kills it after ~75 s and it restarts. | small | likely fixed 7dade94 (non-blocking PCM, review F2); watch for it |
 
 ### Nice-to-have
 
@@ -98,11 +98,11 @@ reset). All items **open** unless marked.
 
 | # | Sev. | Finding | Where | Status |
 |---|---|---|---|---|
-| F1 | med | An underrun drops the period without reporting it played, so sendspin-cpp's queue estimate grows by up to 10 ms per underrun until the next stream clear. Retry the buffer after PREPARE, or report the dropped frames as played. | `src/alsa_output.cpp` write loop | open |
-| F2 | med | Blocking PCM read/write with no timeout: a stalled device hangs stop and capture shutdown; the likely cause of "Player stuck while stopping". `O_NONBLOCK` + `poll()` with a timeout, then drop and reopen. | `alsa_output.cpp`, `alsa_capture.cpp` | open |
-| F3 | med | No real-time scheduling or `mlockall` for the audio threads (10 ms periods, 40 ms buffer, scripts forked every few seconds). Impact unverified. | `src/`, kernel config | open |
-| F4 | low | A failed output open is retried and logged on every chunk. | `src/player_glue.h` | open |
-| F5 | low | `frame_bytes_`, `rate_`, `period_` read across threads without the lock. | `alsa_output.cpp` | open |
+| F1 | med | An underrun drops the period without reporting it played, so sendspin-cpp's queue estimate grows by up to 10 ms per underrun until the next stream clear. Retry the buffer after PREPARE, or report the dropped frames as played. | `src/alsa_output.cpp` write loop | fixed 7dade94 |
+| F2 | med | Blocking PCM read/write with no timeout: a stalled device hangs stop and capture shutdown; the likely cause of "Player stuck while stopping". `O_NONBLOCK` + `poll()` with a timeout, then drop and reopen. | `alsa_output.cpp`, `alsa_capture.cpp` | fixed 7dade94 |
+| F3 | med | No real-time scheduling or `mlockall` for the audio threads (10 ms periods, 40 ms buffer, scripts forked every few seconds). Impact unverified. | `src/`, kernel config | fixed 7dade94 |
+| F4 | low | A failed output open is retried and logged on every chunk. | `src/player_glue.h` | fixed 7dade94 |
+| F5 | low | `frame_bytes_`, `rate_`, `period_` read across threads without the lock. | `alsa_output.cpp` | fixed 7dade94 |
 | F6 | low | The main loop forks and waits for `link-net status` every 5 s on Wi-Fi; knob and LEDs stall meanwhile (audio does not). | `src/net_control.cpp` | open |
 | F7 | low-med | The daemon log on userdata is rotated only at daemon start, so it grows unbounded in a long run. | `sendspin-link-run` | open |
 | F8 | low | `startup_volume` is applied on every daemon start, including restarts the daemon triggers itself. | `src/app.cpp` | open |
@@ -118,8 +118,8 @@ reset). All items **open** unless marked.
 | F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | open |
 | F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | open |
 | F20 | med | Music Assistant reconnection rests on the withdraw/re-announce cycle; the upstream reports are drafted, not filed. File them, and send a close frame on stop in the pinned sendspin-cpp; keep the cycle as a fallback. | `src/app.cpp`, `docs/upstream.md` | open (needs the owner's OK to file) |
-| F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | open |
-| F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | open |
+| F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | fixed 7dade94 |
+| F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | fixed 7dade94 |
 | F23 | low | Tests: Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
 | F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | open |
 | F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | open |
