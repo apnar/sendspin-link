@@ -233,11 +233,14 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
   same-origin and could send the header above, but its requests still carry its own name.
 - **With a password set**, every request needs HTTP Basic authentication (any user name). The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
-- **Without a password, anyone on the LAN can take the Music Assistant pairing token:** *Forget Home Assistant's key*
-  (here or `POST /api/esphome/forget`) leaves the ESPHome API open to adoption, and the adopting client gets the
-  token, as with any unkeyed ESPHome device. Set a password if the LAN is not yours alone.
+- **Without a password**, forgetting Home Assistant's key (*Forget Home Assistant's key*, `POST /api/esphome/forget`)
+  needs a press of the Link's action button within 30 s as well: the forgotten key leaves the ESPHome API open to
+  adoption, and the adopting client gets the Music Assistant pairing token, as with any unkeyed ESPHome device. The
+  page shows a banner while it has no password (it can be hidden in that browser). Everything else on the page is
+  open to anyone on the LAN until a password is set: set one if the LAN is not yours alone.
 - The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
-  headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 60 s).
+  headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 120 s), a release check up to 40 s, a
+  download up to 3 minutes, an upload up to 2 minutes.
 
 ## API
 

@@ -214,6 +214,7 @@ bool App::loop_once() {
     if (!host_name_same()) return false;
     controls();
     if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_);
+    rotate_log();
     announce_cycle();
     persist_volume();
     source_signal();
@@ -352,6 +353,14 @@ void App::controls() {
             LOGI("button", "taken for the phone's setup");
             continue;
         }
+        // the page asked to forget Home Assistant's key, with no password to vouch for it: this press confirms it
+        if (forget_armed_until_.load() > mono_ms()) {
+            forget_armed_until_.store(0);
+            bool ok = api_ && api_->forget_key();
+            LOGI("esphome", "key forgotten (confirmed with the button): %s", ok ? "done" : "failed");
+            hw_.leds_authorized();
+            continue;
+        }
         if (button == "mute") {
             bool m = !player_listener_.muted.load();
             player_listener_.muted.store(m);
@@ -465,4 +474,20 @@ void App::stop() {
     out_->close();
     hw_.leds_setup(0);
     hw_.leds_off();
+}
+
+// The log (the run script points stdout and stderr at <state>/log, appending): past 1 MB, copied to log.1 and the
+// open file emptied, checked once a minute, so a long run does not fill userdata (the run script does the same at
+// each start).  A line written between the copy and the truncation is lost
+void App::rotate_log() {
+    if (!ON_LINK) return;
+    const int64_t now = mono_ms();
+    if (now < next_log_check_ms_) return;
+    next_log_check_ms_ = now + 60000;
+    struct stat st {};
+    if (fstat(STDERR_FILENO, &st) || !S_ISREG(st.st_mode) || st.st_size <= 1048576) return;
+    const std::string log = opt_.state + "/log";
+    const std::string all = sl::fs::read_tail(log, static_cast<size_t>(st.st_size));
+    if (all.empty() || !sl::fs::write_atomic(log + ".1", all, 0600)) return;
+    if (ftruncate(STDERR_FILENO, 0) == 0) LOGI("main", "log rotated (%lld bytes to log.1)", static_cast<long long>(st.st_size));
 }

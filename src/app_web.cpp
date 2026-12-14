@@ -45,8 +45,20 @@ void App::start_web() {
         if (api_) api_->publish_all();     // Home Assistant follows the page (outside cfg_mu_: its states take it)
         return sl::Json().add("ok", true).add("restart", restart).str();
     };
+    // Forgetting the key lets any Home Assistant adopt the Link: with a page password, the password vouches for it;
+    // without one, a press of the action button within 30 s does (where the Link has the button)
     wh.forget_ha = [this]() -> std::string {
         if (!api_) return sl::json_ok(false);
+        bool has_password;
+        {
+            std::lock_guard<std::mutex> l(cfg_mu_);
+            has_password = !cfg_.web_password.empty();
+        }
+        if (ON_LINK && !has_password) {
+            forget_armed_until_.store(sl::mono_ms() + 30000);
+            LOGI("esphome", "forgetting the key asked for: waiting 30 s for a press of the action button");
+            return sl::Json().add("ok", true).add("press", true).add("within", 30).str();
+        }
         bool ok = api_->forget_key();
         LOGI("esphome", "key forgotten from the settings page");
         return sl::json_ok(ok);

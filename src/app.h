@@ -94,6 +94,8 @@ private:
     // the error text ("" = taken) and whether the daemon restarts for it
     std::string change_settings(const std::map<std::string, std::string>& form, bool* restart);
     std::string backup_file(bool secrets);
+    void rotate_log();
+    int64_t next_log_check_ms_ = 0;
     std::string restore_backup(const std::map<std::string, std::string>& form);
     EsphomeApi::State ha_state(uint32_t key);                         // app_ha.cpp
     void ha_command(uint32_t key, const EsphomeApi::State& v);        // app_ha.cpp
@@ -108,6 +110,7 @@ private:
     Settings cfg_;
     Status status_;
     std::atomic<bool> cfg_changed_{true};    // the main loop applies cfg_ (true: once at start)
+    std::atomic<int64_t> forget_armed_until_{0};   // a press confirms forgetting Home Assistant's key until then
     std::atomic<int64_t> restart_at_{0};     // mono_ms to exit at, for init to start us again (0: none)
 
     ClockSync clock_{ON_LINK};

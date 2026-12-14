@@ -52,6 +52,12 @@ a { color:var(--accent); }
 <header><h1 id="title">Echo Link</h1><span class="sub" id="subtitle">sendspin-link</span></header>
 <main>
 
+<div class="banner" id="nopw-banner">
+  <b>This page has no password.</b> Anyone on your network can change the Link's settings, its network and its
+  updates. Set one under <a href="#web_password">Password</a>.
+  <div class="actions"><button class="plain" id="nopw-hide">Hide this in this browser</button></div>
+</div>
+
 <div class="banner" id="confirm-banner">
   <b>New network settings are on trial.</b> They go back to the previous ones in <span id="confirm-left">?</span> s
   unless you confirm them from here.
@@ -376,6 +382,7 @@ async function loadSettings() {
   $("#web_password").value = "";
   $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
   $("#backup-secrets-l").classList.toggle("hidden", !d.settings.password_set);
+  $("#nopw-banner").style.display = d.settings.password_set || localStorage.getItem("nopw-hidden") ? "none" : "block";
   $("#update-sec").classList.toggle("hidden", !caps.update);
   $("#factory-btn").classList.toggle("hidden", !caps.factory_reset);
   if (caps.update && d.update) {
@@ -503,6 +510,10 @@ async function waitBack(m) {
   msg(m, "The player has not come back yet. Reload the page in a moment.", "err");
 }
 
+$("#nopw-hide").addEventListener("click", () => {
+  localStorage.setItem("nopw-hidden", "1");
+  $("#nopw-banner").style.display = "none";
+});
 $("#confirm-btn").addEventListener("click", async () => {
   try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
   catch (e) { alert("Not confirmed: " + e.message); }
@@ -543,7 +554,12 @@ $("#ha-forget").addEventListener("click", async () => {
   if (!confirm("Forget Home Assistant's key?\n\nHome Assistant's current connection stops working until the Link is " +
                "added again (or Home Assistant re-adopts it).")) return;
   const m = $("#ha-msg");
-  try { const r = await post("/api/esphome/forget", {}); msg(m, r.ok ? "Forgotten." : "Not done.", r.ok ? "ok" : "err"); loadStatus(); }
+  try {
+    const r = await post("/api/esphome/forget", {});
+    if (r.press) msg(m, `This page has no password: press the Link's action button within ${r.within} s to confirm.`, "warn");
+    else msg(m, r.ok ? "Forgotten." : "Not done.", r.ok ? "ok" : "err");
+    loadStatus();
+  }
   catch (e) { msg(m, e.message, "err"); }
 });
 // Backup and restore
