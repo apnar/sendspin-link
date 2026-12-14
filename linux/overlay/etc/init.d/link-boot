@@ -49,8 +49,8 @@ dropbear -R -s -p 22                             # keys only (/root/.ssh/authori
       echo "== log"; tail -n 50 /data/local/sendspin-link/log; echo DIAGEND; } > /run/diag.txt 2>&1
     # swdl by its name, not its number (a kernel that numbers the eMMC differently must not get this)
     SWDL=$(for p in /sys/class/block/mmcblk0p*; do grep -q '^PARTNAME=swdl$' "$p"/uevent && echo "/dev/${p##*/}"; done)
-    # (only from an image made for bring-up: kernel/mkfull.sh DEBUG=1, the default while the boot is tethered)
-    [ -n "$SWDL" ] && [ -e /data/sendspin-linux/boot-debug ] &&
+    # (not from a release image: kernel/mkfull.sh DEBUG=0 leaves the bring-up aids out)
+    [ -n "$SWDL" ] && [ ! -e /data/sendspin-linux/boot-release ] &&
         dd if=/run/diag.txt of="$SWDL" bs=4096 seek=7168 count=512 conv=notrunc 2>/dev/null
 ) &
 echo "link-boot done $(cat /proc/uptime)"

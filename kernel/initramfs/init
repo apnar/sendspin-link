@@ -8,7 +8,8 @@
 #   - its log into swdl + 24 MiB (1 MiB), for a BROM read when nothing else answers
 # Holding /data/sendspin-linux/mainline-stay (or "link.stay" on the command line) keeps it here, with the shells.
 # The shell on ttyGS0 and the logs in swdl are bring-up aids: an image made with DEBUG=0 (kernel/mkfull.sh: no
-# /etc/sl-debug) has neither, and tells the Alpine root so (/data/sendspin-linux/boot-debug gone).
+# /etc/sl-debug) has neither, and tells the Alpine root so (/data/sendspin-linux/boot-release; an older image
+# never writes it, so the root keeps its log then).
 /bin/busybox --install -s /bin
 export PATH=/bin
 mkdir -p /proc /sys /dev /run /data /newroot
@@ -94,8 +95,8 @@ if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
     exec sh -c 'while :; do sleep 3600; done'
 fi
 log "userdata mounted"
-# the image's debug state for the Alpine root (link-boot: its own log into swdl only then)
-if [ -n "$DEBUG" ]; then : > /data/sendspin-linux/boot-debug; else rm -f /data/sendspin-linux/boot-debug; fi
+# the image's debug state for the Alpine root (link-boot writes no log into swdl from a release image)
+if [ -n "$DEBUG" ]; then rm -f /data/sendspin-linux/boot-release; else : > /data/sendspin-linux/boot-release; fi
 
 LX=/data/sendspin-linux
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
