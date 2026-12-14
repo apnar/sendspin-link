@@ -133,6 +133,53 @@ int main() {
         CHECK(sub != 0, "no delay: at once");
     }
 
+    {   // tone: flat is the samples as they are; a boost lowers the rest; balance and mono
+        auto level = [](const ToneConfig& t, double hz, bool right) {
+            Crossover x;
+            BassConfig c;
+            c.sub = BassConfig::OFF;
+            x.set(c);
+            x.set_tone(t);
+            x.prepare(48000);
+            double peak = 0;
+            for (int i = 0; i < 48000; i++) {
+                const double s = 1000000 * std::sin(2 * M_PI * hz * i / 48000);
+                int32_t l = static_cast<int32_t>(s), r = right ? 0 : l, sub = 0;
+                if (right) { r = static_cast<int32_t>(s); l = 0; }
+                x.run(l, r, sub);
+                if (i > 24000) peak = std::max(peak, std::fabs(static_cast<double>(right ? r : l)));
+            }
+            return 20 * std::log10(peak / 1000000);
+        };
+        Crossover x;
+        BassConfig c;
+        c.sub = BassConfig::OFF;
+        x.set(c);
+        x.prepare(48000);
+        bool same = true;
+        for (int i = 0; i < 1000; i++) {
+            int32_t l = (i * 7919) % 8000000 - 4000000, r = -l, sub = 0, l0 = l, r0 = r;
+            x.run(l, r, sub);
+            same = same && l == l0 && r == r0;
+        }
+        CHECK(same, "flat tone: the samples exactly as they were");
+        ToneConfig t;
+        t.bass_db = 6;
+        double lo = level(t, 30, false), mid = level(t, 1000, false);
+        CHECK(std::fabs(lo - 0.0) < 0.5 && std::fabs(mid + 6.0) < 0.3, "bass +6: 30 Hz %.2f dB, 1 kHz %.2f dB (lowered 6 dB)", lo, mid);
+        t = {};
+        t.treble_db = -6;
+        double hi = level(t, 16000, false), mid2 = level(t, 1000, false);
+        CHECK(std::fabs(hi + 6.0) < 0.7 && std::fabs(mid2) < 0.3, "treble -6: 16 kHz %.2f dB, 1 kHz %.2f dB", hi, mid2);
+        t = {};
+        t.balance = -100;
+        CHECK(level(t, 1000, true) < -100, "balance -100: the right silent");
+        CHECK(std::fabs(level(t, 1000, false)) < 0.1, "balance -100: the left as it was");
+        t = {};
+        t.mono = true;
+        CHECK(std::fabs(level(t, 1000, true) + 6.02) < 0.1, "mono: the right-only signal half on the right");
+    }
+
     std::printf("%s (%d failed)\n", failed ? "FAILED" : "all passed", failed);
     return failed ? 1 : 0;
 }

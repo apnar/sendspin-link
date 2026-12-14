@@ -19,6 +19,11 @@
 // level is the DAC's too, as far as AOUT3 can go; what it cannot (a high level near full volume) comes back here as
 // a digital gain (set_trim), and only that can still clip.
 //
+// Tone (ToneConfig) on the RCA pair after that: bass and treble shelves (100 Hz, 8 kHz, ±12 dB), balance, mono.
+// The headphones and S/PDIF stay as the stream is (an amplifier or receiver there has its own).  A boost would clip a
+// loud master, so the pair is lowered by the largest boost first (the shelves then cannot raise any frequency above
+// where it was); flat (all zero, stereo) is an exact bypass.
+//
 // Changes glide (about 10 ms): no filter state is reset but on a rate change, and all the filters run all the time,
 // so a mode switch does not start one from silence; a level, polarity or mode step is a short fade, not a click.
 #pragma once
@@ -45,12 +50,31 @@ struct BassConfig {
     static constexpr int PAD_DB = 3;   // both filtered paths, made up in the DAC
 };
 
+struct ToneConfig {
+    int bass_db = 0, treble_db = 0;   // -12..+12
+    int balance = 0;                  // -100 (left only) .. +100 (right only)
+    bool mono = false;
+    bool flat() const { return bass_db == 0 && treble_db == 0 && balance == 0 && !mono; }
+    static constexpr double BASS_HZ = 100, TREBLE_HZ = 8000;
+};
+
 // A second-order section (RBJ's cookbook, Butterworth Q), direct form I in double: at 40 Hz and 48 kHz the poles sit
 // close to 1, where single precision would add audible noise
 class Biquad {
 public:
     void lowpass(double fc, double fs) { set(fc, fs, false); }
     void highpass(double fc, double fs) { set(fc, fs, true); }
+    // shelves (RBJ, slope 1): the gain below fc (low) or above it (high)
+    void shelf(double fc, double fs, double db, bool high) {
+        const double A = std::pow(10.0, db / 40.0), w = 2.0 * M_PI * fc / fs, c = std::cos(w), sn = std::sin(w);
+        const double alpha = sn / 2.0 * M_SQRT2, k = 2.0 * std::sqrt(A) * alpha, s = high ? -1.0 : 1.0;
+        const double a0 = (A + 1) + s * (A - 1) * c + k;
+        b0_ = A * ((A + 1) - s * (A - 1) * c + k) / a0;
+        b1_ = 2 * s * A * ((A - 1) - s * (A + 1) * c) / a0;
+        b2_ = A * ((A + 1) - s * (A - 1) * c - k) / a0;
+        a1_ = -2 * s * ((A - 1) + s * (A + 1) * c) / a0;
+        a2_ = ((A + 1) + s * (A - 1) * c - k) / a0;
+    }
     void reset() { x1_ = x2_ = y1_ = y2_ = 0; }
     double run(double x) {
         double y = b0_ * x + b1_ * x1_ + b2_ * x2_ - a1_ * y1_ - a2_ * y2_;
@@ -92,11 +116,27 @@ public:
     void set(const BassConfig& c) { packed_.store(pack(c)); }
     // The sub's digital gain beyond the pad, in 0.5 dB steps: what AOUT3's volume could not give (dac_volume.h)
     void set_trim(int halfdb) { trim_.store(halfdb < 0 ? 0 : halfdb > 60 ? 60 : halfdb); }
+    void set_tone(const ToneConfig& t) { tone_packed_.store(pack_tone(t)); }
 
     // The audio thread: before each block, with the stream's rate
     void prepare(uint32_t rate) {
         const uint32_t p = packed_.load();
         const int trim = trim_.load();
+        const uint32_t tp = tone_packed_.load();
+        if (tp != tone_applied_ || rate != rate_) {
+            const ToneConfig t = unpack_tone(tp);
+            for (int ch = 0; ch < 2; ch++) {
+                bass_[ch].shelf(ToneConfig::BASS_HZ, rate, t.bass_db, false);
+                treble_[ch].shelf(ToneConfig::TREBLE_HZ, rate, t.treble_db, true);
+                if (rate != rate_) { bass_[ch].reset(); treble_[ch].reset(); }
+            }
+            const double pad = std::pow(10.0, -std::max({0, t.bass_db, t.treble_db}) / 20.0);
+            tone_gl_t_ = pad * (t.balance > 0 ? (100.0 - t.balance) / 100.0 : 1.0);
+            tone_gr_t_ = pad * (t.balance < 0 ? (100.0 + t.balance) / 100.0 : 1.0);
+            mono_t_ = t.mono ? 1.0 : 0.0;
+            tone_t_ = t.flat() ? 0.0 : 1.0;
+            tone_applied_ = tp;
+        }
         if (p == applied_ && rate == rate_ && trim == trim_applied_) return;
         const BassConfig c = unpack(p);
         if (rate != rate_ || c.crossover_hz != cfg_.crossover_hz || applied_ == 0) {
@@ -137,6 +177,18 @@ public:
             l = clamp((1.0 - hp_m_) * l + hp_m_ * pad_ * hl);
             r = clamp((1.0 - hp_m_) * r + hp_m_ * pad_ * hr);
         }
+        // tone: the shelves run all the time (no restart from silence); flat and settled, the samples as they are
+        tone_m_ = glide(tone_m_, tone_t_);
+        tone_gl_ = glide(tone_gl_, tone_gl_t_);
+        tone_gr_ = glide(tone_gr_, tone_gr_t_);
+        mono_m_ = glide(mono_m_, mono_t_);
+        const double tl = treble_[0].run(bass_[0].run(l)), tr = treble_[1].run(bass_[1].run(r));
+        if (tone_m_ != 0.0) {
+            const double ml = (1.0 - mono_m_) * tl + mono_m_ * (tl + tr) * 0.5;
+            const double mr = (1.0 - mono_m_) * tr + mono_m_ * (tl + tr) * 0.5;
+            l = clamp((1.0 - tone_m_) * l + tone_m_ * tone_gl_ * ml);
+            r = clamp((1.0 - tone_m_) * r + tone_m_ * tone_gr_ * mr);
+        }
     }
 
 private:
@@ -147,6 +199,18 @@ private:
     static int32_t clamp(double v) {
         constexpr double MAX = 8388607.0, MIN = -8388608.0;
         return static_cast<int32_t>(std::lrint(v > MAX ? MAX : v < MIN ? MIN : v));
+    }
+    static uint32_t pack_tone(const ToneConfig& t) {
+        return static_cast<uint32_t>((t.bass_db + 32) & 0x3f) | static_cast<uint32_t>((t.treble_db + 32) & 0x3f) << 6 |
+               static_cast<uint32_t>((t.balance + 128) & 0xff) << 12 | (t.mono ? 1u << 20 : 0) | 1u << 31;
+    }
+    static ToneConfig unpack_tone(uint32_t p) {
+        ToneConfig t;
+        t.bass_db = static_cast<int>(p & 0x3f) - 32;
+        t.treble_db = static_cast<int>(p >> 6 & 0x3f) - 32;
+        t.balance = static_cast<int>(p >> 12 & 0xff) - 128;
+        t.mono = p >> 20 & 1;
+        return t;
     }
     static uint32_t pack(const BassConfig& c) {
         return static_cast<uint32_t>(c.sub) | static_cast<uint32_t>(c.crossover_hz & 0xfff) << 2 |
@@ -166,6 +230,11 @@ private:
 
     std::atomic<uint32_t> packed_{pack(BassConfig{})};
     std::atomic<int> trim_{0};
+    std::atomic<uint32_t> tone_packed_{pack_tone(ToneConfig{})};
+    uint32_t tone_applied_ = 0;
+    Biquad bass_[2], treble_[2];
+    double tone_t_ = 0, tone_gl_t_ = 1, tone_gr_t_ = 1, mono_t_ = 0;   // targets
+    double tone_m_ = 0, tone_gl_ = 1, tone_gr_ = 1, mono_m_ = 0;       // where the glides are
     uint32_t applied_ = 0, rate_ = 0;
     int trim_applied_ = -1;
     BassConfig cfg_;

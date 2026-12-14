@@ -267,6 +267,12 @@ void App::apply_settings() {
     bc.mains_highpass = c.mains_highpass;
     bc.delay_ms = c.sub_delay;
     out_->set_bass(bc);
+    ToneConfig tc;
+    tc.bass_db = c.bass;
+    tc.treble_db = c.treble;
+    tc.balance = c.balance;
+    tc.mono = c.rca_mono;
+    out_->set_tone(tc);
     hw_.set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
     if (cap_) {
         cap_->set_threshold(c.signal_threshold);

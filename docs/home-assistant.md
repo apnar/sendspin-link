@@ -55,6 +55,9 @@ from either side shows on the other at once.
 | Sub polarity | select: Normal, Inverted | `sub_polarity` |
 | RCA high-pass at the crossover | switch (acts only while the sub out is on) | `mains_highpass` |
 | Sub delay | number 0-10 ms | `sub_delay` |
+| Bass, Treble | number -12 to +12 dB | `bass`, `treble` |
+| Balance | number -100 to 100 | `balance` |
+| RCA outputs in mono | switch | `rca_mono` |
 | Line-in streaming | switch (restarts the player) | `line_in` |
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | RCA input gain | number -15 to +15 dB | `line_in_gain` |

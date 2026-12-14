@@ -182,6 +182,23 @@ a { color:var(--accent); }
       nothing would play the bass).</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
+  <h3 style="margin:14px 0 4px">Tone (RCA outputs)</h3>
+  <form data-api="/api/settings">
+    <div class="row"><label for="bass">Bass</label>
+      <div><input type="range" id="bass" name="bass" min="-12" max="12" step="1"> <span data-show="bass"></span> dB</div></div>
+    <div class="row"><label for="treble">Treble</label>
+      <div><input type="range" id="treble" name="treble" min="-12" max="12" step="1"> <span data-show="treble"></span> dB
+      <div class="help">Shelves at 100 Hz and 8 kHz. A boost lowers the whole RCA level by as much first, so a loud
+      recording cannot clip: turn the volume up to make it up.</div></div></div>
+    <div class="row"><label for="balance">Balance</label>
+      <div><input type="range" id="balance" name="balance" min="-100" max="100" step="5"> <span data-show="balance"></span>
+      <div class="help">-100: left only; 100: right only.</div></div></div>
+    <div class="row"><label for="rca_mono">Mono</label>
+      <div><select id="rca_mono" name="rca_mono"><option value="off">Stereo</option><option value="on">Mono (both outputs the same)</option></select>
+      <div class="help">For one speaker, or speakers in different rooms. The headphones and the optical / coaxial
+      outputs stay as the stream is.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
   <div class="actions"><button type="button" class="plain" id="tone-btn">Play a test tone</button>
     <span class="msg" id="tone-msg"></span></div>
   <p class="note">While nothing plays: 1.5 s on the left, 1.5 s on the right, then 2 s of a 50 Hz tone the sub should

@@ -51,6 +51,7 @@ public:
     }
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
     void set_bass(const BassConfig&) {}
+    void set_tone(const ToneConfig&) {}
     void set_sub_trim(int) {}
     void set_digital_att(int) {}
     uint32_t underruns() const { return 0; }

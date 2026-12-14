@@ -46,6 +46,7 @@ public:
     void set_volume(uint8_t) {}      // the CS42526's own volume (link_hw.h): nothing done to the samples
     void set_muted(bool) {}
     void set_bass(const BassConfig& c) { xover_.set(c); }   // any thread
+    void set_tone(const ToneConfig& t) { xover_.set_tone(t); }   // any thread
     void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (dac_volume.h: what AOUT3 cannot give)
     // The headphone / S/PDIF pair's samples (dac_volume.h digital_att): 0 as they are (bit-exact), n > 0 attenuated by
     // n half dB with TPDF dither, -1 silent; changes glide over about 10 ms.  Any thread

@@ -65,6 +65,18 @@ std::vector<SettingDef> make() {
     add({.key = "mains_highpass", .type = D::BOOL, .flag = &S::mains_highpass,
          .ha = {.key = HK_MAINS_HP, .object_id = "rca_high_pass", .name = "RCA high-pass at the crossover",
                 .icon = "mdi:filter", .hw = true}});
+    add({.key = "bass", .type = D::INT, .num = &S::bass, .lo = -12, .hi = 12, .range = "-12 to +12 dB",
+         .ha = {.key = HK_BASS, .object_id = "bass", .name = "Bass", .icon = "mdi:speaker", .unit = "dB", .mode = 2,
+                .hw = true}});
+    add({.key = "treble", .type = D::INT, .num = &S::treble, .lo = -12, .hi = 12, .range = "-12 to +12 dB",
+         .ha = {.key = HK_TREBLE, .object_id = "treble", .name = "Treble", .icon = "mdi:speaker", .unit = "dB",
+                .mode = 2, .hw = true}});
+    add({.key = "balance", .type = D::INT, .num = &S::balance, .lo = -100, .hi = 100, .range = "-100 (left) to 100 (right)",
+         .ha = {.key = HK_BALANCE, .object_id = "balance", .name = "Balance", .icon = "mdi:scale-balance", .step = 5,
+                .mode = 2, .hw = true}});
+    add({.key = "rca_mono", .type = D::BOOL, .flag = &S::rca_mono,
+         .ha = {.key = HK_RCA_MONO, .object_id = "rca_mono", .name = "RCA outputs in mono", .icon = "mdi:speaker-wireless",
+                .hw = true}});
     add({.key = "startup_volume", .type = D::LAST_OR_INT, .str = &S::startup_volume, .lo = 0, .hi = 100});
     add({.key = "knob_step", .type = D::INT, .num = &S::knob_step, .lo = 1, .hi = 10, .range = "1 to 10",
          .ha = {.key = HK_KNOB, .object_id = "knob_sensitivity", .name = "Knob sensitivity", .icon = "mdi:knob",

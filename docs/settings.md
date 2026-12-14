@@ -46,7 +46,10 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   outputs), polarity and delay (0-10 ms, about 1 ms for each 34 cm the sub is nearer the listener than the main
   speakers); and optionally a matching high-pass on the RCA outputs, for small speakers with a sub (only while the
   sub out is on). *Play a test tone* (while nothing plays) sends 1.5 s of 440 Hz to the left, then the right, then
-  2 s of 50 Hz that the sub should play: a quick check of the wiring. The sub follows the RCA outputs' volume (fixed or variable); headphones and
+  2 s of 50 Hz that the sub should play: a quick check of the wiring. **Tone** on the RCA outputs: bass and treble
+  (shelves at 100 Hz and 8 kHz, ±12 dB; a boost lowers the RCA level by the same amount first, so a loud recording
+  cannot clip), balance, and mono. The headphones and optical/coax stay as the stream is; flat, the samples pass
+  untouched. The sub follows the RCA outputs' volume (fixed or variable); headphones and
   S/PDIF stay full range. The filtered paths are 3 dB down in the samples, made up on the DAC (a filter raises
   some peaks, and the samples clip before the DAC's volume), and the sub level is the DAC's too; only a level
   above 0 dB near full volume is partly digital and can clip on loud bass.
@@ -182,6 +185,9 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `sub_polarity` | `normal` | `normal`, `inverted` |
 | `mains_highpass` | `off` | `on` (the RCA outputs high-passed at the crossover), `off` |
 | `sub_delay` | `0` | 0 to 10 (ms: the sub alone, for a sub nearer the listener than the mains) |
+| `bass`, `treble` | `0` | -12 to 12 (dB: shelves at 100 Hz and 8 kHz on the RCA outputs; a boost lowers the RCA level by as much first) |
+| `balance` | `0` | -100 (left only) to 100 (right only), the RCA outputs |
+| `rca_mono` | `off` | `on` (the RCA outputs both carry the mono mix), `off` |
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |

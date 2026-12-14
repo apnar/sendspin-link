@@ -140,7 +140,7 @@ reset). All items **open** unless marked.
 | M9 | Volume, mute and input on the page | low-med | small | Through the existing listener paths. | done 2026-12-14: a Control section (volume, mute, previous/play-pause/next; the input was a setting already), `POST /api/control` |
 | M10 | Button and knob (already should-have) | med | small | Also: turning the knob while muted unmutes; button pause falls back to mute while the line-in plays. | done 2026-12-14 |
 | M11 | LED for muted and no network (already should-have) | med | small | Dim amber button for muted; slow blink for no network outside setup. | done 2026-12-14 on the ring instead (it faces the room; the button is on the back): muted breathes, no network ticks; the page's wait for a press blinks the ring too |
-| M12 | Balance/mono/tone/EQ (already nice-to-have) | med | small–medium | Shelves on the RCA pair with the existing biquads, bit-exact bypass when flat. | open |
+| M12 | Balance/mono/tone/EQ (already nice-to-have) | med | small–medium | Shelves on the RCA pair with the existing biquads, bit-exact bypass when flat. | done 2026-12-14 (bass, treble, balance, mono; no parametric EQ) |
 | M13 | 24-bit capture; 88.2/96 kHz (already listed) | low-med | small; medium–large | As listed. | 24-bit done 2026-12-14; 88.2/96 kHz open |
 | M14 | Low-latency local monitor (already should-have) | med | medium | Reviewer weights it up: it makes the Link a preamp when Music Assistant or the network is down. | open |
 | M15 | Pairing without Home Assistant (already should-have) | med | small | Token as text/QR on the page only with a password set, or behind a button press. | done 2026-12-14 (see the should-have row) |
