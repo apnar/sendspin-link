@@ -34,6 +34,10 @@ std::vector<SettingDef> make() {
     add({.key = "line_out_level", .type = D::INT, .num = &S::line_out_level, .lo = 0, .hi = 100, .range = "0 to 100 %",
          .ha = {.key = HK_LINE_LEVEL, .object_id = "rca_fixed_level", .name = "RCA fixed level",
                 .icon = "mdi:volume-equal", .unit = "%", .mode = 2, .hw = true}});
+    add({.key = "digital_out", .type = D::CHOICE, .str = &S::digital_out,
+         .choices = {{"fixed", "As the stream is"}, {"variable", "Volume-controlled"}},
+         .ha = {.key = HK_DIGITAL_OUT, .object_id = "optical_coax_outputs", .name = "Optical/coax outputs",
+                .icon = "mdi:export", .hw = true}});
     add({.key = "max_volume", .type = D::INT, .num = &S::max_volume, .lo = 10, .hi = 100, .range = "10 to 100 %",
          .ha = {.key = HK_MAX_VOLUME, .object_id = "maximum_volume", .name = "Maximum volume", .icon = "mdi:volume-high",
                 .unit = "%", .mode = 2}});

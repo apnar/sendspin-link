@@ -59,6 +59,38 @@ int main() {
     o = dac::levels(in);
     check(o.aout2 == 0, "headphones unplugged: muted");
 
+    // mute silences every output: a fixed line level and optical/coax too
+    in = {};
+    in.player_pct = 30;
+    in.line_fixed = true;
+    in.line_pct = 100;
+    in.headphones = true;
+    in.muted = true;
+    o = dac::levels(in);
+    check(o.aout1 == 0 && o.aout2 == 0 && o.aout3 == 0 && o.spdif_mute, "muted: the fixed RCA level and S/PDIF silent too");
+    in.muted = false;
+    o = dac::levels(in);
+    check(!o.spdif_mute && o.digital_att == 0, "not muted, digital fixed: S/PDIF as it is");
+
+    // optical/coax volume-controlled: the samples take the volume, the headphones' DAC stays calibrated
+    in = {};
+    in.player_pct = 50;
+    in.headphones = true;
+    in.digital_variable = true;
+    o = dac::levels(in);
+    check(o.digital_att == 24 && o.aout2 == dac::CAL, "digital variable at 50 %: -12 dB in the samples, AOUT2 calibrated");
+    check(dac::CAL - o.digital_att == value(50), "the headphones as loud as before");
+    in.player_pct = 100;
+    o = dac::levels(in);
+    check(o.digital_att == 0, "digital variable at 100 %: the samples as they are");
+    in.player_pct = 0;
+    o = dac::levels(in);
+    check(o.digital_att == -1 && o.spdif_mute && o.aout2 == 0, "digital variable at 0 %: silent");
+    in.player_pct = 50;
+    in.headphones = false;
+    o = dac::levels(in);
+    check(o.aout2 == 0 && o.digital_att == 24, "headphones unplugged: AOUT2 muted, S/PDIF still follows");
+
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

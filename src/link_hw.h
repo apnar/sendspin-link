@@ -5,12 +5,16 @@
 //            ADC gain; playback needs none (the HDMI memory interface feeds the TDM output directly).
 //   Volume:  the CS42526's own attenuators, 0.5 dB a step (AOUT1..3, 255 = 0 dB): hardware, nothing lost in the
 //            samples.  249 (-3 dB, Amazon's own setting) is our 100 %.  AOUT1 = the RCA outputs, AOUT2 = the
-//            headphones (silent while nothing is plugged in), AOUT3 = no jack found.  The S/PDIF outputs (the
-//            CS8406, on the TDM output's second data line with AOUT2) carry the stream as it is.
+//            headphones (silent while nothing is plugged in), AOUT3 = the sub out (its left channel).  The S/PDIF
+//            outputs (the CS8406, on the TDM output's second data line with AOUT2) carry the stream as it is, or
+//            with the volume in the samples (dac_volume.h); muted with the player (the CS8406's mute).
 //   Inputs:  CS8422: its SRC takes the CS42526's ADC (the RCA jacks; "I2S Input") or its S/PDIF receiver
 //            ("Rxn Input": RX0 optical, RX1 coax), converted to 48 kHz on SDOUT1 = the card's "Line In Capture".
 //            Plug detection: the "optical-input" / "coaxial-input" switches (SW_LINEIN_INSERT); the RCA input
-//            has none.  Headphones: the "headphone-jack" switch (SW_HEADPHONE_INSERT, GPIO14).
+//            has none.  The receiver's format detect (the CS8422 driver's sysfs "pcm", 1 while it hears linear
+//            PCM): a digital input with none (no source, or Dolby/DTS) is muted at SDOUT1, so the house hears
+//            silence and not noise; in automatic mode, after FALLBACK_S of it, the RCA jacks are used until PCM is
+//            heard again.  Headphones: the "headphone-jack" switch (SW_HEADPHONE_INSERT, GPIO14).
 //   LEDs:    link_leds.h (the AW9120 driver), their animations led_frames.h.
 //   Controls: link_controls.h (the knob and the action button).
 #pragma once
@@ -23,6 +27,7 @@
 
 #include <atomic>
 #include <functional>
+#include <string>
 #include <mutex>
 #include <chrono>
 #include <cstdint>
@@ -48,6 +53,10 @@ public:
     // hears the sub's gain AOUT3 could not give, in 0.5 dB steps, for the crossover to give digitally.
     void set_bass(const BassConfig& c);
     std::function<void(int)> on_sub_trim;
+    // Optical and coax volume-controlled (else the stream as it is); on_digital_att (set once, before the first call)
+    // hears the attenuation the output thread gives their samples (alsa_output.h set_digital_att)
+    void set_digital_out(bool variable);
+    std::function<void(int)> on_digital_att;
 
     // Main loop: the plug detects once a second; true when the input changed
     void set_input_mode(InputMode m) { mode_ = m; next_poll_ = {}; }
@@ -55,6 +64,9 @@ public:
     bool poll_input();
     Input input() const { return input_; }
     bool headphones() const { return headphones_.load(); }
+    // A digital input selected and the receiver hearing no linear PCM (muted at SDOUT1); false on the RCA jacks
+    bool digital_no_pcm() const { return no_pcm_muted_; }
+    static constexpr int FALLBACK_S = 5;
     static const char* name(Input i);
 
     // The LEDs (link_leds.h) and the controls (link_controls.h), for the main loop
@@ -90,6 +102,10 @@ private:
     std::mutex bass_mu_;
     BassConfig bass_;                    // (bass_mu_)
     std::atomic<int> sub_trim_{-1};      // the last trim told
+    std::atomic<bool> digital_variable_{false};
+    std::atomic<int> digital_att_{-2};   // the last attenuation told
+    int spdif_mute_ = -1;                // the CS8406's mute as last set (-1: not yet)
+    std::mutex vol_mu_;                  // apply_volume, from any thread
     std::atomic<bool> headphones_{false};   // (the main loop sets it; set_volume reads it from any thread)
     bool coax_first_ = false;
 
@@ -99,6 +115,11 @@ private:
     std::chrono::steady_clock::time_point next_poll_{};
     int opt_fd_ = -1, coax_fd_ = -1;    // the digital inputs' plug switches
     int hp_fd_ = -1;                    // the headphone jack's switch
+    std::string pcm_path_;              // the CS8422's sysfs pcm ("" without one: every digital input counts as PCM)
+    int no_pcm_s_ = 0;                  // seconds the selected digital input has carried no PCM
+    bool no_pcm_muted_ = false;         // SDOUT1 muted for it
+    Input fallback_from_ = Input::RCA;  // automatic mode on the RCA jacks for want of PCM on this input (RCA: none)
+    int read_pcm() const;               // 1 PCM, 0 none, -1 unknown
 
     LinkLeds leds_;
     LinkControls controls_;

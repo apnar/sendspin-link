@@ -231,6 +231,19 @@
   "disabled_by_default": false
  },
  {
+  "kind": "SelectInfo",
+  "key": 19,
+  "object_id": "optical_coax_outputs",
+  "name": "Optical/coax outputs",
+  "icon": "mdi:export",
+  "category": 1,
+  "options": [
+   "As the stream is",
+   "Volume-controlled"
+  ],
+  "disabled_by_default": false
+ },
+ {
   "kind": "BinarySensorInfo",
   "key": 20,
   "object_id": "input_signal",

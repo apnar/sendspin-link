@@ -46,10 +46,10 @@ written down in [`docs/`](docs/).
 | Reboots | **work**: a software reboot restarts through kexec into the image in `swdl` (with that image's kernel arguments), back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
 | Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
-| Optical/coax outputs | **work** (verified by loopback), unattenuated |
+| Optical/coax outputs | **work** (verified by loopback): as the stream is, or volume-controlled (a setting); muted with the player |
 | Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Checked by ear on the Link (2026-12-13): low-pass, full range, crossover, level, polarity and the RCA high-pass; at a positive sub level near full volume, loud bass clips (as the settings help says) |
 | RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
-| Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection |
+| Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection; a digital input with no PCM (off, or Dolby/DTS) is muted, and automatic falls back to RCA meanwhile |
 | Volume knob, action button, LED ring | **work**: volume, play/pause (or mute), a 10 s hold to reset the network, lights for start-up, volume, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |

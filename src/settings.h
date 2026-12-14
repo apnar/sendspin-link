@@ -25,6 +25,7 @@ struct Settings {
     int signal_hold = 3;                   // s below the threshold before the signal counts as gone
     std::string line_out = "variable";     // the RCA outputs: variable (the player's volume) | fixed
     int line_out_level = 100;              // % for fixed (100 = the DAC's calibrated level)
+    std::string digital_out = "fixed";     // optical and coax: fixed (the stream as it is) | variable (the volume)
     int max_volume = 100;                  // %: the player's 100 % plays at this
     std::string sub_out = "lowpass";       // the SUB OUT jack: lowpass (the Link's crossover) | full (full range,
                                            // mono: the sub filters) | off

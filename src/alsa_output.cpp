@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -128,7 +129,20 @@ void AlsaOutput::run() {
     std::vector<uint8_t> in(period_ * frame_bytes_);
     std::vector<int32_t> out(static_cast<size_t>(period_) * OUT_CHANNELS);
     unsigned write_errors = 0;
+    // The digital pair's gain (set_digital_att): a one-pole glide to the target, 2 ms time constant
+    double dg = 1.0;
+    const double dk = 1.0 - std::exp(-1.0 / (0.002 * rate_));
+    uint32_t rng = 0x9e3779b9u;
+    auto noise = [&rng] {   // uniform in [0, 1) (xorshift32)
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        return (rng >> 8) * (1.0 / 16777216.0);
+    };
     while (run_.load()) {
+        const int att = digital_att_.load(std::memory_order_relaxed);
+        const double dt = att < 0 ? 0.0 : att == 0 ? 1.0 : std::pow(10.0, -att / 40.0);
+        const bool exact = dt == 1.0 && std::fabs(dg - 1.0) < 1e-9;
         size_t got = take(in.data(), in.size());
         uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
         // To S24_LE (low 24 bits of a 32-bit word): the RCA pair through the crossover, the headphone / S/PDIF pair
@@ -152,7 +166,18 @@ void AlsaOutput::run() {
             xover_.run(ml, mr, sub);
             int32_t* o = &out[f * OUT_CHANNELS];
             o[0] = ml; o[1] = mr;       // AOUT1: RCA
-            o[2] = s[0]; o[3] = s[1];   // AOUT2: headphones, S/PDIF
+            if (exact) {
+                dg = 1.0;
+                o[2] = s[0]; o[3] = s[1];   // AOUT2: headphones, S/PDIF, as they are
+            } else {
+                dg += (dt - dg) * dk;
+                if (std::fabs(dg - dt) < 1e-7) dg = dt;   // arrived: silence is exact zeros, unity bit-exact again
+                for (int c = 0; c < 2; c++) {
+                    // TPDF dither, 1 LSB; digital silence stays exact zeros (receivers mute on it)
+                    const double v = s[c] == 0 ? 0.0 : s[c] * dg + (dg > 0 ? noise() - noise() : 0.0);
+                    o[2 + c] = static_cast<int32_t>(std::clamp(std::lround(v), -8388608L, 8388607L));
+                }
+            }
             o[4] = sub; o[5] = 0;       // AOUT3: the sub out, and a channel with no jack
         }
         bool ok = write_period(out.data(), write_errors);

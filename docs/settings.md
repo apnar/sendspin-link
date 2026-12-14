@@ -31,11 +31,16 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 - **Inputs**: line-in streaming on or off (off: the source role is not offered at all; restarts the daemon); the
   input (automatic, RCA, optical, coaxial); which digital input wins in automatic mode when both are plugged; the
   signal threshold, shown next to the live level; how long the input must stay quiet before the signal counts as
-  gone (raise it for records: the gap between tracks, turning the record over).
+  gone (raise it for records: the gap between tracks, turning the record over). A digital input that carries no
+  linear PCM (its source off, or sending Dolby/DTS, which would be noise) is muted after 2 s, and the status says
+  so; in automatic mode, after 5 s of it, the RCA jacks are used until the receiver hears PCM there again. The RCA
+  input is line level: a turntable needs a phono preamp (or one built into it) before it.
 - **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
   volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
-  always follow the volume and are silent while nothing is plugged in; optical and coax always carry the stream
-  unattenuated. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
+  always follow the volume and are silent while nothing is plugged in. **Optical and coax** carry the stream as it is
+  (bit-exact, for a receiver with its own volume), or **volume-controlled** (for powered speakers or a soundbar:
+  the volume in the samples, 24-bit with dither, the headphones' DAC held at its calibrated level so they are
+  attenuated once). Muting the player silences every output, fixed ones and optical/coax too. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
   4th-order Linkwitz-Riley, Amazon's choice too), full range (mono), or off; its level (±12 dB against the RCA
   outputs) and polarity; and optionally a matching high-pass on the RCA outputs, for small speakers with a sub
   (only while the sub out is on). The sub follows the RCA outputs' volume (fixed or variable); headphones and
@@ -131,6 +136,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `signal_hold` | `3` | 1 to 600 (seconds) |
 | `line_out` | `variable` | `variable`, `fixed` |
 | `line_out_level` | `100` | 0 to 100 (%; 100 = Amazon's level, 3 dB below the DAC's full scale) |
+| `digital_out` | `fixed` | `fixed` (optical and coax as the stream is), `variable` (they follow the volume) |
 | `max_volume` | `100` | 10 to 100 (%) |
 | `startup_volume` | `last` | `last`, or 0 to 100 |
 | `knob_step` | `2` | 1 to 10 |

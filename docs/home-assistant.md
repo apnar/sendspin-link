@@ -47,6 +47,7 @@ from either side shows on the other at once.
 | Digital input priority | select: Optical first, Coaxial first | `auto_priority` |
 | RCA outputs | select: Volume-controlled, Fixed line level | `line_out` |
 | RCA fixed level | number 0-100 % | `line_out_level` |
+| Optical/coax outputs | select: As the stream is, Volume-controlled | `digital_out` |
 | Maximum volume | number 10-100 % | `max_volume` |
 | Sub out | select: Low-pass (Link crossover), Full range, Off | `sub_out` |
 | Sub crossover | number 40-200 Hz | `sub_crossover` |

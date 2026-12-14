@@ -117,8 +117,8 @@ a { color:var(--accent); }
 
 <section class="hw">
   <h2>Outputs</h2>
-  <p class="note">Optical and coaxial outputs always carry the stream unchanged (no volume applied). The headphone
-  jack always follows the volume, and is silent while nothing is plugged into it.</p>
+  <p class="note">The headphone jack always follows the volume, and is silent while nothing is plugged into it. Muting
+  the player silences every output, fixed ones too.</p>
   <form data-api="/api/settings">
     <div class="row"><label for="line_out">RCA outputs</label>
       <div><select id="line_out" name="line_out"><option value="variable">Volume-controlled</option><option value="fixed">Fixed line level</option></select>
@@ -127,6 +127,10 @@ a { color:var(--accent); }
     <div class="row" id="level-row"><label for="line_out_level">Fixed level</label>
       <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <span data-show="line_out_level"></span>%
       <div class="help">100 % is the level Amazon's own software used (3 dB below the DAC's full scale).</div></div></div>
+    <div class="row"><label for="digital_out">Optical/coax outputs</label>
+      <div><select id="digital_out" name="digital_out"><option value="fixed">As the stream is</option><option value="variable">Volume-controlled</option></select>
+      <div class="help">As the stream is: bit-exact, for a receiver or DAC with its own volume control. Volume-controlled:
+      for powered speakers or a soundbar without one; the volume is applied to the samples (24-bit, dithered).</div></div></div>
     <div class="row"><label for="sub_out">Sub out</label>
       <div><select id="sub_out" name="sub_out"><option value="lowpass">Low-pass (the Link's crossover)</option>
         <option value="full">Full range (the sub filters)</option><option value="off">Off</option></select>
@@ -428,7 +432,8 @@ async function loadStatus() {
   h += stat("Playing", d.playing ? esc(d.format) : "Idle");
   h += stat("Volume", d.muted ? "Muted" : d.volume + " %");
   if (caps.hw) {
-    h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : ""));
+    h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : "") +
+      (d.no_pcm ? ` <span style="color:var(--warn)">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
     h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS</span>`);
     h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }

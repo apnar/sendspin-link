@@ -47,6 +47,9 @@ public:
     void set_muted(bool) {}
     void set_bass(const BassConfig& c) { xover_.set(c); }   // any thread
     void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (dac_volume.h: what AOUT3 cannot give)
+    // The headphone / S/PDIF pair's samples (dac_volume.h digital_att): 0 as they are (bit-exact), n > 0 attenuated by
+    // n half dB with TPDF dither, -1 silent; changes glide over about 10 ms.  Any thread
+    void set_digital_att(int halfdb) { digital_att_.store(halfdb); }
     void close();
 
     // Since this object was made: periods the device ran dry before (underruns), and times it stopped taking audio
@@ -74,6 +77,7 @@ private:
     uint8_t channels_ = 0, bits_ = 0;
     size_t frame_bytes_ = 0;
     std::atomic<uint32_t> underruns_{0}, stalls_{0};
+    std::atomic<int> digital_att_{0};
 
     std::vector<uint8_t> ring_;
     size_t head_ = 0, tail_ = 0, fill_ = 0;

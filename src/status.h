@@ -9,6 +9,7 @@
 struct Status {
     bool connected = false, synced = false, playing = false, muted = false, signal = false, streaming = false;
     bool headphones = false;
+    bool no_pcm = false;         // a digital input selected that carries no linear PCM (muted)
     uint32_t rate = 0;
     uint8_t bits = 0, volume = 0;
     float level = -120;

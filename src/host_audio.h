@@ -52,6 +52,7 @@ public:
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
     void set_bass(const BassConfig&) {}
     void set_sub_trim(int) {}
+    void set_digital_att(int) {}
     uint32_t underruns() const { return 0; }
     uint32_t stalls() const { return 0; }
     void close() {
@@ -141,6 +142,9 @@ public:
     enum class InputMode { AUTO, RCA, OPTICAL, COAX };
     explicit HostHw(int) {}
     std::function<void(int)> on_sub_trim;
+    std::function<void(int)> on_digital_att;
+    void set_digital_out(bool) {}
+    bool digital_no_pcm() const { return false; }
     void route_init() {}
     void set_volume(uint8_t v, bool m) {
         if (v != volume_) LOGI("host", "output: volume %u", v);

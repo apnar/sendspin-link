@@ -98,6 +98,7 @@ void App::make_player() {
                             [out] { out->clear(); }};
     player_listener_.volume = [this](uint8_t v, bool m) { hw_.set_volume(v, m); };
     hw_.on_sub_trim = [out](int t) { out->set_sub_trim(t); };
+    hw_.on_digital_att = [out](int a) { out->set_digital_att(a); };
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
 
@@ -245,6 +246,7 @@ void App::apply_hw(const Settings& c) {
                        : c.input == "coax" ? Hw::InputMode::COAX : Hw::InputMode::AUTO);
     hw_.set_coax_first(c.auto_priority == "coax");
     hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
+    hw_.set_digital_out(c.digital_out == "variable");
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
     hw_.set_status_light(c.status_light);
@@ -280,6 +282,7 @@ void App::refresh_status() {
     }
     if (ON_LINK) s.input = cap_ ? Hw::name(hw_.input()) : "off";
     s.headphones = hw_.headphones();
+    s.no_pcm = hw_.digital_no_pcm();
     s.iface = net_.iface();
     s.wifi_signal = net_.wifi_signal();
     s.wifi_security = net_.wifi_security();

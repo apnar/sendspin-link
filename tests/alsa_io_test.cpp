@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -31,8 +32,10 @@ struct FakeState {
     std::atomic<int> opens{0}, prepares{0}, starts{0}, drops{0};
     std::atomic<long> delay{-1};
     uint32_t channels = 0, period = 0;
-    // playback: frames written whose AOUT2 left sample is not zero (real audio, not the period's silence)
+    // playback: frames written whose AOUT2 left sample is not zero (real audio, not the period's silence), and the
+    // last such sample
     std::atomic<uint64_t> audio_frames{0};
+    std::atomic<int32_t> last_aout2{0};
     // capture: frames given per transfer, and their sample value
     uint32_t chunk = 100;
     int16_t value = 1000;
@@ -76,7 +79,11 @@ public:
         }
         const auto* p = static_cast<const int32_t*>(buf);
         uint64_t audio = 0;
-        for (uint32_t f = 0; f < frames; f++) audio += p[f * s_->channels + 2] != 0;
+        for (uint32_t f = 0; f < frames; f++) {
+            const int32_t v = p[f * s_->channels + 2];
+            audio += v != 0;
+            if (v) s_->last_aout2 = v;
+        }
         s_->audio_frames += audio;
         return static_cast<long>(frames);
     }
@@ -207,6 +214,33 @@ void output_played_time() {
     o.close();
 }
 
+// The digital pair's attenuation: unity bit-exact, -6 dB about half, -1 silent (and the RCA pair untouched)
+void output_digital_att() {
+    auto s = std::make_shared<FakeState>();
+    Played p;
+    AlsaOutput o(300, p.fn(), fake(s));
+    CHECK(o.configure(48000, 2, 16), "configure");
+    feed(o, 4800);
+    CHECK(eventually([&] { return p.frames.load() == 4800; }), "played");
+    CHECK(s->last_aout2.load() == 1000 * 256, "unity: bit-exact (%d)", s->last_aout2.load());
+    o.set_digital_att(12);   // -6 dB
+    feed(o, 9600);
+    CHECK(eventually([&] { return p.frames.load() == 14400; }), "played");
+    const double want = 1000 * 256 * std::pow(10.0, -6.0 / 20.0);
+    CHECK(std::fabs(s->last_aout2.load() - want) <= 2, "-6 dB: %d, want %.0f", s->last_aout2.load(), want);
+    o.set_digital_att(0);
+    feed(o, 9600);
+    CHECK(eventually([&] { return p.frames.load() == 24000; }), "played");
+    CHECK(s->last_aout2.load() == 1000 * 256, "back to unity: bit-exact again (%d)", s->last_aout2.load());
+    o.set_digital_att(-1);
+    uint64_t before = s->audio_frames.load();
+    feed(o, 9600);
+    CHECK(eventually([&] { return p.frames.load() == 33600; }), "played");
+    CHECK(s->audio_frames.load() - before < 2400, "silent: only the glide's first frames carry audio (%llu)",
+          (unsigned long long)(s->audio_frames.load() - before));
+    o.close();
+}
+
 void output_bad_format() {
     auto s = std::make_shared<FakeState>();
     Played p;
@@ -259,6 +293,7 @@ int main() {
     output_lost_periods_reported();
     output_stall();
     output_played_time();
+    output_digital_att();
     output_bad_format();
     capture_periods();
     capture_stall();

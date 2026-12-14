@@ -112,7 +112,7 @@ std::string App::status_json() {
         .add("uptime", sl::net::uptime_s()).add("connected", st.connected).add("synced", st.synced)
         .add("playing", st.playing).add("format", fmt).add("volume", st.volume).add("muted", st.muted)
         .add("input", st.input).add("signal", st.signal).add("streaming", st.streaming).add("level", st.level, 1)
-        .add("headphones", st.headphones).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
+        .add("headphones", st.headphones).add("no_pcm", st.no_pcm).add("delay_ms", st.delay_ms).add("net_pending", net_.pending_s())
         .add("iface", st.iface).add("underruns", st.underruns).add("out_stalls", st.out_stalls)
         .add("overruns", st.overruns).add("in_stalls", st.in_stalls);
     clock_.json(j);
