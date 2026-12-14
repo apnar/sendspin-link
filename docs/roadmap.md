@@ -160,6 +160,34 @@ volume taper and limits, headphone detection.
 
 Batch with any of these: F7, F16, F22, F25.
 
+### Review of the review's work (2026-12-13)
+
+An independent review (Fable) of 1d030b9..e4a7304 before they were pushed. No critical findings; fit to push, but
+fix R1 and R2 (and decide R7, R8) before tagging a first release people update from. All **open**.
+
+| # | Sev. | Finding | Where |
+|---|---|---|---|
+| R1 | med | `boot` never syncs or re-checks a binary before putting it in place: after a power cut soon after an install, `sendspin-link.prev` can be empty, and a rollback then installs a 0-byte player and reports success. Sync after each copy, keep a sha256 from staging and verify it before every install, keep a fallback no path overwrites. | `link-update` |
+| R2 | med | Staging a second update during an unconfirmed trial overwrites the good `prev` (A good, B on trial, C staged and failing: back to B, which crash-loops). Keep `prev` while a trial runs. | `link-update` |
+| R3 | low | A `boot` re-run after an interrupted install copies the new binary over `prev`. `cmp` first. | `link-update` |
+| R4 | low | The trial counts every start (three reboots in the first minute roll back a good build); a garbage `trial` file aborts the script on every start. | `link-update`, `updater.cpp` |
+| R5 | low | The factory reset leaves `/etc/localtime`, though the docs say the time zone is reset. | `sendspin-link-run` |
+| R6 | nit | `link-update stage FILE` with a bare file name fails ("does not run here"). | `link-update` |
+| R7 | med | With no page password (the default), an upload runs any ARM binary as root and a factory reset drops Home Assistant's key, no button press, unlike forgetting the key. Gate upload, install, rollback, restore and factory reset the same way, or require a password. | `web_ui.cpp`, `app_web.cpp` |
+| R8 | med | The button confirmation takes any press within 30 s, can be re-armed without limit, and shows no light: someone on the LAN re-arming it turns the next play/pause into a forget. An LED pattern while armed, a distinct gesture, a re-arm limit. | `app.cpp` |
+| R9 | low | The release sha256 only catches corruption (no signature); TLS relies on `ssl_client` and the CA bundle, which `build-rootfs.sh` does not name; `wget \| cut \|\| fail` never fires (the length check catches it). | `link-update`, `build-rootfs.sh` |
+| R10 | nit | `GET /api/backup?secrets=1` needs no CSRF header (another site can trigger a download, not read it). | `web_ui.cpp` |
+| R11 | low | Switching optical/coax to volume-controlled with headphones plugged raises AOUT2 while ~40 ms of unattenuated audio is still queued: a short full-level burst. AOUT2 to 0, attenuation, then up. | `link_hw.cpp` |
+| R12 | low | A `prepare()` that keeps failing after an underrun, or a failing `poll()`, spins the SCHED_FIFO thread without sleeping; the output's stall warning is unthrottled. | `alsa_output.cpp`, `alsa_capture.cpp` |
+| R13 | low | `write()` checks `frame_bytes_` before its wait; `close()` can zero it during the wait (not reachable today). | `alsa_output.cpp` |
+| R14 | low | Fixed optical/coax is muted at volume 0; fixed RCA is not. | `dac_volume.h` |
+| R15 | low | An open Wi-Fi network is lost in a backup without passwords (its empty `WIFI_PSK` marker is dropped as a secret). | `backup.cpp` |
+| R16 | low | Restoring with the network onto a second Link copies the host name and any static address (duplicate names again). | `app_web.cpp` |
+| R17 | low | `git describe` without `--tags`: a lightweight-tag release fails the workflow's version check; `compare()` calls `v0.2.0-rc1` "ahead" of `v0.2.0`. | `CMakeLists.txt`, `updater.cpp` |
+| R18 | nit | Redirection order in `link-net` and `sendspin-link-run` (errors when eth0 is missing); cable moves under 3 s missed; `rotate_log` never truncates if `log.1` cannot be written; automatic input does not try the other digital input before RCA. | various |
+| R19 | note | Test gaps: the checksum compare and the R1-R4 states untested; the fake PCM never gives a partial transfer or a failing `prepare()`; no route-level tests of auth, the CSRF header, upload limits or the factory-reset confirm. The TSan job covers the unit tests, not the daemon (F22 "fixed" is generous); M1's rootfs fallback and signed artifacts do not exist yet. | tests, roadmap |
+
+
 ## Refactoring pass (plan of 2026-12-13)
 
 A step back once the feature set settled: code quality, duplicate code and the debt left by code borrowed
