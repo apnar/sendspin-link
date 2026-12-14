@@ -2,12 +2,12 @@
 # fetch.sh: everything the kernel build and the boot image need that is not in this repository, into kernel/dl,
 # checked; then the kernel source unpacked (linux-$KVER) and a static aarch64 kexec built (out/kexec).
 #
-#   - the kernel source from kernel.org, its sha256 from kernel.org's sha256sums.asc (fetched over HTTPS; the file's
-#     PGP signature is not checked)
+#   - the kernel source from kernel.org, checked against the sha256 pinned below (taken from kernel.org's
+#     sha256sums.asc when the version was added)
 #   - Alpine's aarch64 busybox-static and e2fsprogs with its libraries (the initramfs), through Alpine's own static
 #     apk, every package's signature checked against Alpine's keys (from the same pinned minirootfs that
 #     linux/build-rootfs.sh uses)
-#   - kexec-tools from kernel.org (sha256 checked as above), built static for aarch64
+#   - kexec-tools from kernel.org (its sha256 pinned below too), built static for aarch64
 # An x86_64 build host (Alpine's x86_64 apk.static; kexec-tools' --build).  The apk-tools-static version is pinned:
 # if Alpine replaces it, update the name here and in linux/build-rootfs.sh.
 #
@@ -17,23 +17,25 @@ cd "$(dirname "$0")"
 H=$PWD D=$H/dl O=$H/out
 KVER=$(sed -n 's/^KVER=//p' build.sh)
 KEXEC=kexec-tools-2.0.31
+# The sources' sha256, pinned here (checked against kernel.org's sha256sums.asc when they were added): a download
+# that does not match is refused, whatever the server says.  A new KVER (build.sh) needs its own line
+case "$KVER" in
+    6.18.67) KSHA=5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c ;;
+    *) echo "fetch.sh: no pinned sha256 for linux-$KVER: add it (from kernel.org's sha256sums.asc)" >&2; exit 1 ;;
+esac
+KEXEC_SHA=8a8f350ddc66e1c905a3ab525a7e9ba96c81e04e70ef69397b0155b67b922c31
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
 APK_STATIC=apk-tools-static-3.0.11-r0.apk
 mkdir -p "$D" "$O"
 
-sha_from() {   # sha_from URL-of-sha256sums FILE: checks dl/FILE against the list
-    curl -fsSL -o "$D/sums.$$" "$1"
-    grep " $2\$" "$D/sums.$$" | sed "s| $2\$| $D/$2|" | sha256sum -c - || { rm -f "$D/sums.$$"; exit 1; }
-    rm -f "$D/sums.$$"
-}
 
 # the kernel source
 if [ ! -d "$H/linux-$KVER" ]; then
     [ -f "$D/linux-$KVER.tar.xz" ] ||
         curl -fsSL -o "$D/linux-$KVER.tar.xz" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz"
-    sha_from https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc "linux-$KVER.tar.xz"
+    echo "$KSHA  $D/linux-$KVER.tar.xz" | sha256sum -c -
     tar -xJf "$D/linux-$KVER.tar.xz" -C "$H"
 fi
 
@@ -68,7 +70,7 @@ fetch_apk() {   # fetch_apk DIR PACKAGE...
 if [ ! -x "$O/kexec" ]; then
     [ -f "$D/$KEXEC.tar.xz" ] ||
         curl -fsSL -o "$D/$KEXEC.tar.xz" "https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/$KEXEC.tar.xz"
-    sha_from https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/sha256sums.asc "$KEXEC.tar.xz"
+    echo "$KEXEC_SHA  $D/$KEXEC.tar.xz" | sha256sum -c -
     rm -rf "${D:?}/${KEXEC:?}" && tar -xJf "$D/$KEXEC.tar.xz" -C "$D"
     (cd "$D/$KEXEC" &&
      ./configure --host=aarch64-linux-gnu --build=x86_64-linux-gnu --without-zlib --without-lzma --without-xen \

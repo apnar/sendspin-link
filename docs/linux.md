@@ -39,9 +39,13 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
 ```
 
 - Alpine's armv7 **minirootfs**, checked against its published SHA-256;
-- `dropbear`, `dropbear-scp`, `alsa-utils`, `wpa_supplicant`, `iw` and `wireless-regdb`, added by Alpine's own
-  static `apk` (itself checked against Alpine's signing key), every package signature-checked; package scripts are
-  skipped (they would run armv7 binaries on the build host; these packages need none);
+- `dropbear`, `dropbear-scp`, `alsa-utils`, `wpa_supplicant`, `iw`, `wireless-regdb`, `ssl_client` and
+  `ca-certificates-bundle` (HTTPS for the update check), added by Alpine's own static `apk` (itself checked against
+  Alpine's signing key), every package signature-checked; package scripts are skipped (they would run armv7
+  binaries on the build host; these packages need none). What was installed, name and version, goes to
+  `linux/out/packages.txt` and `/etc/sendspin-link/packages`, and is compared with `linux/packages.lock` (a
+  difference is shown; `LOCK=strict` fails on it, `LOCK=update` rewrites the lock). Alpine keeps only the latest
+  version of a package in a stable branch, so the lock records what a build had rather than forcing it;
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
   `link-net`, `link-alive`, `link-kexec-load` and the `reboot` wrapper;
 - the static sendspin-link (`build-link/sendspin-link.stripped`);

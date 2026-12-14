@@ -6,6 +6,11 @@
 #
 #   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 #
+# Package versions: every build writes what it installed to linux/out/packages.txt and /etc/sendspin-link/packages in
+# the root, and compares it with linux/packages.lock (the versions last released): a difference is printed (Alpine
+# keeps only the latest version of each package in a stable branch, so a build cannot always get the locked one).
+# LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
+#
 # SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
 # only way in is the USB gadget's console (ttyGS0) on the tether host.
 set -e
@@ -33,7 +38,17 @@ printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelin
 # --no-scripts: they would run armv7 binaries here; these packages need none
 # shellcheck disable=SC2086  # PACKAGES: a list
 "$D"/apk-static/sbin/apk.static --root "$R" --arch armv7 --keys-dir "$R"/etc/apk/keys --no-scripts --update-cache add $PACKAGES
+# what was installed, name-version a line, sorted
+awk '/^P:/{p=substr($0,3)} /^V:/{print p"-"substr($0,3)}' "$R"/lib/apk/db/installed | LC_ALL=C sort > "$O"/packages.txt
+if [ "${LOCK:-}" = update ]; then
+    cp "$O"/packages.txt "$H"/packages.lock
+    echo "linux/packages.lock written"
+elif [ -f "$H"/packages.lock ] && ! diff -u "$H"/packages.lock "$O"/packages.txt; then
+    echo "the packages differ from linux/packages.lock (above)" >&2
+    [ "${LOCK:-}" = strict ] && exit 1
+fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (sbin/reboot) instead of writing through them
+install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
 install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link

@@ -9,6 +9,19 @@ set(SENDSPIN_ENABLE_COLOR OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_ENABLE_VISUALIZER OFF CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_USE_CCACHE OFF CACHE BOOL "" FORCE)
+# sendspin-cpp's dependencies by commit, not by tag (a tag can move): declared before its own declarations, which
+# CMake then ignores (the first declaration of a name wins).  The commits the tags pointed to when pinned
+include(FetchContent)
+FetchContent_Declare(ArduinoJson GIT_REPOSITORY https://github.com/bblanchon/ArduinoJson.git
+                     GIT_TAG 32520135092970120a5ac165cf45f48e658c421d)          # v7.4.1
+FetchContent_Declare(micro_flac GIT_REPOSITORY https://github.com/esphome-libs/micro-flac.git
+                     GIT_TAG d0cadb9ded5779d2de8f957530c77845c42770bd)          # v0.3.1
+FetchContent_Declare(micro_opus GIT_REPOSITORY https://github.com/esphome-libs/micro-opus.git
+                     GIT_TAG 3e9ce44c56ab8007261d68c511f0162599542aa2)          # v0.3.5
+FetchContent_Declare(IXWebSocket GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
+                     GIT_TAG 3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7)          # v13.0.0
+FetchContent_Declare(noise_c GIT_REPOSITORY https://github.com/esphome-libs/noise-c.git
+                     GIT_TAG a1e08809a1b8f65cd91765ba7d68a6d00648ad61)          # v0.1.13
 add_subdirectory(sendspin-cpp)
 
 execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

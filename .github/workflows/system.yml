@@ -1,0 +1,64 @@
+# The rest of the system, built from scratch once a week (and by hand): the kernel (kernel/fetch.sh, kernel/build.sh)
+# and the Linux root (linux/build-rootfs.sh).  Catches what the player's CI cannot: a source that moved or vanished
+# (kernel.org, Alpine's CDN, the pinned apk-tools-static), a patch that no longer applies, and Alpine's package
+# versions drifting from linux/packages.lock (shown, not a failure: a stable branch keeps only the latest).  The boot
+# image is not made here: it needs the unit's own stock boot image (kernel/mkfull.sh).
+name: system
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-aarch64-linux-gnu flex bison bc libssl-dev xz-utils
+      - name: fetch (checked sources)
+        run: kernel/fetch.sh
+      - name: build
+        run: kernel/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kernel
+          path: |
+            kernel/out/arch/arm64/boot/Image.gz
+            kernel/out/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb
+            kernel/out/link-modules/
+            kernel/out/kexec
+
+  rootfs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive }
+      - name: zig 0.13.0
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" >> "$GITHUB_ENV"
+      - name: the player
+        run: |
+          cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-link -j"$(nproc)" --target sendspin-link
+      - name: the root (a throwaway SSH key; owners kept, so as root)
+        run: |
+          ssh-keygen -q -t ed25519 -N "" -f "$RUNNER_TEMP/key"
+          sudo env SSH_KEY="$RUNNER_TEMP/key.pub" sh linux/build-rootfs.sh 2>&1 | tee "$RUNNER_TEMP/rootfs.log"
+          {
+            echo '### Packages against linux/packages.lock'
+            echo '```'
+            diff -u linux/packages.lock linux/out/packages.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rootfs-packages
+          path: linux/out/packages.txt
