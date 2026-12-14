@@ -74,12 +74,20 @@ void App::load_settings() {
 void App::make_player() {
     PlayerRoleConfig pc;
     if (ON_LINK) {
-        // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  The sound card runs the
-        // codecs in single-speed mode (32-48 kHz: the CS8406's and CS8422's rates), so nothing above 48 kHz is
-        // offered; Music Assistant resamples hi-res sources
+        // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  88.2 and 96 kHz where the
+        // kernel's codec drivers run the DACs in double-speed mode (kernel patch 2002; the device says so), listed
+        // after 48 kHz: Music Assistant follows a track's own rate when the player lists it and otherwise takes the
+        // first, so a hi-res track plays at its rate and anything else as before
         for (uint32_t rate : {48000u, 44100u})
             for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, rate, bits});
         pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
+#ifdef SL_LINK_HW
+        if (const uint32_t top = pcm_max_rate("/dev/snd/pcmC0D0p"); top >= 96000) {
+            pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 96000, 24});
+            pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 88200, 24});
+            LOGI("output", "88.2 and 96 kHz offered (the device takes up to %u Hz)", top);
+        }
+#endif
     } else {
         pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 48000, 16});
 #ifdef SENDSPIN_ENABLE_OPUS

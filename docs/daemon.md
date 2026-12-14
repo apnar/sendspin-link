@@ -68,9 +68,10 @@ wins over them. The settings, the page and its API: [settings.md](settings.md).
 
 Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs and the CS8406:
 
-- **at the stream's own rate**: the player advertises FLAC at 48 and 44.1 kHz, 24 and 16 bit (and PCM 48 kHz/16):
-  the card runs the codecs in single-speed mode (32–48 kHz). Music Assistant sends the source's own format when it
-  can (a CD-quality library arrives as 44.1 kHz, and plays at 44.1 kHz) and resamples hi-res sources to 48 kHz;
+- **at the stream's own rate**: the player advertises FLAC at 48 and 44.1 kHz, 24 and 16 bit (and PCM 48 kHz/16),
+  and, where the kernel's codec driver takes them (the device's hw_params refined at start: kernel patch 2002),
+  FLAC 96 and 88.2 kHz/24 after those. Music Assistant sends a track at its own rate when the player lists it (a
+  CD-quality library arrives as 44.1 kHz, a 96 kHz master as 96 kHz) and otherwise at the first, 48 kHz;
 - 16, 24 (packed) or 32-bit in, S24_LE out: the stereo pair to the RCA outputs and to the headphones and S/PDIF,
   and the sub out (AOUT3's left channel) from the bass management in `crossover.h`: L+R through a 4th-order
   Linkwitz-Riley low-pass (two cascaded Butterworth biquads, double precision), its level and polarity, and the

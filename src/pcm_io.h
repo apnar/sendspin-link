@@ -42,6 +42,9 @@ using PcmFactory = std::function<std::unique_ptr<PcmIo>()>;
 
 // The kernel's PCM at path, e.g. /dev/snd/pcmC0D0p; tag names it in the log
 std::unique_ptr<PcmIo> kernel_pcm(std::string path, std::string tag);
+// The highest rate the PCM at path takes (its hw_params refined with nothing pinned), 0 when it cannot be opened:
+// the kernel's codec drivers say whether 88.2/96 kHz playback is there
+uint32_t pcm_max_rate(const std::string& path);
 
 // Audio threads: SCHED_FIFO at prio (logged once per thread on failure, e.g. on a PC without the right)
 void set_realtime(const char* tag, int prio);

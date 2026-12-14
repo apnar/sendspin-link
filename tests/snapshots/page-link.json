@@ -37,13 +37,6 @@
   },
   "peak": "number",
   "playing": "bool",
-  "press_done": {
-   "id": "number",
-   "result": {
-    "errors": "string",
-    "ok": "bool"
-   }
-  },
   "setup_ap": "bool",
   "signal": "bool",
   "soc_temp": "number",

@@ -30,11 +30,13 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | 0003 | `u_serial`: a larger console buffer for the USB gadget console |
 | 1001, 1002 | from [pinna](https://github.com/elsbrock/pinna): every MT8516 clock reachable, the AFE node and infracfg resets in the dtsi |
 | 2001 | the codecs: CS42526 (DACs, ADC), CS8422 (S/PDIF receiver and sample rate converter), CS8406 (S/PDIF transmitter), from Amazon's GPL source for the Link |
+| 2002 | 88.2 and 96 kHz playback: the CS42526 in double-speed mode (FUNC_MODE CODEC_FMX) with its master clock range (CLK_CTL OMCK FREQX) set from the rate, the CS8406's rates widened |
 | 3001 | the MT8516 audio front end (lidar-mainline via pinna) with the Link's TDM output on the HDMI memory interface, and the Link's sound card |
 | 4001 | the AW9120 LED driver, with the sysfs interface of Amazon's (`echoux`, `brightness`) and the bootloader's colour calibration |
 | 5001, 5002 | MediaTek's gen4 MT7668 Wi-Fi driver as [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) ported it, built here (from pinna) |
 | 5003 | `clk-mt8167`: the infracfg reset controller (the SDIO host's probe waited for it forever) |
 | 5004 | the Wi-Fi driver's WPA3 (SAE) path, switched on and ported to 6.18 |
+| 5005 | the Wi-Fi driver: no warning for each action frame a neighbour sends while in AP mode (about 15 a second; the setup access point) |
 | 6001 | the RT5738 CPU regulator as an RT5739 (from pinna) |
 | 6002 | thermal: MT8516/MT8167 data for `auxadc_thermal` |
 | 7001 | Bluetooth core: a quirk, `HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS`, for an LE controller that lists none of its LE commands (taken to have the LE 4.0 set, so the LE events are enabled) |
@@ -86,7 +88,11 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
   stream comes at another rate or slot width; the card mutes the CS42526 around that change. The line-in's sample
   rate converter re-locks then: a rate-family change costs the line-in about 60 ms (to 44.1 kHz) or 0.4 s (to
   48 kHz).
-- The card runs the codecs in single-speed mode: 32–48 kHz.
+- Rates: 32–48 kHz with the CS42526 in single-speed mode, 88.2/96 kHz in double-speed mode (2002); the master
+  clock is 256 fs throughout (24.576 MHz at 96 kHz). The ADC is clocked from the same codec port (FUNC_MODE
+  ADC_SP_SELX 00 on this board), so it follows: in double speed at 96 kHz, and the CS8422's rate converter still
+  gives the line-in capture its 48 kHz (checked: the radio on the RCA input unchanged during 96 kHz playback). The
+  mode stays with the clocks, which keep the last stream's rate until the next one.
 - The CS42526's serial audio interface must stay clock master for the ADC data to come out.
 - The AFE stops all its DMA at probe and at shutdown: kexec does not, and a capture running into the jump writes
   into the new kernel's memory.

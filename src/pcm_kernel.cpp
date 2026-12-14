@@ -130,6 +130,16 @@ private:
 
 }  // namespace
 
+uint32_t pcm_max_rate(const std::string& path) {
+    const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    snd_pcm_hw_params hw;
+    hw_init(hw);
+    uint32_t r = ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) == 0 ? ival(hw, SNDRV_PCM_HW_PARAM_RATE)->max : 0;
+    ::close(fd);
+    return r;
+}
+
 std::unique_ptr<PcmIo> kernel_pcm(std::string path, std::string tag) {
     return std::make_unique<KernelPcm>(std::move(path), std::move(tag));
 }
