@@ -35,10 +35,12 @@ struct Player : sendspin::PlayerRoleListener {
     std::atomic<bool> muted{false};
     std::atomic<bool> shown{false};                 // a change to show on the LEDs (main loop)
     std::atomic<bool> reopen{false};                // the output was used meanwhile (a test tone): configure it again
+    std::function<bool()> take_output;              // the local monitor gives the output up (true: it had it)
     int64_t retry_ms = 0;                           // a failed open of this format is tried again from then
 
     size_t on_audio_output(std::span<const uint8_t> pcm, const sendspin::AudioFormat& format, uint32_t timeout_ms) override {
         if (reopen.exchange(false)) open = false;
+        if (take_output && take_output()) open = false;
         if (!open || format != fmt) {
             // the same format that just failed: dropped until it is time to try again (not reopened, and logged,
             // with every chunk)

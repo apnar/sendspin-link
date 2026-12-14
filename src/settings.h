@@ -23,6 +23,7 @@ struct Settings {
     bool line_in = true;                   // the source role at all                            (restart)
     std::string line_in_bits = "24";       // 24 | 16: the line-in's samples to Music Assistant (restart)
     int line_in_gain = 8;                  // the ADC's gain on the RCA input, -15..15 dB (Amazon's: +8)
+    std::string monitor = "off";           // off | no_server | idle: the input played on this Link directly
     int signal_threshold = -50;            // dBFS: above it the input has a signal
     int signal_hold = 3;                   // s below the threshold before the signal counts as gone
     std::string line_out = "variable";     // the RCA outputs: variable (the player's volume) | fixed

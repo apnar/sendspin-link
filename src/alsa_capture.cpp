@@ -170,12 +170,16 @@ void AlsaCapture::on_period(const uint8_t* raw, int64_t capture_us) {
     if (!present_.load(std::memory_order_relaxed) && above_ms_ >= PRESENT_HOLD_MS) present_.store(true);
     if (present_.load(std::memory_order_relaxed) && below_ms_ >= absent_hold_ms_.load(std::memory_order_relaxed)) present_.store(false);
 
-    if (!streaming_.load(std::memory_order_relaxed) || !sink_) return;
-    if (bits_ == 16) {
-        sink_(raw, n * 2, capture_us);
-        return;
+    const bool to_source = streaming_.load(std::memory_order_relaxed) && sink_;
+    if (!to_source && !monitor_) return;
+    const uint8_t* out = raw;
+    size_t len = n * 2;
+    if (bits_ == 24) {
+        packed_.resize(n * 3);
+        for (size_t i = 0; i < n; i++) std::memcpy(packed_.data() + i * 3, raw + i * 4, 3);   // (little-endian: the low three)
+        out = packed_.data();
+        len = packed_.size();
     }
-    packed_.resize(n * 3);
-    for (size_t i = 0; i < n; i++) std::memcpy(packed_.data() + i * 3, raw + i * 4, 3);   // (little-endian: the low three)
-    sink_(packed_.data(), packed_.size(), capture_us);
+    if (to_source) sink_(out, len, capture_us);
+    if (monitor_) monitor_(out, len, capture_us);
 }

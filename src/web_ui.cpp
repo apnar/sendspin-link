@@ -118,6 +118,15 @@ bool WebUi::start() {
     return true;
 }
 
+// recv with a deadline for the whole request: a client trickling a byte every few seconds is cut off too
+static ssize_t recv_by(int fd, char* buf, size_t n, std::chrono::steady_clock::time_point deadline) {
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    if (left <= 0) return -1;
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, static_cast<int>(left)) <= 0) return -1;
+    return ::recv(fd, buf, n, MSG_DONTWAIT);
+}
+
 void WebUi::run() {
     while (run_.load()) {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
@@ -133,18 +142,21 @@ void WebUi::run() {
             LOGW("web", "a request failed: %s", e.what());
             respond(fd, 500, "text/plain", "internal error\n");
         }
+        // a request refused before its body was read (405, 413, 401 during an upload): closing with that body unread
+        // sends a reset, which can destroy the answer before the client reads it.  The answer is sent, our side
+        // shut, and what is left read and dropped (64 kB, 200 ms at most) before the close
+        ::shutdown(fd, SHUT_WR);
+        char sink[4096];
+        const auto drain_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+        for (size_t got = 0; got < 65536;) {
+            ssize_t r = recv_by(fd, sink, sizeof sink, drain_end);
+            if (r <= 0) break;
+            got += static_cast<size_t>(r);
+        }
         ::close(fd);
     }
 }
 
-// recv with a deadline for the whole request: a client trickling a byte every few seconds is cut off too
-static ssize_t recv_by(int fd, char* buf, size_t n, std::chrono::steady_clock::time_point deadline) {
-    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-    if (left <= 0) return -1;
-    pollfd p{fd, POLLIN, 0};
-    if (poll(&p, 1, static_cast<int>(left)) <= 0) return -1;
-    return ::recv(fd, buf, n, MSG_DONTWAIT);
-}
 
 // The Host header names this device: an IPv4 or bracketed IPv6 literal, localhost, or one of the host names (also
 // with .local); a trailing dot and the port ignored.  None at all (HTTP/1.0 tools) is accepted.

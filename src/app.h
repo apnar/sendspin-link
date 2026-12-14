@@ -160,6 +160,14 @@ private:
     void tone_run();
     void tone_join();
     std::atomic<bool> tone_on_{false}, tone_abort_{false};
+
+    // The local monitor (app.cpp): the input straight to this Link's outputs, low latency, while the setting allows
+    // and no stream from Music Assistant plays here.  mon_on_ under mon_mu_; mon_flag_ its quick read
+    void monitor_tick();
+    std::mutex mon_mu_;
+    bool mon_on_ = false;
+    std::atomic<bool> mon_flag_{false};
+    int64_t mon_idle_since_ms_ = -1;
     std::thread tone_thread_;
 
     ClockSync clock_{ON_LINK};

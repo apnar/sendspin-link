@@ -37,6 +37,9 @@ public:
     AlsaCapture& operator=(const AlsaCapture&) = delete;
 
     void set_bits(int bits) { bits_ = bits == 24 ? 24 : 16; }   // before start()
+    // Every period as the source would get it (16-bit, or 24-bit in three bytes), streaming or not: the local monitor
+    // (app.cpp).  Before start(); called on the capture thread, so it must not block
+    void set_monitor(SinkFn fn) { monitor_ = std::move(fn); }
     int bits() const { return bits_; }
     bool start();
     void stop();
@@ -77,7 +80,7 @@ private:
     static constexpr uint32_t PRESENT_HOLD_MS = 100;       // above the threshold this long: present
 
     int device_;
-    SinkFn sink_;
+    SinkFn sink_, monitor_;
     PcmFactory make_pcm_;
     ClockFn now_;
     int bits_ = 16;

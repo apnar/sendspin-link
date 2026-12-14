@@ -114,6 +114,8 @@ public:
     uint32_t overruns() const { return 0; }
     uint32_t stalls() const { return 0; }
     void set_bits(int bits) { bits_ = bits == 24 ? 24 : 16; }
+    int bits() const { return bits_; }
+    void set_monitor(SinkFn) {}
     float peak_dbfs() const { return silent_ ? -120.0f : -20.0f; }
     bool clipping() const { return false; }
     uint32_t clips() const { return 0; }

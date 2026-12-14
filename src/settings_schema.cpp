@@ -26,6 +26,10 @@ std::vector<SettingDef> make() {
     add({.key = "line_in_gain", .type = D::INT, .num = &S::line_in_gain, .lo = -15, .hi = 15, .range = "-15 to +15 dB",
          .ha = {.key = HK_LINE_IN_GAIN, .object_id = "rca_input_gain", .name = "RCA input gain", .icon = "mdi:knob",
                 .unit = "dB", .mode = 1, .hw = true}});
+    add({.key = "monitor", .type = D::CHOICE, .str = &S::monitor,
+         .choices = {{"off", "Off"}, {"no_server", "While Music Assistant is away"}, {"idle", "Whenever nothing else plays"}},
+         .ha = {.key = HK_MONITOR, .object_id = "play_input_here", .name = "Play the input here", .icon = "mdi:speaker-play",
+                .hw = true}});
     add({.key = "signal_threshold", .type = D::INT, .num = &S::signal_threshold, .lo = -90, .hi = -10,
          .range = "-90 to -10 dBFS",
          .ha = {.key = HK_THRESHOLD, .object_id = "signal_threshold", .name = "Signal threshold", .icon = "mdi:waveform",

@@ -36,6 +36,11 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   linear PCM (its source off, or sending Dolby/DTS, which would be noise) is muted after 2 s, and the status says
   so; in automatic mode, after 5 s of it, the RCA jacks are used until the receiver hears PCM there again. The RCA
   input is line level: a turntable needs a phono preamp (or one built into it) before it.
+- **Play the input here** (the local monitor): the Link plays its own input straight to its outputs, about 60 ms
+  behind, as a preamp would, while the input has signal: only while no Music Assistant is connected (the network or
+  the server down), or whenever nothing else plays here (after 5 s of signal, so that Music Assistant starting the
+  input on the house comes first). A stream from Music Assistant takes the outputs over at once; the line-in still
+  streams to Music Assistant meanwhile.
 - **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
   volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
   always follow the volume and are silent while nothing is plugged in. **Optical and coax** carry the stream as it is
@@ -166,6 +171,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `line_in` | `on` | `on`, `off` |
 | `line_in_bits` | `24` | `24`, `16` (the line-in's samples to Music Assistant, FLAC either way; restarts the player) |
 | `line_in_gain` | `8` | -15 to 15 (dB: the ADC's gain on the RCA input; +8 is Amazon's) |
+| `monitor` | `off` | `off`, `no_server` (the input plays on this Link while no Music Assistant is connected), `idle` (whenever nothing else plays here, after 5 s of signal) |
 | `signal_threshold` | `-50` | -90 to -10 (dBFS) |
 | `signal_hold` | `3` | 1 to 600 (seconds) |
 | `line_out` | `variable` | `variable`, `fixed` |

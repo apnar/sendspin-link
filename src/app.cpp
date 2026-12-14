@@ -91,7 +91,7 @@ void App::make_player() {
     PlayerRole* player = player_;
     // (a test tone's frames are not the stream's: not reported)
     auto played = [this, player](uint32_t frames, int64_t finish_us) {
-        if (!tone_on_.load()) player->notify_audio_played(frames, finish_us);
+        if (!tone_on_.load() && !mon_flag_.load()) player->notify_audio_played(frames, finish_us);
     };
 
     // The audio threads run SCHED_FIFO (pcm_kernel.cpp); with the daemon's pages locked as they are touched, a
@@ -125,6 +125,22 @@ void App::make_player() {
                                                  source->write_audio(pcm, len, t);
                                              });
         cap_->set_bits(sc.bit_depth);
+        // the local monitor: each period to the output while it has it (never waiting: what does not fit is dropped)
+        cap_->set_monitor([this](const uint8_t* d, size_t n, int64_t) {
+            if (!mon_flag_.load(std::memory_order_relaxed)) return;
+            std::lock_guard<std::mutex> l(mon_mu_);
+            if (mon_on_) out_->write(d, n, 0);
+        });
+        // a stream from Music Assistant takes the output back before it configures it
+        player_listener_.take_output = [this] {
+            if (!mon_flag_.load()) return false;
+            std::lock_guard<std::mutex> l(mon_mu_);
+            if (!mon_on_) return false;
+            mon_on_ = false;
+            mon_flag_.store(false);
+            LOGI("monitor", "a stream from Music Assistant: the input off this Link's outputs");
+            return true;
+        };
         source_listener_.cap = cap_.get();
         source_->set_listener(&source_listener_);
     }
@@ -441,6 +457,7 @@ void App::controls() {
         }
     }
     page_controls();
+    monitor_tick();
     hw_.leds_muted(player_listener_.muted.load());
     network_light();
     press_tick();
@@ -530,6 +547,7 @@ void App::page_controls() {
 std::string App::test_tone() {
     if (!ON_LINK) return sl::json_fail("no outputs on this build");
     if (tone_on_.load()) return sl::json_fail("a test tone is playing");
+    if (mon_flag_.load()) return sl::json_fail("the input plays here (Play the input here): stop it first");
     if (player_listener_.playing() || group_playing()) return sl::json_fail("something is playing: stop it first");
     if (player_listener_.muted.load()) return sl::json_fail("the player is muted: unmute it first");
     if (player_listener_.vol.load() == 0) return sl::json_fail("the volume is 0: turn it up first");
@@ -584,6 +602,39 @@ void App::tone_run() {
 void App::tone_join() {
     tone_abort_.store(true);
     if (tone_thread_.joinable()) tone_thread_.join();
+}
+
+// The local monitor: on when the setting allows (no_server: while no Music Assistant is connected; idle: whenever
+// nothing plays here, after 5 s of signal so Music Assistant's own autostart comes first) and the input has signal;
+// off when that ends (the output closed, the player configures it again) or a stream takes the output
+void App::monitor_tick() {
+    if (!cap_) return;
+    std::string mode;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        mode = cfg_.monitor;
+    }
+    const int64_t now = mono_ms();
+    const bool quiet = cap_->signal_present() && !tone_on_.load() && !player_listener_.playing();
+    if (!quiet) mon_idle_since_ms_ = -1;
+    else if (mon_idle_since_ms_ < 0) mon_idle_since_ms_ = now;
+    bool want = quiet && mode != "off";
+    if (mode == "no_server") want = want && !client_->is_connected();
+    if (mode == "idle") want = want && now - mon_idle_since_ms_ >= 5000;
+    std::lock_guard<std::mutex> l(mon_mu_);
+    if (want && !mon_on_) {
+        if (out_->configure(AlsaCapture::RATE, AlsaCapture::CHANNELS, static_cast<uint8_t>(cap_->bits()))) {
+            mon_on_ = true;
+            mon_flag_.store(true);
+            LOGI("monitor", "the input plays here (%s)", mode == "no_server" ? "no Music Assistant" : "nothing else plays");
+        }
+    } else if (!want && mon_on_) {
+        mon_on_ = false;
+        mon_flag_.store(false);
+        out_->close();
+        player_listener_.reopen.store(true);
+        LOGI("monitor", "the input no longer plays here");
+    }
 }
 
 // No network address for 5 s: the ring's tick-tock (led_frames.h), once a second looked at

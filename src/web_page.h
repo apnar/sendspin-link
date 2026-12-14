@@ -126,6 +126,11 @@ a { color:var(--accent); }
       <div class="help">The ADC's gain on the RCA jacks (+8 dB is Amazon's). Lower it when the status shows the line-in
       clipping; raise it for a quiet source. The digital inputs are as they arrive. The RCA input is line level: a
       turntable needs a phono preamp.</div></div></div>
+    <div class="row"><label for="monitor">Play the input here</label>
+      <div><select id="monitor" name="monitor"><option value="off">Off</option><option value="no_server">While Music Assistant is away</option><option value="idle">Whenever nothing else plays</option></select>
+      <div class="help">The Link plays its own input on its outputs directly, with little delay (a preamp), while the
+      input has signal: only while no Music Assistant is connected, or whenever nothing else plays here (after 5 s, so
+      Music Assistant's own start of the input comes first). A stream from Music Assistant takes over at once.</div></div></div>
     <div class="row"><label for="line_in_bits">Samples to Music Assistant</label>
       <div><select id="line_in_bits" name="line_in_bits"><option value="24">24-bit</option><option value="16">16-bit</option></select>
       <div class="help">24-bit keeps the converter's full resolution (FLAC either way). Saving restarts the player.</div></div></div>
