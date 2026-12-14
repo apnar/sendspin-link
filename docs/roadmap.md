@@ -56,10 +56,10 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | Recovery gesture (long button hold) | Reset network to Ethernet DHCP and clear the web password without SSH. | small | built: 10 s hold → `link-net reset` (DHCP, automatic) + password cleared; checked on the Link 2026-12-11 |
 | Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | open |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | open |
-| Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | open |
+| Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | partly: mute silences every output 5087348; LED states open |
 | Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | partly: underrun/overrun counts 7dade94 |
 | 24-bit line-in capture | Source fixed at 16-bit/48 kHz. | small | open |
-| Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | open |
+| Non-PCM / unlocked S/PDIF input | A TV sending Dolby could be streamed to the house as noise. | medium | done 5087348 (review M5); check with a real signal |
 | 88.2/96 kHz output | Codecs can do it; card is single-speed. | medium–large | open |
 | Low-latency local monitor | Line-in reaches the Link's outputs only through MA, with buffer latency. | medium | open |
 | Pause while the line-in plays | Hand test 2026-12-13: while Music Assistant plays the Link's own line-in source back on the Link, the button's "pause" (and Home Assistant's) is refused by Music Assistant: the source has no queue. The button could stop instead, or mute, in that case. | small | open |
@@ -104,7 +104,7 @@ reset). All items **open** unless marked.
 | F4 | low | A failed output open is retried and logged on every chunk. | `src/player_glue.h` | fixed 7dade94 |
 | F5 | low | `frame_bytes_`, `rate_`, `period_` read across threads without the lock. | `alsa_output.cpp` | fixed 7dade94 |
 | F6 | low | The main loop forks and waits for `link-net status` every 5 s on Wi-Fi; knob and LEDs stall meanwhile (audio does not). | `src/net_control.cpp` | open |
-| F7 | low-med | The daemon log on userdata is rotated only at daemon start, so it grows unbounded in a long run. | `sendspin-link-run` | open |
+| F7 | low-med | The daemon log on userdata is rotated only at daemon start, so it grows unbounded in a long run. | `sendspin-link-run` | fixed 8e5a7de |
 | F8 | low | `startup_volume` is applied on every daemon start, including restarts the daemon triggers itself. | `src/app.cpp` | open |
 | F9 | low | `fork()` in a multithreaded process, then allocation in the child. | process runner | open |
 | F10 | low-med | Everything runs as root in one process; no privilege drop for the parsers. | whole daemon | open |
@@ -113,7 +113,7 @@ reset). All items **open** unless marked.
 | F13 | low-med | The DHCP lease is not renewed when the Ethernet carrier returns; the old address stays until T1. | `link-net` | fixed 3b5ca10 |
 | F14 | low | Fire OS's system partition is mounted `ro` without `noload`; a journal replay would write to it. Unverified whether it has a journal. | `link-net` firmware copy | check |
 | F15 | low | Wi-Fi power save and roaming left at driver defaults. Unverified impact. | `link-net` | check |
-| F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | open (partly #17) |
+| F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | fixed 8e5a7de (banner; a button press to forget the key without a password) |
 | F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | open |
 | F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | fixed 145523c |
 | F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | open |
@@ -122,7 +122,7 @@ reset). All items **open** unless marked.
 | F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | fixed 7dade94 |
 | F23 | low | Tests: Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
 | F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | partly 145523c: a release workflow builds tagged binaries; no tag yet, packages unpinned, kernel/rootfs not in CI |
-| F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | open |
+| F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | fixed 7dade94, 8e5a7de |
 
 ### Missing or weak features
 
@@ -131,9 +131,9 @@ reset). All items **open** unless marked.
 | M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | stage one done 145523c (the player: release or upload, trial, rollback; release workflow); the A/B root and the kernel open |
 | M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | done 145523c |
 | M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | done 3b5ca10 (page button; the 10 s hold stays the way back to the page) |
-| M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | open |
-| M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | open |
-| M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | open |
+| M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | done 5087348 (mute everywhere; volume-controlled optical/coax as a setting) |
+| M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | done 5087348; check: a real digital signal (loopback) not yet tried |
+| M6 | Signal-aware auto input | med | medium | With M5, fall back to RCA when the digital input has no valid stream for N seconds. | done 5087348; check: the fallback and its return with a real signal |
 | M7 | Input gain and clip indication | med | small | A setting for "CS42526 ADC Gain" (fixed at 23 today), a peak meter on the page, a clipping binary sensor. Pair with 24-bit capture. | open |
 | M8 | Observability (already should-have) | med | small | Add playing/format, mute, a reboot button, last-restart reason, sync delay, xrun counters; a diagnostics download (log, link-net log, dmesg tail, status JSON). | open |
 | M9 | Volume, mute and input on the page | low-med | small | Through the existing listener paths. | open |
