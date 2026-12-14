@@ -4,11 +4,13 @@
 
 #include <cstdlib>
 
-static void check_answer(const std::vector<uint8_t>& p) {
+static void check_answer(const std::vector<uint8_t>& p, bool from_mdns_port) {
     if (p.empty()) return;
     if (p.size() < 12 || p.size() > 9000) std::abort();
-    // header: a response with no questions, answer and additional counts within the packet
-    if (!(p[2] & 0x80) || (p[4] | p[5])) std::abort();
+    // header: a response; questions only in a legacy (not port 5353) unicast reply, at most the 32 read
+    if (!(p[2] & 0x80)) std::abort();
+    const unsigned qd = static_cast<unsigned>(p[4] << 8 | p[5]);
+    if (from_mdns_port ? qd != 0 : qd > 32) std::abort();
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
@@ -20,6 +22,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         return r;
     }();
     bool unicast = false;
-    check_answer(m->reply(data + 1, size - 1, data[0] & 1, &unicast));
+    check_answer(m->reply(data + 1, size - 1, data[0] & 1, &unicast), data[0] & 1);
     return 0;
 }

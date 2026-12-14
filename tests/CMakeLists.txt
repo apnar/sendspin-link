@@ -23,6 +23,8 @@ sl_test(settings_page_test settings_page_test.cpp ${CMAKE_SOURCE_DIR}/src/settin
 sl_test(led_frames_test led_frames_test.cpp ${CMAKE_SOURCE_DIR}/src/led_frames.cpp)
 sl_test(wpa_psk_test wpa_psk_test.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
 sl_test(text_test text_test.cpp)
+# The mDNS responder's answers to crafted queries (no socket)
+sl_test(mdns_test mdns_test.cpp ${CMAKE_SOURCE_DIR}/src/mdns_responder.cpp)
 # The output and the capture against a fake PCM device (their glitch handling and timing)
 sl_test(alsa_io_test alsa_io_test.cpp ${CMAKE_SOURCE_DIR}/src/alsa_output.cpp ${CMAKE_SOURCE_DIR}/src/alsa_capture.cpp ${CMAKE_SOURCE_DIR}/src/pcm_kernel.cpp)
 # The settings backup and restore's parsing, and the updater's version comparison

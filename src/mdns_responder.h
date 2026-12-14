@@ -53,11 +53,12 @@ public:
     std::string conflict() const;
 
 private:
-    enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM };
+    enum Kind { K_PTR, K_SRV, K_TXT, K_A, K_ENUM, K_NSEC };   // K_NSEC: the host has an A and no AAAA
     struct Rec { Kind kind; int svc; bool operator==(const Rec& o) const { return kind == o.kind && svc == o.svc; } };
     void run();
+    // question: the query's question section as it came (a legacy unicast reply repeats it, RFC 6762 6.7)
     std::vector<uint8_t> packet(const std::vector<Rec>& answers, const std::vector<Rec>& additional, uint32_t ttl,
-                                uint16_t id = 0);
+                                uint16_t id = 0, const std::vector<uint8_t>& question = {}, uint16_t qdcount = 0);
     void send(const std::vector<uint8_t>& p, const void* to, unsigned tolen);
     void announce(uint32_t ttl);
     void check_conflict(const uint8_t* buf, size_t n, const std::string& host);   // under mu_
@@ -70,6 +71,7 @@ private:
     int withdrawn_ = -1;            // run thread only: the service not announced nor answered for, -1 for none
     uint32_t addr_ = 0;             // our IPv4 (network order), 0 while none
     unsigned ifindex_ = 0;          // the interface it is on
+    long carrier_changes_ = -1;     // its count of carrier changes: a cable moved with the address kept re-announces
     int fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};

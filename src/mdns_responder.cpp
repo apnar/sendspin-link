@@ -1,6 +1,7 @@
 // sendspin-link: a minimal mDNS responder (mdns_responder.h)
 #include "mdns_responder.h"
 #include "util/clock.h"
+#include "util/fs.h"
 #include "util/log.h"
 #include "util/netinfo.h"
 #include "util/text.h"
@@ -20,7 +21,7 @@
 
 namespace {
 
-constexpr uint16_t T_A = 1, T_PTR = 12, T_TXT = 16, T_SRV = 33, T_ANY = 255;
+constexpr uint16_t T_A = 1, T_PTR = 12, T_TXT = 16, T_AAAA = 28, T_SRV = 33, T_NSEC = 47, T_ANY = 255;
 constexpr uint32_t TTL = 120;
 const char* const ENUM = "_services._dns-sd._udp.local";
 
@@ -137,15 +138,17 @@ bool MdnsResponder::start() {
 
 // services_ under mu_ (the caller holds it)
 std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, const std::vector<Rec>& additional,
-                                           uint32_t ttl, uint16_t id) {
+                                           uint32_t ttl, uint16_t id, const std::vector<uint8_t>& question,
+                                           uint16_t qdcount) {
     std::vector<uint8_t> b;
     const std::string host = host_ + ".local";
     put16(b, id);
     put16(b, 0x8400);                       // response, authoritative
-    put16(b, 0);
+    put16(b, question.empty() ? 0 : qdcount);
     put16(b, static_cast<uint16_t>(answers.size()));
     put16(b, 0);
     put16(b, static_cast<uint16_t>(additional.size()));
+    b.insert(b.end(), question.begin(), question.end());   // (at offset 12 as in the query: its pointers still hold)
     auto rec = [&](const Rec& r) {
         const Service* sv = r.svc >= 0 && r.svc < static_cast<int>(services_.size()) ? &services_[r.svc] : nullptr;
         std::string type = sv ? sv->type + ".local" : "";
@@ -180,6 +183,15 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
                 put_name(b, host); put16(b, T_A); put16(b, 0x8001); put32(b, ttl);
                 put16(b, 4); { const uint8_t* a = reinterpret_cast<const uint8_t*>(&addr_); b.insert(b.end(), a, a + 4); }
                 break;
+            case K_NSEC: {   // RFC 6762 6.1: the host's only record is an A (bitmap window 0: type 1)
+                put_name(b, host); put16(b, T_NSEC); put16(b, 0x8001); put32(b, ttl);
+                std::vector<uint8_t> d;
+                put_name(d, host);
+                d.push_back(0); d.push_back(1); d.push_back(0x40);
+                put16(b, static_cast<uint16_t>(d.size()));
+                b.insert(b.end(), d.begin(), d.end());
+                break;
+            }
         }
     };
     for (auto& r : answers) rec(r);
@@ -221,10 +233,32 @@ void MdnsResponder::run() {
             uint32_t a = sl::net::lan_ipv4(&ifindex);
             // a new address, or the same one on another interface (a static address moved from Ethernet to Wi-Fi:
             // the group joined and the multicast interface set again, or the announcements go out of the old one)
+            // the same address after the cable was out (the kernel's count of carrier changes moved): announced
+            // again, a browser that saw the link go may have dropped us
+            if (a && a == addr_ && ifindex == ifindex_) {
+                char ifn[IF_NAMESIZE] = "";
+                if (if_indextoname(ifindex, ifn)) {
+                    const long cc = sl::fs::read_long(std::string("/sys/class/net/") + ifn + "/carrier_changes", -1);
+                    if (carrier_changes_ >= 0 && cc >= 0 && cc != carrier_changes_) {
+                        LOGI("mdns", "%s's link came and went: announced again", ifn);
+                        announces_left = 2;
+                        next_announce = now;
+                    }
+                    carrier_changes_ = cc;
+                }
+            }
             if (a != addr_ || (a && ifindex != ifindex_)) {
                 if (addr_ == 0 || a != 0) {
+                    if (addr_ && ifindex_ && ifindex != ifindex_) {   // the old interface's group left
+                        ip_mreqn old{};
+                        old.imr_multiaddr.s_addr = inet_addr("224.0.0.251");
+                        old.imr_address.s_addr = addr_;
+                        old.imr_ifindex = static_cast<int>(ifindex_);
+                        setsockopt(fd_, IPPROTO_IP, IP_DROP_MEMBERSHIP, &old, sizeof old);
+                    }
                     addr_ = a;
                     ifindex_ = ifindex;
+                    carrier_changes_ = -1;
                     if (a) {
                         char t[INET_ADDRSTRLEN];
                         in_addr ia{a};
@@ -306,34 +340,41 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
     std::vector<Rec> answers, extra;
     auto want = [](std::vector<Rec>& v, Rec r) { for (auto& x : v) if (x == r) return; v.push_back(r); };
     bool unicast = !from_mdns_port;               // a one-shot resolver: answer it directly, its id echoed
-    size_t off = 12;
+    size_t off = 12, q_end = 12;
+    uint16_t parsed = 0;                          // questions read whole (a legacy reply repeats those)
     for (unsigned q = 0; q < qd && q < 32; q++) {
         std::string name;
         if (!read_name(buf, n, off, name) || off + 4 > n) break;
         uint16_t type = static_cast<uint16_t>(buf[off] << 8 | buf[off + 1]);
         uint16_t qclass = static_cast<uint16_t>(buf[off + 2] << 8 | buf[off + 3]);
         off += 4;
+        q_end = off;
+        parsed++;
         if (qclass & 0x8000) unicast = true;      // QU
         bool any = type == T_ANY;
         if (name == host && (type == T_A || any)) want(answers, {K_A, -1});
+        if (name == host && type == T_AAAA) want(answers, {K_NSEC, -1});   // none: said at once, no wait for it
         for (int i = 0; i < static_cast<int>(services_.size()); i++) {
             if (i == withdrawn_) continue;
             std::string st = sl::lower(services_[i].type) + ".local", inst = sl::lower(inst_label(services_[i].instance)) + "." + st;
             if (name == st && (type == T_PTR || any)) want(answers, {K_PTR, i});
             else if (name == ENUM && (type == T_PTR || any)) want(answers, {K_ENUM, i});
-            else if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});
-            else if (name == inst && (type == T_TXT || any)) want(answers, {K_TXT, i});
+            if (name == inst && (type == T_SRV || any)) want(answers, {K_SRV, i});
+            if (name == inst && (type == T_TXT || any)) want(answers, {K_TXT, i});
         }
     }
     if (answers.empty()) return {};
     for (auto& r : std::vector<Rec>(answers)) {
         if (r.kind == K_PTR) { want(extra, {K_SRV, r.svc}); want(extra, {K_TXT, r.svc}); want(extra, {K_A, -1}); }
         if (r.kind == K_SRV) want(extra, {K_A, -1});
+        if (r.kind == K_A) want(extra, {K_NSEC, -1});
     }
     std::vector<Rec> add;
     for (auto& r : extra) { bool dup = false; for (auto& a : answers) dup |= a == r; if (!dup) add.push_back(r); }
     uint16_t id = unicast ? static_cast<uint16_t>(buf[0] << 8 | buf[1]) : 0;
     if (unicast_out) *unicast_out = unicast;
+    // a legacy resolver (not from port 5353) gets its question back, and a short TTL (RFC 6762 6.7)
+    if (!from_mdns_port) return packet(answers, add, 10, id, std::vector<uint8_t>(buf + 12, buf + q_end), parsed);
     return packet(answers, add, TTL, id);
 }
 
