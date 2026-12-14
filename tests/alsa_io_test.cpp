@@ -188,7 +188,7 @@ void output_stall() {
     s->stalled = true;
     feed(o, 960);
     CHECK(eventually([&] { return o.stalls() >= 1; }, 3000ms), "stall counted");
-    CHECK(s->drops.load() >= 1, "dropped");
+    CHECK(eventually([&] { return s->drops.load() >= 1; }), "dropped");   // (counted just before the drop)
     s->stalled = false;
     feed(o, 960);
     CHECK(eventually([&] { return p.frames.load() == 1920; }), "played %llu of 1920", (unsigned long long)p.frames.load());
@@ -278,7 +278,7 @@ void capture_stall() {
     s->stalled = true;
     int starts = s->starts.load();
     CHECK(eventually([&] { return c.stalls() >= 1; }, 4000ms), "stall counted");
-    CHECK(s->starts.load() > starts, "started again");
+    CHECK(eventually([&] { return s->starts.load() > starts; }), "started again");   // (counted just before the restart)
     auto t0 = std::chrono::steady_clock::now();
     c.stop();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();

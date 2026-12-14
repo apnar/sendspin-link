@@ -167,7 +167,9 @@ int main() {
     std::printf("-- set up: a phone that keeps talking is still let go, and needs the button\n");
     set_up.store(true);
     online.store(false);
-    wait_for([&] { return im.ring() == 1; }, 5);
+    // advertising as set up (a phone needs the button), not still as not set up: a phone connecting before Improv saw
+    // the change is let go as one to "a Link set up meanwhile" (slow under ThreadSanitizer)
+    wait_for([&] { return im.ring() == 1 && im.status().find("action button") != std::string::npos; }, 10);
     CHECK(im.ring() == 1);
     im.on_connection(true);
     wait_for([&] { return im.ring() == 2; }, 3);
