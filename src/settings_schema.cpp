@@ -21,6 +21,8 @@ std::vector<SettingDef> make() {
     add({.key = "line_in", .type = D::BOOL, .flag = &S::line_in, .restart = true,
          .ha = {.key = HK_LINE_IN, .object_id = "line_in_streaming", .name = "Line-in streaming",
                 .icon = "mdi:record-player"}});
+    add({.key = "hires", .type = D::CHOICE, .str = &S::hires,
+         .choices = {{"96", "Up to 96 kHz"}, {"48", "Up to 48 kHz"}}, .restart = true});
     add({.key = "line_in_bits", .type = D::CHOICE, .str = &S::line_in_bits,
          .choices = {{"24", "24-bit"}, {"16", "16-bit"}}, .restart = true});
     add({.key = "line_in_gain", .type = D::INT, .num = &S::line_in_gain, .lo = -15, .hi = 15, .range = "-15 to +15 dB",

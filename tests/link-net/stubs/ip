@@ -6,6 +6,10 @@ if [ "$1" = -4 ] && [ "$3" = addr ] && [ "$4" = show ]; then
     [ -s "$f" ] && echo "3: $6    inet $(cat "$f")/24 brd 192.0.2.255 scope global $6"
 fi
 # a flush of the interface's addresses or routes takes the default route with it (no lease after it, on DHCP)
+# "ip -6 addr show dev IF scope link": a link-local address while $LINK_NET_ROOT/stub/ll-IF exists
+if [ "$1" = -6 ] && [ "$2" = addr ] && [ "$3" = show ] && [ -e "$LINK_NET_ROOT/stub/ll-$5" ]; then
+    echo "    inet6 fe80::1/64 scope link"
+fi
 f1=$1 f2=$2
 if [ "$1" = -4 ] || [ "$1" = -6 ]; then f1=$2 f2=$3; fi
 if { [ "$f1" = addr ] || [ "$f1" = route ]; } && [ "$f2" = flush ]; then rm -f "$LINK_NET_ROOT/stub/gw"; fi

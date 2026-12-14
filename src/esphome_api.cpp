@@ -285,6 +285,16 @@ void EsphomeApi::accept_run() {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
         if (poll(p, 2, wake_.timeout_ms()) <= 0 || !(p[0].revents & POLLIN)) continue;
         int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
+        if (fd >= 0) {
+            // not over the setup access point (an open network: a Link without a key would be adopted by anyone in
+            // range); Home Assistant reaches the Link on its own network
+            sockaddr_storage la{};
+            socklen_t ll = sizeof la;
+            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&la), &ll) == 0 && sl::net::peer_str(la) == "192.168.73.1") {
+                ::close(fd);
+                continue;
+            }
+        }
         if (fd < 0) continue;
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);

@@ -226,13 +226,20 @@ void MdnsResponder::host_recs(std::vector<Rec>& v) const {
     for (int i = 0; i < static_cast<int>(addrs6_.size()); i++) v.push_back({K_AAAA, i});
 }
 
-void MdnsResponder::announce(uint32_t ttl) {
-    if (!addr_) return;
+std::vector<uint8_t> MdnsResponder::announce_packet(int svc, uint32_t ttl) {
     std::vector<Rec> host;
     host_recs(host);
+    // with no IPv6 address, the NSEC (cache-flush, "A only") goes along: a cache drops the AAAA it had at once, not
+    // after its 120 s, when the last address went (the setting turned off, the prefix withdrawn)
+    if (addrs6_.empty()) host.push_back({K_NSEC, -1});
+    return packet({{K_PTR, svc}, {K_SRV, svc}, {K_TXT, svc}, {K_ENUM, svc}}, host, ttl);
+}
+
+void MdnsResponder::announce(uint32_t ttl) {
+    if (!addr_) return;
     std::lock_guard<std::mutex> l(mu_);
     for (int i = 0; i < static_cast<int>(services_.size()); i++)     // one packet a service: well under 1500 bytes
-        if (i != withdrawn_) send(packet({{K_PTR, i}, {K_SRV, i}, {K_TXT, i}, {K_ENUM, i}}, host, ttl), nullptr, 0);
+        if (i != withdrawn_) send(announce_packet(i, ttl), nullptr, 0);
 }
 
 void MdnsResponder::run() {

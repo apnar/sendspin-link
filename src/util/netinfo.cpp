@@ -46,6 +46,8 @@ uint32_t lan_ipv4(unsigned* ifindex, std::string* name) {
     for (ifaddrs* i = ifs; i; i = i->ifa_next) {
         if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_UP))
             continue;
+        // (the setup access point's ap0 is no LAN: its address is never announced)
+        if (std::strncmp(i->ifa_name, "ap", 2) == 0) continue;
         int rank = (!want.empty() && want == i->ifa_name) ? 3 : std::strncmp(i->ifa_name, "usb", 3) == 0 ? 1 : 2;
         if (rank > best_rank) {
             best = i;

@@ -174,6 +174,10 @@ a { color:var(--accent); }
     <div class="row" id="level-row"><label for="line_out_level">Fixed level</label>
       <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <span data-show="line_out_level"></span>%
       <div class="help">100 % is the level Amazon's own software used (3 dB below the DAC's full scale).</div></div></div>
+    <div class="row"><label for="hires">Highest rate</label>
+      <div><select id="hires" name="hires"><option value="96">Up to 96 kHz (a hi-res track at its own rate)</option><option value="48">Up to 48 kHz</option></select>
+      <div class="help">Up to 96 kHz, a 88.2 or 96 kHz track plays at its rate; 48 kHz: Music Assistant converts it to 48 kHz
+      (for an optical or coax receiver that cannot take 96 kHz). Restarts the player.</div></div></div>
     <div class="row"><label for="digital_out">Optical/coax outputs</label>
       <div><select id="digital_out" name="digital_out"><option value="fixed">As the stream is</option><option value="variable">Volume-controlled</option></select>
       <div class="help">As the stream is: bit-exact, for a receiver or DAC with its own volume control. Volume-controlled:

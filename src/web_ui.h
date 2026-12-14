@@ -75,6 +75,8 @@ public:
     bool start();
     void serve_fd(int fd) { serve(fd, "fuzz", ""); }   // one request on a connected socket, as run() does (fuzz harness)
     static constexpr const char* SETUP_AP = "192.168.73.1";   // the setup access point's address (link-net ap)
+    // (tests: SL_TEST_SETUP_AP names another local address that the server treats as the access point's)
+    std::string setup_ap_ = SETUP_AP;
 
 private:
     void run();
@@ -88,9 +90,10 @@ private:
     std::thread thread_;
     std::atomic<bool> run_{false};
     sl::Waker wake_;                 // the stop
-    // The password lockout, per client address: its distinct wrong passwords of the last 5 minutes (a hash of each:
-    // a stale tab repeating an old password counts once) and the time it is refused until after five.  Another
-    // address (the owner's) is not locked out by someone else's guesses.  At most 64 addresses kept
+    // The password lockout, per client address (an IPv6 one by its /64): its distinct wrong passwords of the last
+    // 5 minutes (a hash of each: a stale tab repeating an old password counts once) and the time it is refused until
+    // after five.  Another address (the owner's) is not locked out by someone else's guesses.  At most 64 addresses
+    // kept, and then one shared count ("*") for the rest
     struct Guard {
         std::vector<std::pair<std::chrono::steady_clock::time_point, size_t>> fails;
         std::chrono::steady_clock::time_point locked_until{};

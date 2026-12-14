@@ -82,10 +82,15 @@ void App::make_player() {
             for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, rate, bits});
         pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
 #ifdef SL_LINK_HW
-        if (const uint32_t top = pcm_max_rate("/dev/snd/pcmC0D0p"); top >= 96000) {
-            pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 96000, 24});
-            pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 88200, 24});
-            LOGI("output", "88.2 and 96 kHz offered (the device takes up to %u Hz)", top);
+        // (the setting hires=48 keeps them off: an S/PDIF receiver that cannot take 96 kHz, say)
+        if (cfg_.hires != "48") {
+            if (const uint32_t top = pcm_max_rate("/dev/snd/pcmC0D0p"); top >= 96000) {
+                pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 96000, 24});
+                pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 88200, 24});
+                LOGI("output", "88.2 and 96 kHz offered (the device takes up to %u Hz)", top);
+            } else if (top == 0) {
+                LOGW("output", "the output's rates could not be read (%s): up to 48 kHz offered", sl::log::err().c_str());
+            }
         }
 #endif
     } else {

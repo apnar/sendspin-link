@@ -250,6 +250,27 @@ not fit to push until B1-B3 were fixed. All fixed the same day; tested on the Li
 | B12 | low | Docs: the watchdog's reboot claim, the README's purple row without pairing, diagnostics "nothing secret", a stale threading comment | fixed |
 | B13 | nit | `netcheck` clobbered the watch loop's `last`; `boot-release` without its folder; `DEBUG=0` recovery not documented; `/api/backup` 403 without a handler; tone shelves vs pad glide; sub delay steps; auto input never noticed coax starting again while on RCA; FetchContent submodule lists dropped | fixed: renamed; `mkdir -p`; documented; 404 again; a deeper pad applies at once; delay changes crossfade over 10 ms (test); the receiver alternates between both plugged digital inputs every 3 s while on RCA; lists restored. Kept: the `/run/sendspin-link.press` test hook (root only, used by the hand tests) |
 
+## Review of the features of 2026-12-14 (5 commits, 875637a..dded120)
+
+A second reviewer read IPv6, the colour role, the setup access point and 88.2/96 kHz. Verdict: not fit to push until
+the two access point blockers (C1, C2) were fixed. All fixed the same day; on the Link where it needs the hardware.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| C1 | high | dnsmasq drops to a `dnsmasq` user that its package's install script makes; the root is built with `--no-scripts`, so the access point could not start on a freshly built root | fixed: `build-rootfs.sh` makes the user and group; `link-net` falls back to root where the user is missing (tested) |
+| C2 | high | The open access point served the whole page: an anonymous client could change the network, set a page password and then run updates or read the Wi-Fi key from a backup; the ESPHome API was adoptable there | fixed: on the access point's address only the setup routes (page, status, scan, join; settings read-only without a password), 403 or the password for the rest; the API refuses connections there; mDNS never announces on `ap0`. Route tests (a stand-in address); on the Link: 200 for the status and settings, 403 for the log, diagnostics, settings and network changes, the API closed |
+| C3 | medium | The player never learned whether the access point started; a slow start could finish after a stop | fixed: `link-net ap` start and stop serialised (their own lock); the player checks the access point's wpa_supplicant every second: not running 90 s after the start, given up and retried in 5 minutes; running without being wanted, stopped (both seen on the Link) |
+| C4 | medium | Patch 2002 switched the DACs' mode in hw_params, before the card's mute and the clock change | fixed: written in the codec's prepare (after the mute, with the clock change); on the Link: 0x40/0x22 at 96 kHz, 0x00/0x02 at 48 kHz |
+| C5 | low-med | IPv6 stayed on the interface not in use (Ethernet is always up) | fixed: off there; test |
+| C6 | medium | The access point's threaded paths and a real join beside it were untested; link-net tests checked the stub's arguments, not the pattern | fixed: the kill pattern tested against real command lines, the link-local repair and a failing dnsmasq tested; on the Link: a real test join of the home network (5 GHz) beside the access point, which kept running. That test found the access point never starting once the driver had answered its scan "busy": `ap_scan=2` |
+| C7 | low | The password lockout was per exact address: IPv6 clients bypassed it | fixed: IPv6 by its /64, and one shared count once 64 addresses are remembered |
+| C8 | low | AAAA records not withdrawn when the last IPv6 address went | fixed: the announcement carries the NSEC (A only) then; announcements tested |
+| C9 | low | `ap start` loaded the driver without the configured Wi-Fi country | fixed: the settings loaded first |
+| C10 | low | bgscan every 30 s below -70 dBm could cost audio | fixed: every 2 minutes |
+| C11 | low | Smaller access point items: a home LAN on 192.168.73.0/24, the press budget on join retries, a password and the captive browser, stale pid files | fixed: stopped at once on such a network; a join's press good for 10 minutes; the setup routes need no password on the access point (the join still needs the press); a pid file believed only while its process is the program; DHCP option 114 (the captive portal URL) |
+| C12 | low | The rate probe failed silently; no way back to 48 kHz; the README called hi-res "works" | fixed: logged; setting `hires` (96 or 48, restarts); README: built, not yet heard |
+| C13 | nit | Comments (patch 2002's ADC_SP_SELX, settings.h, link-net); no new jobs while stopping | fixed. Kept: the colour role shows the last palette until the server sends the next (it does at each track) |
+
 ## Refactoring pass (plan of 2026-12-13)
 
 A step back once the feature set settled: code quality, duplicate code and the debt left by code borrowed

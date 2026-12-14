@@ -116,13 +116,28 @@ ring and the button show the same slow blue breath.
   ("Sign in to the network"); else open `http://192.168.73.1/`.
 - **The page** shows *Set up Wi-Fi* at the top: pick your network (*Scan*), give its password, *Join*. The Link tests
   the network, switches to it and confirms it once it has an address (the same steps as the Bluetooth setup), then
-  shows its new address. On a set-up Link with no page password it waits for the action button first (the purple
-  blink): the access point is open to anyone in range.
-- **It goes away** a minute after the Link has a network again (Ethernet or Wi-Fi), or at once when the setting
-  *Setup Wi-Fi network* (settings page, *Setup from a phone*) is off.
+  shows its new address. On a set-up Link it waits for the action button first (the purple blink), with a page
+  password or without: the access point is open to anyone in range. A press stays good for 10 minutes of tries, so
+  a mistyped password needs no second one.
+- **Only the setup** is open there: the page, its status, the scan and the join (and the settings, read only,
+  while the page has no password). Everything else answers 403 on the access point, or asks for the page's password
+  where it has one; Home Assistant's API refuses connections there, and the Link announces nothing on it. What
+  stays reachable: the Sendspin player port (someone in range could play sound on a Link that is offline) and SSH
+  (keys only).
+- **The password travels unencrypted**: the access point is an open network, and the page is plain HTTP. As with the
+  Bluetooth setup, use it where nobody you don't trust is in range, or set the Link up over Ethernet.
+- **It goes away** a minute after the Link has a network again (Ethernet or Wi-Fi), at once when that network uses
+  the access point's own 192.168.73.0/24, or when the setting *Setup Wi-Fi network* (settings page, *Setup from a
+  phone*) is off. The player checks that it really runs: one that failed to start (no Wi-Fi firmware, say) is tried
+  again 5 minutes later, and one running without being wanted is stopped.
 
 It runs on the Wi-Fi chip's own access-point interface (`ap0`, beside `wlan0`), with `wpa_supplicant` in AP mode and
-`dnsmasq` for DHCP and DNS (`link-net ap start` / `ap stop`). The MT7668 driver logged a warning for each action
+`dnsmasq` for DHCP and DNS (`link-net ap start` / `ap stop`, one at a time, in order; the driver loads with the Wi-Fi
+country of the settings). `dnsmasq` runs as its own user, which the root build makes (its package's install script
+would). The access point starts without a scan (`ap_scan=2`): the driver answers a scan on its AP interface with
+"busy", and once it has, for good, so a start that waited for one never came up (seen on the Link). A test join of
+another network beside it (*Test Wi-Fi*, the join itself) leaves it running: checked on the Link, with the home network
+on 5 GHz and the access point on channel 6. The MT7668 driver logged a warning for each action
 frame a neighbour sent while it was on (about 15 a second); kernel patch 5005 puts that at TRACE.
 
 ## How it works

@@ -100,6 +100,7 @@ WebUi::~WebUi() {
 }
 
 bool WebUi::start() {
+    if (const char* t = std::getenv("SL_TEST_SETUP_AP"); t && *t) setup_ap_ = t;   // NOLINT(concurrency-mt-unsafe): at start
     listen_fd_ = sl::net::listen_tcp(port_, 8);   // (IPv6 and IPv4)
     if (listen_fd_ < 0) {
         LOGW("web", "port %u: %s", port_, sl::log::err().c_str());
@@ -216,15 +217,28 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
         // on the setup access point every name leads here (its DNS answers all of them with this address): a phone's
         // connectivity check is sent to the page, which it then opens as a captive portal.  Elsewhere a foreign name
         // is refused (DNS rebinding)
-        if (local == SETUP_AP) {
-            respond(fd, 302, "text/plain", "the setup page\n", (std::string("Location: http://") + SETUP_AP + "/\r\n").c_str());
+        if (local == setup_ap_) {
+            respond(fd, 302, "text/plain", "the setup page\n", ("Location: http://" + setup_ap_ + "/\r\n").c_str());
             return;
         }
         respond(fd, 421, "text/plain", "wrong host name\n");
         return;
     }
 
-    if (std::string pw = h_.password(); !pw.empty()) {
+    // The setup access point is an open network, reachable by anyone in range: there, without the page's password,
+    // only the setup is served (the page, its status, the scan and the join, whose button press is then the only
+    // gate), and the settings while the page has no password (they hold nothing secret then).  Everything else
+    // answers 403 there, or asks for the password where the page has one
+    const std::string pw = h_.password();
+    const bool on_ap = local == setup_ap_;
+    const bool setup_route = (method == "GET" && (path == "/" || path == "/index.html" || path == "/api/status" ||
+                                                  path == "/favicon.ico" || (path == "/api/settings" && pw.empty()))) ||
+                             (method == "POST" && (path == "/api/wifi/scan" || path == "/api/setup/join"));
+    if (on_ap && !setup_route && pw.empty()) {
+        respond(fd, 403, "text/plain", "only the setup is open on the Link's setup network\n");
+        return;
+    }
+    if (!pw.empty() && !(on_ap && setup_route)) {
         std::string auth = hdr["authorization"], got;
         if (sl::lower(auth.substr(0, 6)) == "basic ") {
             std::string cred;
@@ -241,20 +255,29 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
             if (it->second.fails.empty() && now >= it->second.locked_until) it = guards_.erase(it);
             else ++it;
         }
-        if (auto g = guards_.find(peer); g != guards_.end() && now < g->second.locked_until) {
+        // (keyed by the client's address, an IPv6 one by its /64, which one host has whole; when 64 are remembered a
+        // new one shares one count with the rest, so new addresses cannot get round it)
+        std::string key = peer;
+        if (in6_addr a6{}; inet_pton(AF_INET6, peer.c_str(), &a6) == 1) {
+            std::memset(a6.s6_addr + 8, 0, 8);
+            char b[INET6_ADDRSTRLEN];
+            if (inet_ntop(AF_INET6, &a6, b, sizeof b)) key = std::string(b) + "/64";
+        }
+        if (!guards_.count(key) && guards_.size() >= 64) key = "*";
+        if (auto g = guards_.find(key); g != guards_.end() && now < g->second.locked_until) {
             respond(fd, 429, "text/plain", "too many wrong passwords: try again in a minute\n");
             return;
         }
         if (!same(got, pw)) {
-            if (!auth.empty() && (guards_.count(peer) || guards_.size() < 64)) {
-                Guard& g = guards_[peer];
+            if (!auth.empty()) {
+                Guard& g = guards_[key];
                 const size_t h = std::hash<std::string>{}(got);
                 if (std::none_of(g.fails.begin(), g.fails.end(), [h](const auto& f) { return f.second == h; }))
                     g.fails.emplace_back(now, h);
                 if (g.fails.size() >= 5) {
                     g.locked_until = now + std::chrono::minutes(1);
                     g.fails.clear();
-                    LOGW("web", "five wrong passwords from %s: refused there for a minute", peer.c_str());
+                    LOGW("web", "five wrong passwords from %s: refused there for a minute", key.c_str());
                 }
             }
             respond(fd, 401, "text/plain", "password needed\n", "WWW-Authenticate: Basic realm=\"sendspin-link\"\r\n");

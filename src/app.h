@@ -92,6 +92,9 @@ private:
     std::atomic<bool> ap_flag_{false}, ap_joining_{false};
     int64_t ap_offline_since_ms_ = -1, ap_online_since_ms_ = -1, ap_next_ms_ = 0;
     bool ap_adopted_ = false;                    // one left running by the last start looked for
+    int64_t ap_started_ms_ = 0, ap_stop_sent_ms_ = -100000, ap_retry_ms_ = 0;
+    std::atomic<int64_t> ap_authorized_until_ms_{0};   // a press for a join stays good until then
+    static bool ap_running();                    // its wpa_supplicant (/run/wpa_ap.pid) runs
     std::string ap_name_;
     void stop();
 
@@ -136,7 +139,9 @@ private:
         int64_t until = 0;
         uint32_t id = 0;
     };
-    std::string with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped = {});
+    // always: the press even with a page password (the setup access point's join: its page needs none)
+    std::string with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped = {},
+                           bool always = false);
     bool take_press();                       // the main loop: a press for the waiting action (true: taken)
     // An action run at once on press_worker_ (no press needed), followed like a confirmed one: {"ok", "job": id};
     // the page waits for press_done with that id

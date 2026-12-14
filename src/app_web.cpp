@@ -342,13 +342,18 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
 
 // with_press: run now when the page has a password (it vouches for whoever asks) or off the Link; else wait for the
 // button (app.h)
-std::string App::with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped) {
+std::string App::with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped,
+                            bool always) {
+    if (stopping_.load()) {
+        if (dropped) dropped();
+        return sl::json_fail("the player is stopping");
+    }
     bool has_password;
     {
         std::lock_guard<std::mutex> l(cfg_mu_);
         has_password = !cfg_.web_password.empty();
     }
-    if (!ON_LINK || has_password) return run();
+    if (!ON_LINK || (has_password && !always)) return run();
     const int64_t now = sl::mono_ms();
     std::lock_guard<std::mutex> l(press_mu_);
     if (press_busy_) {
@@ -400,6 +405,7 @@ void App::launch(std::unique_ptr<PressWait> p) {
 }
 
 std::string App::start_job(const std::string& what, std::function<std::string()> run) {
+    if (stopping_.load()) return sl::json_fail("the player is stopping");
     std::lock_guard<std::mutex> l(press_mu_);
     if (press_busy_ || press_) return sl::json_fail("the Link is busy with another request: try again in a moment");
     auto p = std::make_unique<PressWait>(PressWait{what, std::move(run), {}, 0, ++press_ids_});

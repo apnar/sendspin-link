@@ -48,13 +48,28 @@ void App::ap_tick() {
     const int64_t now = sl::mono_ms();
     if (now < ap_next_ms_) return;
     ap_next_ms_ = now + 1000;
-    if (!ap_adopted_) {   // a restart of the player (new settings) left it running: it is this one's to stop
+    // The access point as it really is: link-net runs in the background and can fail (no firmware, no driver), and
+    // its wpa_supplicant can end.  Running though not wanted (left by the last start of the player, or a start
+    // that finished after a stop): taken over at the first look, stopped after that; wanted but not running a
+    // minute and a half after the start: given up, tried again in 5 minutes
+    const bool running = ap_running();
+    if (!ap_adopted_) {
         ap_adopted_ = true;
-        if (sl::fs::exists("/run/wpa_ap.pid")) {
+        if (running) {
             ap_on_ = true;
             ap_flag_.store(true);
+            ap_started_ms_ = now;
             ap_name_ = "(running)";
         }
+    } else if (running && !ap_on_ && now - ap_stop_sent_ms_ > 30000) {
+        ap_stop_sent_ms_ = now;
+        net_.ap(false);
+        LOGW("setup", "the setup access point ran without being wanted: stopped");
+    } else if (!running && ap_on_ && now - ap_started_ms_ > 90000) {
+        ap_on_ = false;
+        ap_flag_.store(false);
+        ap_retry_ms_ = now + 300000;
+        LOGW("setup", "the setup access point did not start or ended (/run/link-net.log): tried again in 5 minutes");
     }
     bool allowed;
     std::string name;
@@ -77,7 +92,8 @@ void App::ap_tick() {
     }
     if (!ap_on_) {
         const int64_t wait = is_set_up() && !test_offline ? 600000 : 20000;
-        if (!allowed || online || now - ap_offline_since_ms_ < wait || net_.pending_s() > 0 || sl::net::uptime_s() < 30)
+        if (!allowed || online || now - ap_offline_since_ms_ < wait || now < ap_retry_ms_ || net_.pending_s() > 0 ||
+            sl::net::uptime_s() < 30)
             return;
         std::string clean;
         for (char c : name)
@@ -92,20 +108,36 @@ void App::ap_tick() {
         net_.ap(true, ap_name_);
         ap_on_ = true;
         ap_flag_.store(true);
+        ap_started_ms_ = now;
         LOGI("setup", "no network: the setup access point \"%s\" (its page at http://192.168.73.1/)", ap_name_.c_str());
         return;
     }
-    if (!allowed || (online && now - ap_online_since_ms_ >= 60000 && !ap_joining_.load())) {
+    // a minute after a network is back (the phone that joined reads the answer first); at once when that network
+    // is the access point's own 192.168.73.0/24 (two routes to it), or the setting went off
+    const bool clash = online && sl::net::lan_ipv4_str().rfind("192.168.73.", 0) == 0;
+    if (!allowed || clash || (online && now - ap_online_since_ms_ >= 60000 && !ap_joining_.load())) {
         net_.ap(false);
+        ap_stop_sent_ms_ = now;
         ap_on_ = false;
         ap_flag_.store(false);
-        LOGI("setup", "the setup access point stopped (%s)", allowed ? "on a network" : "the setting is off");
+        LOGI("setup", "the setup access point stopped (%s)",
+             !allowed ? "the setting is off" : clash ? "the network uses its addresses" : "on a network");
     }
 }
 
+bool App::ap_running() {
+    const long pid = sl::fs::read_long("/run/wpa_ap.pid", -1);
+    if (pid <= 0) return false;
+    std::string cmd;
+    sl::fs::read_all("/proc/" + std::to_string(pid) + "/cmdline", &cmd, 4096);
+    return cmd.rfind("wpa_supplicant", 0) == 0 || cmd.find("/wpa_supplicant") != std::string::npos;
+}
+
 // The access point's join form: the network tested where it can be, tried and confirmed once it has an address
-// (NetControl::join, as for the Bluetooth setup), on press_worker_: it takes up to two minutes.  A set-up Link without
-// a page password takes it only with the action button (the access point is open to anyone in range)
+// (NetControl::join, as for the Bluetooth setup), on press_worker_: it takes up to two minutes.  The access point is
+// open to anyone in range, and its page needs no password: a set-up Link takes a join only with the action button,
+// page password or not.  A press stays good for 10 minutes of tries (a mistyped password needs no second press),
+// as the Bluetooth setup's does
 std::string App::setup_join(const std::map<std::string, std::string>& form) {
     if (!ap_flag_.load()) return sl::json_fail("the setup access point is not on");
     auto get = [&form](const char* k) { auto it = form.find(k); return it == form.end() ? std::string() : it->second; };
@@ -113,6 +145,7 @@ std::string App::setup_join(const std::map<std::string, std::string>& form) {
     if (ssid.empty() || ssid.size() > 32) return sl::json_fail("wifi_ssid: 1 to 32 characters");
     if (!pass.empty() && (pass.size() < 8 || pass.size() > 63)) return sl::json_fail("wifi_password: 8 to 63 characters, or none");
     auto run = [this, ssid, pass] {
+        ap_authorized_until_ms_.store(sl::mono_ms() + 600000);
         ap_joining_.store(true);
         std::string url, why;
         const bool ok = net_.join(ssid, pass, &url, &why);
@@ -121,12 +154,7 @@ std::string App::setup_join(const std::map<std::string, std::string>& form) {
         return sl::Json().add("ok", true).add("url", url).str();
     };
     const std::string what = "join the Wi-Fi network \"" + ssid + "\"";
-    bool has_password;
-    {
-        std::lock_guard<std::mutex> l(cfg_mu_);
-        has_password = !cfg_.web_password.empty();
-    }
-    if (is_set_up() && !has_password) return with_press(what, run);
+    if (is_set_up() && sl::mono_ms() >= ap_authorized_until_ms_.load()) return with_press(what, run, {}, true);
     return start_job(what, run);
 }
 

@@ -60,6 +60,7 @@
    "input": "auto",
    "auto_priority": "optical",
    "line_in": "on",
+   "hires": "96",
    "line_in_bits": "24",
    "line_in_gain": "8",
    "monitor": "off",

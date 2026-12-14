@@ -195,6 +195,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `led_volume` | `on` | `on`, `off` |
 | `status_light` | `off` | `on` (the button dim green while Music Assistant is connected and synced), `off` |
 | `button_color` | `off` | `on`: the button in the music's colour while it plays (the dominant colour of its cover art, from Music Assistant's colour role; as dim as the status light), `off` |
+| `hires` | `96` | `96`: 88.2 and 96 kHz offered where the kernel has them (a hi-res track at its own rate), `48`: up to 48 kHz (for an S/PDIF receiver that cannot take 96 kHz); restarts the player |
 | `setup_ap` | `on` | `on`: the setup access point while the Link has no network ([setup-from-a-phone.md](setup-from-a-phone.md)); `off` |
 | `sub_out` | `lowpass` | `lowpass` (the Link's crossover), `full` (full range, mono), `off` |
 | `sub_crossover` | `80` | 40 to 200 (Hz) |
@@ -302,7 +303,8 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
   binary waits under a name of its own, so another upload cannot take its place. With a password set, the password
   vouches for the request and they run at once. The page shows a banner while it has no password (it can be hidden in
   that browser). Settings, network changes and a restore stay open to anyone on the LAN until a password is set (a
-  restore changes no more than the settings and network forms can): set one if the LAN is not yours alone.
+  restore changes no more than the settings and network forms can): set one if the LAN is not yours alone. On the
+  setup access point (an open network) only the setup is served, whatever the password ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **The backup** is fetched by the page with the header above, so another site cannot have a browser download it.
 - The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
   headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 120 s), a release check up to 40 s, a

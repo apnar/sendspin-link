@@ -1,14 +1,23 @@
 Subject: ASoC: cs42526, cs8406: 88.2 and 96 kHz playback
 
-The DACs run in double-speed mode for 88.2/96 kHz: hw_params sets FUNC_MODE CODEC_FMX from the playback rate
-and CLK_CTL OMCK FREQX from the master clock (256 fs, 22.5792/24.576 MHz there).  The line-in's ADC is on the SAI
-port, behind the CS8422's rate converter, and keeps its mode.  The CS8406 runs its OMCK at 256 fs at any rate:
-its rates widened too.
+The DACs run in double-speed mode for 88.2/96 kHz.  hw_params checks the playback rate and the master clock
+(256 fs: 22.5792/24.576 MHz there); prepare writes FUNC_MODE CODEC_FMX and CLK_CTL OMCK FREQX, after the card has
+muted the DACs and as the TDM clocks change rate, so the mode and the clocks never disagree while it plays.  The
+line-in's ADC follows the codec port (ADC_SP_SELX = 00 on this board), behind the CS8422's rate converter, which
+keeps the capture at 48 kHz.  The CS8406 runs its OMCK at 256 fs at any rate: its rates widened too.
 
 ---
 --- a/sound/soc/codecs/cs42526.c
 +++ b/sound/soc/codecs/cs42526.c
-@@ -104,8 +104,14 @@
+@@ -90,6 +90,7 @@
+ 	unsigned int rxp_gpo_mod_ctl[CS42526_RXP_GPO_NUM];
+ 	unsigned int init_only;
+ 	bool reinit;
++	unsigned int play_rate, play_mclk; /* from hw_params, written in prepare */
+ };
+ 
+ static const struct snd_soc_dapm_widget cs42526_dapm_widgets[] = {
+@@ -104,8 +105,14 @@
  	{ "Capture", NULL, "LINEINR" },
  };
  
@@ -16,68 +25,88 @@ its rates widened too.
 -#define CS42526_RATES (SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000)
 +/*
 + * Single-speed mode (FUNC_MODE CODEC_FMX = 00) for 4 to 50 kHz, double-speed
-+ * (01) for 50 to 100 kHz: hw_params sets the mode for the playback rate.  The
-+ * line-in's ADC is on the SAI port (ADC_SP_SELX = 10), through the CS8422's
-+ * rate converter, and keeps its own mode.
++ * (01) for 50 to 100 kHz: prepare sets the mode for the playback rate.  The
++ * line-in's ADC follows it (ADC_SP_SELX = 00 here), behind the CS8422's rate
++ * converter.
 + */
 +#define CS42526_RATES (SNDRV_PCM_RATE_32000 | SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000 | \
 +		       SNDRV_PCM_RATE_88200 | SNDRV_PCM_RATE_96000)
  
  #define CS42526_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
  			SNDRV_PCM_FMTBIT_S24_LE | \
-@@ -196,16 +202,43 @@
+@@ -196,17 +203,57 @@
  		__func__, params_channels(params), params_width(params),
  		substream->stream, cs42526->reinit);
  
 -	if (cs42526->init_only)
 -		return 0;
--
--	if (!cs42526->reinit)
--		return 0;
--
--	/* Errors are logged but, as in the vendor driver, not fatal here */
--	cs42526_write_init_list(component, false);
 +	if (!cs42526->init_only && cs42526->reinit) {
 +		/* Errors are logged but, as in the vendor driver, not fatal here */
 +		cs42526_write_init_list(component, false);
 +		cs42526->reinit = false;
 +	}
  
--	cs42526->reinit = false;
+-	if (!cs42526->reinit)
+-		return 0;
 +	/*
 +	 * The DACs' speed mode and the master clock's range follow the playback
 +	 * rate (the machine driver gives MCLK = 256 fs): 44.1/48 kHz single
 +	 * speed on 11.2896/12.288 MHz, 88.2/96 kHz double speed on
-+	 * 22.5792/24.576 MHz.  Capture (the ADC on the SAI port) changes neither.
++	 * 22.5792/24.576 MHz.  Only checked here: written in prepare, after the
++	 * card has muted the DACs and as the TDM clocks change rate, so the mode
++	 * and the clocks never disagree while it plays (and a stream that never
++	 * gets to prepare changes nothing).  The ADC follows the codec port
++	 * (ADC_SP_SELX = 00 on this board); the CS8422's rate converter keeps
++	 * the line-in capture at 48 kHz.
 +	 */
 +	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 +		unsigned int rate = params_rate(params);
 +		unsigned int mclk = cs42526->mclk ? cs42526->mclk : rate * 256;
-+		unsigned int fm = rate <= 50000 ? 0 : 1;
-+		unsigned int freq;
 +
-+		if (rate > 100000)
++		if (rate > 100000 || mclk > 24576000)
 +			return -EINVAL;
-+		if (mclk <= 12288000)
-+			freq = 0;
-+		else if (mclk <= 18432000)
-+			freq = 1;
-+		else if (mclk <= 24576000)
-+			freq = 2;
-+		else
-+			return -EINVAL;
-+		snd_soc_component_update_bits(component, CS42526_FUNC_MODE,
-+					      CS42526_FUNC_MODE_CODEC_FM_MASK,
-+					      fm << CS42526_FUNC_MODE_CODEC_FM_SHIFT);
-+		snd_soc_component_update_bits(component, CS42526_CLK_CTL,
-+					      CS42526_CLK_CTL_OMCK_FREQ_MASK,
-+					      freq << CS42526_CLK_CTL_OMCK_FREQ_SHIFT);
-+		dev_dbg(component->dev, "%u Hz: %s speed, OMCK %u Hz\n", rate,
-+			fm ? "double" : "single", mclk);
++		cs42526->play_rate = rate;
++		cs42526->play_mclk = mclk;
 +	}
  
+-	/* Errors are logged but, as in the vendor driver, not fatal here */
+-	cs42526_write_init_list(component, false);
++	return 0;
++}
+ 
+-	cs42526->reinit = false;
++static int cs42526_prepare(struct snd_pcm_substream *substream,
++			   struct snd_soc_dai *codec_dai)
++{
++	struct snd_soc_component *component = codec_dai->component;
++	struct cs42526_private *cs42526 =
++		snd_soc_component_get_drvdata(component);
++	unsigned int fm, freq;
+ 
++	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK || !cs42526->play_rate)
++		return 0;
++	fm = cs42526->play_rate <= 50000 ? 0 : 1;
++	freq = cs42526->play_mclk <= 12288000 ? 0 :
++	       cs42526->play_mclk <= 18432000 ? 1 : 2;
++	snd_soc_component_update_bits(component, CS42526_FUNC_MODE,
++				      CS42526_FUNC_MODE_CODEC_FM_MASK,
++				      fm << CS42526_FUNC_MODE_CODEC_FM_SHIFT);
++	snd_soc_component_update_bits(component, CS42526_CLK_CTL,
++				      CS42526_CLK_CTL_OMCK_FREQ_MASK,
++				      freq << CS42526_CLK_CTL_OMCK_FREQ_SHIFT);
++	dev_dbg(component->dev, "%u Hz: %s speed, OMCK %u Hz\n",
++		cs42526->play_rate, fm ? "double" : "single", cs42526->play_mclk);
  	return 0;
  }
+ 
+@@ -439,6 +486,7 @@
+ 
+ static const struct snd_soc_dai_ops cs42526_dai_ops = {
+ 	.hw_params = cs42526_hw_params,
++	.prepare = cs42526_prepare,
+ 	.set_sysclk = cs42526_set_dai_sysclk,
+ 	.set_fmt = cs42526_set_dai_fmt,
+ };
 --- a/sound/soc/codecs/cs42526.h
 +++ b/sound/soc/codecs/cs42526.h
 @@ -23,6 +23,9 @@

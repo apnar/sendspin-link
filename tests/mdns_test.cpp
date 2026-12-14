@@ -106,6 +106,21 @@ int main() {
     q = query("other.local", 1);
     CHECK(m.reply(q.data(), q.size(), true, &uni).empty(), "someone else's name: no answer");
 
+    // announcements: the A and the NSEC without IPv6 (a cache drops an old AAAA at once); with IPv6 every AAAA and
+    // no NSEC; well under 1500 bytes with four of them
+    a = parse(m.announce_packet(0, 120));
+    CHECK(a.ok && has(a, 12) && has(a, 33) && has(a, 1) && has(a, 47) && !has(a, 28), "announce, no IPv6: A and NSEC");
+    std::array<uint8_t, 16> v6{};
+    v6[0] = 0x20; v6[1] = 0x01; v6[2] = 0x0d; v6[3] = 0xb8;
+    std::vector<std::array<uint8_t, 16>> four;
+    for (uint8_t k = 1; k <= 4; k++) { v6[15] = k; four.push_back(v6); }
+    m.set_address6_for_test(four);
+    const auto p4 = m.announce_packet(0, 120);
+    a = parse(p4);
+    int aaaa = 0;
+    for (auto t : a.types) aaaa += t == 28;
+    CHECK(a.ok && aaaa == 4 && !has(a, 47) && p4.size() < 1500, "announce, four IPv6: four AAAA, no NSEC, %zu bytes", p4.size());
+
     if (failed) std::printf("%d failed\n", failed);
     else std::printf("mdns_test: all passed\n");
     return failed ? 1 : 0;

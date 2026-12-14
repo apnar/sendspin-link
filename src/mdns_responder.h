@@ -51,6 +51,8 @@ public:
     std::vector<uint8_t> reply(const uint8_t* buf, size_t n, bool from_mdns_port, bool* unicast);
     void set_address_for_test(uint32_t addr) { addr_ = addr; }
     void set_address6_for_test(std::vector<std::array<uint8_t, 16>> a) { addrs6_ = std::move(a); }
+    // An announcement of service svc (under mu_ in the run thread; tests call it directly)
+    std::vector<uint8_t> announce_packet(int svc, uint32_t ttl);
     // Another device claiming our host name or a service instance name, seen in the last 10 minutes ("" for none)
     std::string conflict() const;
 

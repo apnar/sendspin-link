@@ -43,9 +43,14 @@ K="$R"/usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub
 openssl dgst -sha256 -verify "$K" -signature "$D"/apk-static/sbin/apk.static.SIGN.RSA.sha256.alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub \
     "$D"/apk-static/sbin/apk.static
 printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' "$ALPINE" "$ALPINE" > "$R"/etc/apk/repositories
-# --no-scripts: they would run armv7 binaries here; these packages need none
+# --no-scripts: they would run armv7 binaries here.  The one script that matters is dnsmasq's pre-install, which
+# makes the user it drops to (the setup access point's DNS): made below as it would (system user and group, no home,
+# no shell)
 # shellcheck disable=SC2086  # PACKAGES: a list
 "$D"/apk-static/sbin/apk.static --root "$R" --arch armv7 --keys-dir "$R"/etc/apk/keys --no-scripts --update-cache add $PACKAGES
+grep -q '^dnsmasq:' "$R"/etc/group || echo 'dnsmasq:x:102:dnsmasq' >> "$R"/etc/group
+grep -q '^dnsmasq:' "$R"/etc/passwd || echo 'dnsmasq:x:101:102:dnsmasq:/dev/null:/sbin/nologin' >> "$R"/etc/passwd
+grep -q '^dnsmasq:' "$R"/etc/shadow || echo 'dnsmasq:!::0:::::' >> "$R"/etc/shadow
 # what was installed, name-version a line, sorted
 awk '/^P:/{p=substr($0,3)} /^V:/{print p"-"substr($0,3)}' "$R"/lib/apk/db/installed | LC_ALL=C sort > "$O"/packages.txt
 if [ "${LOCK:-}" = update ]; then

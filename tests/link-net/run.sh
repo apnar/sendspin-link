@@ -225,6 +225,35 @@ netwatch 2
 if grep -q arping "$R/calls" 2> /dev/null || saved; then r=1; else r=0; fi
 check $r "netcheck: no carrier: no check"
 
+# IPv6 on the interface not in use: off (Ethernet is always up, and would answer on IPv6 for a Wi-Fi-only Link);
+# a link-local address present: left alone, missing: IPv6 set up again (and said)
+fresh
+mkdir -p "$R/proc/sys/net/ipv6/conf/eth0" "$R/proc/sys/net/ipv6/conf/wlan0"
+echo 0 > "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6"; echo 0 > "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6"
+touch "$R/stub/ll-eth0"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+"$LN" up > "$R/out" 2>&1
+check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6")" 1)" "IPv6: off on the interface not in use"
+if grep -q "no IPv6 link-local" "$R/out"; then r=1; else r=0; fi
+check $r "IPv6: a link-local address present: left alone"
+rm "$R/stub/ll-eth0"
+"$LN" up > "$R/out" 2>&1
+check "$(grep -q "eth0 had no IPv6 link-local address" "$R/out"; echo $?)" "IPv6: no link-local: set up again"
+# wlan0's pattern against real command lines (pkill -f and pgrep -f take a regular expression; grep -E as they do)
+WPA_WLAN=$(sed -n "s/^WPA_WLAN='\(.*\)'$/\1/p" "$LN")
+m() { printf '%s\n' "$1" | grep -Eq "$WPA_WLAN"; }
+check "$(m "wpa_supplicant -B -s -i wlan0 -D nl80211 -c /run/wpa_supplicant.conf -P /run/wpa_supplicant.pid"; echo $?)" "pattern: the connection's wpa_supplicant"
+check "$(m "wpa_supplicant -B -i wlan0 -D nl80211 -c /run/wpa-test.conf -P /run/wpa-test.pid"; echo $?)" "pattern: a test's wpa_supplicant"
+if m "wpa_supplicant -B -i ap0 -D nl80211 -c /run/wpa_ap.conf -P /run/wpa_ap.pid"; then r=1; else r=0; fi
+check $r "pattern: not the access point's"
+# ap start with dnsmasq failing: an error, and nothing left behind
+fresh
+mkdir -p "$R/sys/class/net/ap0"; touch "$R/stub/dnsmasq-fail"
+"$LN" ap start "Echo Link Setup a1b2" > /dev/null 2>&1; rc=$?
+if [ $rc = 1 ] && [ ! -e "$R/run/wpa_ap.conf" ]; then r=0; else r=1; fi
+check $r "ap start: dnsmasq failing: an error, the access point taken down"
+check "$(grep -q -- '--user=root' "$R/calls"; echo $?)" "ap start: no dnsmasq user in this root: dnsmasq as root"
+
 # IPv6: only IPv4 addresses are flushed; IPV6=off turns it off on the interfaces, on (the default) turns it on
 fresh
 mkdir -p "$R/proc/sys/net/ipv6/conf/eth0" "$R/proc/sys/net/ipv6/conf/wlan0"
@@ -244,7 +273,8 @@ mkdir -p "$R/sys/class/net/ap0"
 "$LN" ap start "Echo Link Setup a1b2c3" > "$R/out" 2>&1
 check "$(grep -q 'ip addr add 192.168.73.1/24 dev ap0' "$R/calls" && grep -q 'wpa_supplicant -B -i ap0' "$R/calls" &&
     grep -q 'dnsmasq .*--interface=ap0' "$R/calls" && grep -q 'address=/#/192.168.73.1' "$R/calls"; echo $?)" "ap start: AP mode on ap0, DHCP and DNS"
-check "$(grep -q 'ssid="Echo Link Setup a1b2c3"' "$R/run/wpa_ap.conf" && grep -q 'mode=2' "$R/run/wpa_ap.conf"; echo $?)" "ap start: the network open, named"
+check "$(grep -q 'ssid="Echo Link Setup a1b2c3"' "$R/run/wpa_ap.conf" && grep -q 'mode=2' "$R/run/wpa_ap.conf" &&
+    grep -q 'ap_scan=2' "$R/run/wpa_ap.conf"; echo $?)" "ap start: the network open, named, started without a scan"
 "$LN" ap stop > /dev/null 2>&1
 if [ -e "$R/run/wpa_ap.conf" ]; then r=1; else r=0; fi
 check $r "ap stop: its files gone"

@@ -22,6 +22,7 @@ struct Settings {
     std::string auto_priority = "optical"; // auto with both digital inputs plugged: optical | coax first
     bool line_in = true;                   // the source role at all                            (restart)
     std::string line_in_bits = "24";       // 24 | 16: the line-in's samples to Music Assistant (restart)
+    std::string hires = "96";              // 96: 88.2/96 kHz offered where the kernel has them | 48: up to 48 kHz (restart)
     int line_in_gain = 8;                  // the ADC's gain on the RCA input, -15..15 dB (Amazon's: +8)
     std::string monitor = "off";           // off | no_server | idle: the input played on this Link directly
     int signal_threshold = -50;            // dBFS: above it the input has a signal
@@ -50,8 +51,8 @@ struct Settings {
     int led_brightness = 40;               // % (40: the 100 of 255 Amazon's LED HAL leaves)
     bool led_volume = true;                // show the volume on the ring when it changes
     bool status_light = false;             // the button dim green while all is well (Music Assistant connected)
-    bool button_color = false;
-    bool setup_ap = true;                  // the setup access point while the Link has no network (app_setup.cpp)             // the button in the music's colour while it plays (the colour role)
+    bool button_color = false;             // the button in the music's colour while it plays (the colour role)
+    bool setup_ap = true;                  // the setup access point while the Link has no network (app_setup.cpp)
     std::string web_password;              // empty: no password
     std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
     bool improv = true;                    // offer the setup over Bluetooth (Improv) while there is no network

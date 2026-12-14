@@ -203,9 +203,8 @@ security_of() {
     case "$1" in "") ;; *SAE*) echo WPA3 ;; NONE) echo Open ;; *) echo WPA2 ;; esac
 }
 
-# Every wpa_supplicant (the connection's and a test's one a killed wifi-test left behind: it daemonises out of the
-# test's process group), and the test's files
-# wlan0's wpa_supplicant (the connection's, and a test join's): not the setup access point's on ap0
+# wlan0's wpa_supplicant (the connection's, and a test's one a killed wifi-test left behind: it daemonises out of the
+# test's process group), and the test's files; not the setup access point's on ap0
 WPA_WLAN='wpa_supplicant .*-i wlan0 '
 wpa_stop() {
     [ -f $R/run/wpa_supplicant.pid ] && kill "$(cat $R/run/wpa_supplicant.pid)" 2>/dev/null
@@ -229,9 +228,10 @@ wpa_net() {
     echo "network={"
     echo "    ssid=$1"
     echo "    scan_ssid=1"
-    # roaming between access points of the same network: a scan every 30 s while the signal is under -70 dBm, else
-    # every hour (wpa_supplicant's simple background scan; power save is already off in the driver)
-    echo '    bgscan="simple:30:-70:3600"'
+    # roaming between access points of the same network: a scan every 2 minutes while the signal is under -70 dBm,
+    # else every hour (wpa_supplicant's simple background scan; power save is already off in the driver).  Each scan
+    # leaves the channel for a moment: seldom, so a weak single access point does not cost the music
+    echo '    bgscan="simple:120:-70:3600"'
     if [ -n "$2" ] && [ "$2" != - ]; then
         if [ -n "$3" ] && [ "$3" != - ]; then
             # WPA2 or WPA3, whichever the network offers (both: SAE); PMF where the network has it (WPA3 needs it)
@@ -282,7 +282,8 @@ up() {
         # router's prefixes stay as the kernel keeps them
         ip -4 addr flush dev $i
         ip -4 route flush dev $i 2>/dev/null
-        ipv6_set $i
+        # (IPv6 only on the interface in use: one left up beside it, Ethernet always is, would answer there too)
+        if [ "$i" = "$IF" ]; then ipv6_set $i; else ipv6_set $i off; fi
     done
     if [ "$IF" = wlan0 ]; then
         ip link set wlan0 up
@@ -326,8 +327,11 @@ locked_up() { ( flock 9; up ) 9> $LOCK; }
 ipv6_set() {
     f=$R/proc/sys/net/ipv6/conf/$1/disable_ipv6
     [ -w $f ] || return 0
-    if [ "$IPV6" = off ]; then echo 1 > $f; return 0; fi
-    if [ "$(cat $f)" = 0 ] && [ -z "$(ip -6 addr show dev $1 scope link 2>/dev/null)" ]; then echo 1 > $f; fi
+    if [ "$IPV6" = off ] || [ "${2:-}" = off ]; then echo 1 > $f; return 0; fi
+    if [ "$(cat $f)" = 0 ] && [ -z "$(ip -6 addr show dev $1 scope link 2>/dev/null)" ]; then
+        echo 1 > $f
+        echo "link-net: $1 had no IPv6 link-local address: IPv6 set up there again"
+    fi
     echo 0 > $f
 }
 
@@ -399,9 +403,15 @@ netcheck() {
 # The setup access point (ap start / ap stop)
 AP_IP=192.168.73.1
 ap_stop() {
-    for p in wpa_ap dnsmasq-ap; do
-        [ -f $R/run/$p.pid ] && kill "$(cat $R/run/$p.pid)" 2>/dev/null
-        rm -f $R/run/$p.pid
+    # (a pid file is only believed while its process is the program that wrote it: one left by a crash may name
+    # another process by now)
+    for p in wpa_ap:wpa_supplicant dnsmasq-ap:dnsmasq; do
+        f=$R/run/${p%%:*}.pid
+        if [ -f $f ]; then
+            pid=$(cat $f)
+            case "$(tr '\0' ' ' < $R/proc/$pid/cmdline 2>/dev/null)" in "${p#*:} "*|*"/${p#*:} "*) kill "$pid" 2>/dev/null ;; esac
+        fi
+        rm -f $f
     done
     rm -rf $R/run/wpa_ap $R/run/wpa_ap.conf $R/run/dnsmasq-ap.leases
     if [ -e $R/sys/class/net/ap0 ]; then
@@ -674,6 +684,10 @@ wifi-test)
     ) 9> $LOCK
     ;;
 ap)
+    # start and stop one at a time, in order (a slow start must not finish after a stop that came while it ran)
+    exec 8> $R/run/link-net.ap.lock
+    # (busybox's flock has no -w: timeout, as for the main lock)
+    timeout 120 flock 8 || { echo "link-net: ap: another start or stop still runs" >&2; exit 1; }
     case "$2" in
         start)
             NAME=$3
@@ -682,20 +696,28 @@ ap)
             [ ${#NAME} -le 32 ] || { echo "link-net: ap start: a name of 32 at most" >&2; exit 2; }
             # the driver (and with it ap0) loads with the Wi-Fi firmware, also on a Link that has no Wi-Fi network
             if [ ! -e $R/sys/class/net/ap0 ]; then
+                load   # (the Wi-Fi country, which the driver's first load sets)
                 ( timeout 60 flock 9 || exit 1; wifi_load ) 9> $LOCK > /dev/null 2>&1
             fi
             [ -e $R/sys/class/net/ap0 ] || { echo "link-net: no ap0 (no Wi-Fi driver)" >&2; exit 1; }
             ap_stop
             ip link set ap0 up
             ip addr add $AP_IP/24 dev ap0
-            ( umask 077; printf 'ctrl_interface=%s\nnetwork={\n    ssid="%s"\n    mode=2\n    frequency=2437\n    key_mgmt=NONE\n}\n' \
+            # (ap_scan=2: no scan before the start.  The driver answers an AP interface's scan with "busy", for good
+            # once it has; the access point then never started: seen on the Link)
+            ( umask 077; printf 'ctrl_interface=%s\nap_scan=2\nnetwork={\n    ssid="%s"\n    mode=2\n    frequency=2437\n    key_mgmt=NONE\n}\n' \
                 $R/run/wpa_ap "$NAME" > $R/run/wpa_ap.conf )
-            wpa_supplicant -B -i ap0 -D nl80211 -c $R/run/wpa_ap.conf -P $R/run/wpa_ap.pid 9>&- ||
+            wpa_supplicant -B -i ap0 -D nl80211 -c $R/run/wpa_ap.conf -P $R/run/wpa_ap.pid 8>&- 9>&- ||
                 { echo "link-net: the access point did not start" >&2; ap_stop; exit 1; }
-            dnsmasq --conf-file=/dev/null --interface=ap0 --except-interface=lo --bind-interfaces --listen-address=$AP_IP --no-resolv --no-hosts \
+            # dnsmasq drops to its own user, which its package's install script makes; a root built without the
+            # script (build-rootfs.sh makes it) or an older one: root instead
+            U=dnsmasq
+            grep -q '^dnsmasq:' $R/etc/passwd 2>/dev/null || U=root
+            dnsmasq --conf-file=/dev/null --user=$U --group=$U --interface=ap0 --except-interface=lo --bind-interfaces \
+                --listen-address=$AP_IP --no-resolv --no-hosts --dhcp-option=114,http://$AP_IP/ \
                 --dhcp-range=192.168.73.10,192.168.73.100,255.255.255.0,10m --dhcp-option=option:router,$AP_IP \
                 --dhcp-option=option:dns-server,$AP_IP --address=/#/$AP_IP --dhcp-leasefile=$R/run/dnsmasq-ap.leases \
-                --pid-file=$R/run/dnsmasq-ap.pid 9>&- ||
+                --pid-file=$R/run/dnsmasq-ap.pid 8>&- 9>&- ||
                 { echo "link-net: dnsmasq did not start" >&2; ap_stop; exit 1; }
             echo "link-net: the setup access point \"$NAME\" on $AP_IP"
             ;;
