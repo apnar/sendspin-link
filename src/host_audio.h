@@ -169,6 +169,7 @@ public:
     void leds_hold(int, int) {}
     void leds_reset_done() {}
     void leds_setup(int) {}
+    void leds_confirm(bool) {}
     void leds_identify() {}
     void leds_authorized() {}
     void set_led_brightness(int) {}

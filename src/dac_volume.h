@@ -62,7 +62,8 @@ inline Levels levels(const Inputs& in) {
         o.aout3 = std::clamp(want, 1L, FULL);
         o.sub_trim = want > FULL ? static_cast<int>(want - FULL) : 0;
     }
-    o.spdif_mute = in.muted || player == 0;
+    // (carried as they are, volume 0 leaves them playing, as it does a fixed RCA output; only mute silences them)
+    o.spdif_mute = in.muted || (in.digital_variable && player == 0);
     if (in.digital_variable) {
         o.digital_att = player == 0 ? -1 : static_cast<int>(CAL - player);
         o.aout2 = in.headphones && player > 0 ? CAL : 0;

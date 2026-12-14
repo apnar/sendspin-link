@@ -21,6 +21,7 @@ public:
     void hold(int held_ms, int full_ms);       // the recovery hold: from 3 s the ring fills toward the reset
     void reset_done();                         // three green flashes
     void setup(int mode);                      // the resting state: 1 offering the setup, 2 a phone waits; 0 none
+    void confirm(bool on);                     // the resting state while the page waits for a press (over the setup)
     void identify();                           // the ring spins for 3 s
     void authorized();                         // two green flashes of the button
     void tick();

@@ -154,6 +154,16 @@ sleep 4; echo 0 > "$R/sys/class/net/eth0/carrier"; sleep 3.5; echo 1 > "$R/sys/c
 kill $W 2> /dev/null
 if grep -q 'pkill -USR1' "$R/calls" 2> /dev/null; then r=1; else r=0; fi
 check $r "watch: a static address has no lease to renew"
+# a cable moved within the 3 s between two looks: only the kernel's count of carrier changes shows it
+fresh
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+echo eth0 > "$R/run/link-net.iface"
+echo 4 > "$R/sys/class/net/eth0/carrier_changes"
+"$LN" watch > /dev/null 2>&1 &
+W=$!
+sleep 4; echo 6 > "$R/sys/class/net/eth0/carrier_changes"; sleep 3.5
+kill $W 2> /dev/null
+check "$(grep -q 'pkill -USR1 -x udhcpc' "$R/calls"; echo $?)" "watch: a quick cable move renews the lease too"
 # The default host name: echo-link- and the MAC's last three bytes
 fresh
 rm "$R/data/sendspin-linux/network.conf"

@@ -11,7 +11,7 @@ set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SENDSPIN_USE_CCACHE OFF CACHE BOOL "" FORCE)
 add_subdirectory(sendspin-cpp)
 
-execute_process(COMMAND git describe --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 OUTPUT_VARIABLE SL_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 
 # link: Linux (Alpine, mainline kernel) on the Link, one static musl binary (zig c++, toolchain-link.cmake);

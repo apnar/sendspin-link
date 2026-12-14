@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cmath>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 
@@ -95,12 +96,16 @@ bool AlsaOutput::write_period(const int32_t* buf, unsigned& write_errors) {
             continue;
         }
         if (r == -EAGAIN) {
-            if (pcm_->wait(100) > 0) continue;
+            const int w = pcm_->wait(100);
+            if (w > 0) continue;
+            // (a failing poll returns at once: a period's sleep, so this real-time thread never spins)
+            if (w < 0) std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
             const int64_t now = sl::mono_ms();
             if (!stuck_since) { stuck_since = now; continue; }
             if (now - stuck_since < STALL_MS) continue;
             uint32_t n = ++stalls_;
-            LOGW("output", "the device took nothing for %d ms: dropped and prepared again (%u)", STALL_MS, n);
+            if (n <= 5 || n % 100 == 0)
+                LOGW("output", "the device took nothing for %d ms: dropped and prepared again (%u)", STALL_MS, n);
             pcm_->drop();
             pcm_->prepare();
             return false;
@@ -109,8 +114,11 @@ bool AlsaOutput::write_period(const int32_t* buf, unsigned& write_errors) {
         if (r == -EPIPE) {
             uint32_t n = ++underruns_;
             if (n <= 5 || n % 100 == 0) LOGW("output", "underrun %u", n);
-            pcm_->prepare();
-            if (retried) return false;
+            const bool prepared = pcm_->prepare();
+            if (retried || !prepared) {   // (again at once, or no recovery: a period's sleep, never a spin)
+                std::this_thread::sleep_for(std::chrono::milliseconds(PERIOD_MS));
+                return false;
+            }
             retried = true;   // what was in the buffer is gone; this period (the rest of it) goes in again
             continue;
         }
@@ -201,6 +209,7 @@ size_t AlsaOutput::write(const uint8_t* data, size_t len, uint32_t timeout_ms) {
     std::unique_lock<std::mutex> l(mu_);
     if (!frame_bytes_) return 0;
     room_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return ring_.size() - fill_ >= frame_bytes_; });
+    if (!frame_bytes_) return 0;   // closed while it waited (the lock is let go in the wait)
     size_t n = std::min(len, ring_.size() - fill_);
     n -= n % frame_bytes_;
     size_t first = std::min(n, ring_.size() - head_);

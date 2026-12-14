@@ -104,11 +104,20 @@ void LinkLeds::setup(int mode) {
     }
 }
 
+void LinkLeds::confirm(bool on) {
+    if (on == in_.confirm) return;
+    in_.confirm = on;
+    if (anim_ == LedAnim::NONE || anim_ == LedAnim::SETUP || anim_ == LedAnim::CONFIRM) {
+        anim_ = LedAnim::NONE;
+        off();
+    }
+}
+
 void LinkLeds::tick() {
     if (anim_ == LedAnim::NONE) return;
     const auto now = std::chrono::steady_clock::now();
     // ~30 frames a second at most; the setup's slow resting state ~16
-    const auto gap = std::chrono::milliseconds(anim_ == LedAnim::SETUP ? 60 : 30);
+    const auto gap = std::chrono::milliseconds(anim_ == LedAnim::SETUP || anim_ == LedAnim::CONFIRM ? 60 : 30);
     if (now - last_frame_ < gap) return;
     const long t = std::chrono::duration_cast<std::chrono::milliseconds>(now - start_).count();
     if (anim_ == LedAnim::HOLD && held_ms) in_.held_ms = held_ms();
@@ -130,6 +139,10 @@ void LinkLeds::tick() {
 }
 
 void LinkLeds::off() {
+    if (in_.confirm) {                  // the page waits for a press: its resting state instead of dark
+        if (anim_ != LedAnim::CONFIRM) play(LedAnim::CONFIRM);
+        return;
+    }
     if (in_.setup) {                    // the setup's resting state instead of dark
         if (anim_ != LedAnim::SETUP) play(LedAnim::SETUP);
         return;

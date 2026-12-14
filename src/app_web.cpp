@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 
 #include "app.h"
@@ -18,6 +19,15 @@
 #ifndef SENDSPIN_LINK_VERSION
 #define SENDSPIN_LINK_VERSION "dev"
 #endif
+
+namespace {
+// A restart for an update or a factory reset waits this long, so the page (it asks every 0.7 s while it waits for
+// the button) has the answer first
+constexpr int64_t RESTART_AFTER_MS = 2500;
+constexpr int64_t PRESS_WAIT_MS = 30000;
+constexpr int64_t PRESS_LIMIT_SPAN_MS = 10 * 60 * 1000;
+constexpr size_t PRESS_LIMIT = 3;
+}  // namespace
 
 void App::start_web() {
     if (!opt_.web_port) return;
@@ -46,22 +56,14 @@ void App::start_web() {
         return sl::Json().add("ok", true).add("restart", restart).str();
     };
     // Forgetting the key lets any Home Assistant adopt the Link: with a page password, the password vouches for it;
-    // without one, a press of the action button within 30 s does (where the Link has the button)
+    // without one, a press of the action button does (with_press)
     wh.forget_ha = [this]() -> std::string {
         if (!api_) return sl::json_ok(false);
-        bool has_password;
-        {
-            std::lock_guard<std::mutex> l(cfg_mu_);
-            has_password = !cfg_.web_password.empty();
-        }
-        if (ON_LINK && !has_password) {
-            forget_armed_until_.store(sl::mono_ms() + 30000);
-            LOGI("esphome", "forgetting the key asked for: waiting 30 s for a press of the action button");
-            return sl::Json().add("ok", true).add("press", true).add("within", 30).str();
-        }
-        bool ok = api_->forget_key();
-        LOGI("esphome", "key forgotten from the settings page");
-        return sl::json_ok(ok);
+        return with_press("forget Home Assistant's key", [this] {
+            bool ok = api_ && api_->forget_key();
+            LOGI("esphome", "key forgotten from the settings page: %s", ok ? "done" : "failed");
+            return sl::json_ok(ok);
+        });
     };
     wh.save_network = [this](const std::map<std::string, std::string>& form) { return net_.save(form); };
     wh.confirm_network = [this] { return net_.confirm(); };
@@ -78,10 +80,12 @@ void App::start_web() {
         wh.factory_reset = [this](const std::map<std::string, std::string>& form) {
             auto it = form.find("confirm");
             if (it == form.end() || it->second != "erase") return sl::json_fail("confirm=erase is needed");
-            if (!sl::fs::write_atomic(opt_.state + "/factory-reset", "", 0600)) return sl::json_fail("could not mark it");
-            LOGW("main", "factory reset asked for on the settings page: restarting into it");
-            restart_at_.store(sl::mono_ms() + 800);
-            return sl::Json().add("ok", true).add("url", "http://" + node_ + ".local/").str();
+            return with_press("reset the Link to its factory settings", [this] {
+                if (!sl::fs::write_atomic(opt_.state + "/factory-reset", "", 0600)) return sl::json_fail("could not mark it");
+                LOGW("main", "factory reset asked for on the settings page: restarting into it");
+                restart_at_.store(sl::mono_ms() + RESTART_AFTER_MS);
+                return sl::Json().add("ok", true).add("url", "http://" + node_ + ".local/").str();
+            });
         };
     wh.restore = [this](const std::map<std::string, std::string>& form) { return restore_backup(form); };
     // Updates of the player itself, where link-update is installed (the Link's root)
@@ -89,13 +93,37 @@ void App::start_web() {
     if (updater_->enabled()) {
         Updater* u = updater_.get();
         auto restarting = [this](bool r, std::string j) {
-            if (r) restart_at_.store(sl::mono_ms() + 800);   // after the answer has gone out
+            if (r) restart_at_.store(sl::mono_ms() + RESTART_AFTER_MS);   // after the page has had the answer
             return j;
         };
         wh.update_check = [u] { return u->check_json(); };
-        wh.update_install = [u, restarting] { bool r = false; std::string j = u->install_json(&r); return restarting(r, j); };
-        wh.update_rollback = [u, restarting] { bool r = false; std::string j = u->rollback_json(&r); return restarting(r, j); };
-        wh.update_stage = [u, restarting](const std::string& f) { bool r = false; std::string j = u->stage_json(f, &r); return restarting(r, j); };
+        wh.update_install = [this, u, restarting] {
+            return with_press("install the latest release", [u, restarting] {
+                bool r = false;
+                std::string j = u->install_json(&r);
+                return restarting(r, j);
+            });
+        };
+        wh.update_rollback = [this, u, restarting] {
+            return with_press("go back to the previous version", [u, restarting] {
+                bool r = false;
+                std::string j = u->rollback_json(&r);
+                return restarting(r, j);
+            });
+        };
+        // the upload waits under its own name, so another upload cannot take its place while the button is awaited
+        wh.update_stage = [this, u, restarting](const std::string& f) {
+            const std::string waiting = f + ".waiting";
+            if (::rename(f.c_str(), waiting.c_str()) != 0) return sl::json_fail("could not keep the upload");
+            return with_press(
+                "install the uploaded file",
+                [u, restarting, waiting] {
+                    bool r = false;
+                    std::string j = u->stage_json(waiting, &r);
+                    return restarting(r, j);
+                },
+                [waiting] { ::unlink(waiting.c_str()); });
+        };
         wh.update_upload_path = u->upload_path();
     }
     wh.reboot = [this]() -> std::string {
@@ -134,6 +162,7 @@ std::string App::status_json() {
         j.add("wifi_ssid", net_.load().wifi_ssid).add("wifi_signal", st.wifi_signal).add("wifi_security", st.wifi_security);
     if (announce_)
         if (std::string c = announce_->conflict(); !c.empty()) j.add("mdns_conflict", c);   // two devices named alike
+    press_status(j);
     j.add("ha_api", api_ != nullptr);
     if (api_) j.add("ha_key", api_->has_key()).add("ha_clients", api_->connected()).add("ha_node", node_);
     return j.str();
@@ -176,7 +205,7 @@ std::string App::backup_file(bool secrets) {
     if (net_.enabled()) n = net_.load();
     std::lock_guard<std::mutex> l(cfg_mu_);
     const bool with = secrets && !cfg_.web_password.empty();
-    return backup_text(cfg_, net_.enabled() ? &n : nullptr, with, SENDSPIN_LINK_VERSION, date);
+    return backup_text(cfg_, net_.enabled() ? &n : nullptr, with, SENDSPIN_LINK_VERSION, date, node_);
 }
 
 // A backup back: its [settings] as if saved on the page, its [network] only with network=on (on trial, like the
@@ -185,8 +214,13 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
     auto it = form.find("backup");
     if (it == form.end() || it->second.empty()) return sl::json_fail("no backup file");
     std::map<std::string, std::string> set, net;
-    std::string err;
-    if (!backup_parse(it->second, &set, &net, &err)) return sl::json_fail(err);
+    std::string err, unit;
+    if (!backup_parse(it->second, &set, &net, &err, &unit)) return sl::json_fail(err);
+    // from another Link (or an older backup that names none): this one keeps its own name, host name and address,
+    // so a second Link set up from the first's backup is not its twin on the network
+    const bool same_unit = !unit.empty() && unit == node_;
+    std::string kept;
+    if (!same_unit && set.erase("name")) kept = "the player name";
     // a backup from a newer version may hold settings this one does not have: left out, and said so
     std::string skipped;
     for (auto i = set.begin(); i != set.end();) {
@@ -209,9 +243,107 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
     auto want = form.find("network");
     if (want != form.end() && want->second == "on" && !net.empty() && net_.enabled()) {
         std::string note;
-        auto nf = backup_network_form(net, net_.load().wifi_ssid, &note);
+        const NetworkSettings cur = net_.load();
+        auto nf = backup_network_form(net, cur.wifi_ssid, &note);
+        if (!same_unit) {
+            nf["hostname"] = cur.hostname;
+            nf["mode"] = cur.address.empty() ? "dhcp" : "static";
+            nf["address"] = cur.address;
+            nf["gateway"] = cur.gateway;
+            nf["dns"] = cur.dns;
+            kept += std::string(kept.empty() ? "" : ", ") + "the host name and address";
+        }
         j.raw("network", net_.save(nf));
         if (!note.empty()) j.add("note", note);
     }
+    if (!kept.empty()) j.add("kept", kept);
     return j.str();
+}
+
+// with_press: run now when the page has a password (it vouches for whoever asks) or off the Link; else wait for the
+// button (app.h)
+std::string App::with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped) {
+    bool has_password;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        has_password = !cfg_.web_password.empty();
+    }
+    if (!ON_LINK || has_password) return run();
+    const int64_t now = sl::mono_ms();
+    std::lock_guard<std::mutex> l(press_mu_);
+    if (press_busy_) {
+        if (dropped) dropped();
+        return sl::json_fail("the Link is still doing the last thing confirmed with its button");
+    }
+    if (press_) {
+        LOGW("button", "\"%s\" asked for while \"%s\" waited for the button: both cancelled", what.c_str(), press_->what.c_str());
+        if (press_->dropped) press_->dropped();
+        press_.reset();
+        if (dropped) dropped();
+        return sl::json_fail("something else was waiting for the Link's button: both cancelled. Ask again");
+    }
+    std::erase_if(press_asked_, [now](int64_t t) { return now - t > PRESS_LIMIT_SPAN_MS; });
+    if (press_asked_.size() >= PRESS_LIMIT) {
+        LOGW("button", "\"%s\" refused: the button asked for %zu times in 10 minutes", what.c_str(), press_asked_.size());
+        if (dropped) dropped();
+        return sl::json_fail("the button was asked for too often: wait a few minutes, or give this page a password");
+    }
+    press_asked_.push_back(now);
+    press_ = std::make_unique<PressWait>(PressWait{what, std::move(run), std::move(dropped), now + PRESS_WAIT_MS, ++press_ids_});
+    LOGI("button", "waiting %lld s for a press of the action button to %s", static_cast<long long>(PRESS_WAIT_MS / 1000), what.c_str());
+    return sl::Json().add("ok", true).add("press", true).add("within", static_cast<int>(PRESS_WAIT_MS / 1000))
+        .add("id", press_->id).add("what", what).str();
+}
+
+bool App::take_press() {
+    std::lock_guard<std::mutex> l(press_mu_);
+    if (!press_ || press_busy_ || press_->until <= sl::mono_ms()) return false;
+    std::unique_ptr<PressWait> p = std::move(press_);
+    LOGI("button", "pressed: %s", p->what.c_str());
+    hw_.leds_confirm(false);
+    hw_.leds_authorized();
+    if (press_worker_.joinable()) press_worker_.join();   // (the last one has finished: press_busy_ was 0)
+    press_busy_ = p->id;
+    // (a thread of its own: a download takes minutes, and the main loop keeps the LEDs and the button going)
+    press_worker_ = std::thread([this, p = std::move(p)] {
+        std::string answer = p->run();
+        std::lock_guard<std::mutex> g(press_mu_);
+        press_done_id_ = p->id;
+        press_done_ = answer;
+        press_busy_ = 0;
+    });
+    return true;
+}
+
+void App::press_tick() {
+    bool waiting;
+    {
+        std::lock_guard<std::mutex> l(press_mu_);
+        if (press_ && press_->until <= sl::mono_ms()) {
+            LOGI("button", "not pressed within %lld s: not done (%s)", static_cast<long long>(PRESS_WAIT_MS / 1000), press_->what.c_str());
+            if (press_->dropped) press_->dropped();
+            press_.reset();
+        }
+        waiting = press_ != nullptr;
+    }
+    hw_.leds_confirm(waiting);
+}
+
+void App::press_status(sl::Json& j) {
+    std::lock_guard<std::mutex> l(press_mu_);
+    if (press_) {
+        int64_t left = (press_->until - sl::mono_ms() + 999) / 1000;
+        j.raw("press", sl::Json().add("id", press_->id).add("what", press_->what).add("left", left > 0 ? left : 0).str());
+    }
+    if (press_busy_) j.add("press_busy", press_busy_);
+    if (press_done_id_) j.raw("press_done", sl::Json().add("id", press_done_id_).raw("result", press_done_).str());
+}
+
+void App::press_join() {
+    {
+        std::lock_guard<std::mutex> l(press_mu_);
+        if (press_ && press_->dropped) press_->dropped();
+        press_.reset();
+    }
+    if (press_worker_.joinable()) press_worker_.join();
 }

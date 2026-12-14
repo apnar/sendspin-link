@@ -78,6 +78,10 @@ int main() {
     in.setup = 2;
     led_frame(LedAnim::SETUP, 500, in, b);
     check(b[LED_BLUE] == 0xc0 && whites(b) == 2, "a phone waits: a 1 s blue pulse and a running light");
+    check(led_frame(LedAnim::CONFIRM, 0, in, b) == LedNext::DRAW && b[LED_RED] && b[LED_BLUE] && !b[LED_GREEN] &&
+              whites(b) == 0 && led_frame(LedAnim::CONFIRM, 300, in, b) == LedNext::DRAW && !b[LED_RED] && !b[LED_BLUE] &&
+              led_frame(LedAnim::CONFIRM, 60000, in, b) == LedNext::DRAW,
+          "the page waits for a press: the button blinks purple twice a second, the ring dark, until it is over");
     check(led_frame(LedAnim::AUTHORIZED, 0, in, b) == LedNext::DRAW && b[LED_GREEN] == 0xff && whites(b) == 0 &&
               led_frame(LedAnim::AUTHORIZED, 200, in, b) == LedNext::DRAW && b[LED_GREEN] == 0 &&
               led_frame(LedAnim::AUTHORIZED, 700, in, b) == LedNext::OFF,

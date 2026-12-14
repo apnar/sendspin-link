@@ -54,7 +54,7 @@ written down in [`docs/`](docs/).
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**: inputs, RCA fixed/variable, sub out, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi scan, test and country, the phone setup on or off, optional password; CPU, temperature and throttling readings; audio glitch counts |
-| Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, on trial for its first minute and rolled back by itself if it keeps stopping (a deliberately crashing build came back in 5 s), or by hand; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
+| Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, on trial for its first minute and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s), or by hand, every step safe against a power cut; without a page password, an install, a rollback or a factory reset waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **no**: the card runs the codecs in single-speed mode; Music Assistant resamples to 48 kHz |
@@ -186,6 +186,8 @@ something.
 | The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
+| **The settings page waits for the button** (only while the page has no password) | |
+| The button blinks purple, twice a second, for up to 30 s | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key) and waits for a press to confirm it: press only if **you** asked for it on the page. Two green flashes take the press |
 
 Not from this project:
 

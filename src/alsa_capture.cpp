@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -100,7 +101,9 @@ void AlsaCapture::run() {
             continue;
         }
         if (r == -EAGAIN) {
-            if (pcm_->wait(100) > 0) continue;
+            const int w = pcm_->wait(100);
+            if (w > 0) continue;
+            if (w < 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));   // (a failing poll: never a spin)
             if (sl::mono_ms() - last_data_ms < STALL_MS) continue;
             uint32_t n = ++stalls_;
             if (n <= 5 || n % 100 == 0) LOGW("capture", "nothing from the device for %d ms: started again (%u)", STALL_MS, n);

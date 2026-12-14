@@ -11,7 +11,8 @@
 // itself.  Setup from a phone: Improv over Bluetooth (improv; docs/setup-from-a-phone.md).
 //
 // Threads: the main loop (here: settings applied, status, controls, LEDs, announcements), the web page's, the ESPHome
-// API's, the Bluetooth link's and Improv's, the audio output's and capture's, the controls' and sendspin-cpp's own.
+// API's, the Bluetooth link's and Improv's, the audio output's and capture's, the controls' and sendspin-cpp's own,
+// and one for a page action confirmed with the button (press_worker_).
 // cfg_ and status_ are shared under cfg_mu_.
 //
 // Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for the
@@ -24,6 +25,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "clock_sync.h"
 #include "esphome_api.h"
@@ -37,6 +40,7 @@
 #include "settings.h"
 #include "status.h"
 #include "updater.h"
+#include "util/text.h"
 #include "web_ui.h"
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
@@ -100,6 +104,29 @@ private:
     EsphomeApi::State ha_state(uint32_t key);                         // app_ha.cpp
     void ha_command(uint32_t key, const EsphomeApi::State& v);        // app_ha.cpp
     std::string status_json();                                        // app_web.cpp
+
+    // The page's actions that hand over the Link (forgetting Home Assistant's key, installing or rolling back the
+    // player, a factory reset): with no page password, on the Link, they wait for a press of the action button
+    // (app_web.cpp).  One at a time, 30 s, at most three asked in ten minutes; a second one asked while one waits
+    // cancels both (whoever pressed would not know which they confirm).  The button blinks purple while it waits
+    struct PressWait {
+        std::string what;                    // for the log and the page: "forget Home Assistant's key"
+        std::function<std::string()> run;    // on the press, on press_worker_: its JSON answer for the page
+        std::function<void()> dropped;       // not confirmed: expired or cancelled
+        int64_t until = 0;
+        uint32_t id = 0;
+    };
+    std::string with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped = {});
+    bool take_press();                       // the main loop: a press for the waiting action (true: taken)
+    void press_tick();                       // the main loop: a wait that ran out, and the light
+    void press_status(sl::Json& j);          // status_json: "press" while waiting, "press_busy", "press_done"
+    void press_join();                       // stop(): the action running
+    std::mutex press_mu_;
+    std::unique_ptr<PressWait> press_;
+    uint32_t press_ids_ = 0, press_busy_ = 0, press_done_id_ = 0;
+    std::string press_done_;                 // the last confirmed action's answer
+    std::vector<int64_t> press_asked_;       // when actions were asked for, for the limit
+    std::thread press_worker_;
     std::string settings_json();                                      // app_web.cpp
 
     Options opt_;
@@ -110,7 +137,6 @@ private:
     Settings cfg_;
     Status status_;
     std::atomic<bool> cfg_changed_{true};    // the main loop applies cfg_ (true: once at start)
-    std::atomic<int64_t> forget_armed_until_{0};   // a press confirms forgetting Home Assistant's key until then
     std::atomic<int64_t> restart_at_{0};     // mono_ms to exit at, for init to start us again (0: none)
 
     ClockSync clock_{ON_LINK};

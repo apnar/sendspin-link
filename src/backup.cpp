@@ -18,11 +18,13 @@ bool is_secret(const std::string& k) { return k == "web_password" || k == "WIFI_
 }  // namespace
 
 std::string backup_text(const Settings& s, const NetworkSettings* n, bool secrets, const std::string& version,
-                        const std::string& date) {
+                        const std::string& date, const std::string& unit) {
     std::string name = s.name;
     for (char& c : name)
-        if (c == '\n' || c == '\r') c = ' ';
-    std::string out = "# sendspin-link backup: " + version + ", " + name + ", " + date + "\n";
+        if (c == '\n' || c == '\r' || c == ';') c = ' ';
+    std::string out = "# sendspin-link backup: " + version + ", " + name + ", " + date;
+    if (!unit.empty()) out += "; unit " + unit;
+    out += "\n";
     out += secrets ? "# With the passwords: keep it private.\n"
                    : "# Without the passwords (the page has none): Wi-Fi keeps the key the Link has for the same network.\n";
     out += "[settings]\n";
@@ -30,14 +32,16 @@ std::string backup_text(const Settings& s, const NetworkSettings* n, bool secret
         if (secrets || !is_secret(k)) out += line(k, v);
     if (n) {
         out += "[network]\n";
+        // (an empty Wi-Fi key is an open network, not a secret: without it the restore could not tell)
         for (const auto& [k, v] : network_pairs(*n))
-            if (secrets || !is_secret(k)) out += line(k, v);
+            if (secrets || !is_secret(k) || v.empty()) out += line(k, v);
     }
     return out;
 }
 
 bool backup_parse(const std::string& text, std::map<std::string, std::string>* settings,
-                  std::map<std::string, std::string>* network, std::string* err) {
+                  std::map<std::string, std::string>* network, std::string* err, std::string* unit) {
+    if (unit) unit->clear();
     std::map<std::string, std::string>* into = nullptr;
     bool header = false;
     std::istringstream in(text);
@@ -46,7 +50,10 @@ bool backup_parse(const std::string& text, std::map<std::string, std::string>* s
     while (std::getline(in, raw)) {
         no++;
         std::string l = sl::trim(raw);
-        if (no == 1 && l.rfind("# sendspin-link backup", 0) == 0) header = true;
+        if (no == 1 && l.rfind("# sendspin-link backup", 0) == 0) {
+            header = true;
+            if (size_t u = l.rfind("; unit "); unit && u != std::string::npos) *unit = sl::trim(l.substr(u + 7));
+        }
         if (l.empty() || l[0] == '#') continue;
         if (l == "[settings]") { into = settings; continue; }
         if (l == "[network]") { into = network; continue; }

@@ -2,7 +2,7 @@
 # link-update (linux/overlay/usr/local/bin/link-update) on a PC: a folder stands for /, small C programs stand for
 # the player (one that prints its version, one that does not run).  Staging and its checks, boot's install, the
 # trial confirmed, the trial rolled back after three starts, rollback, status, check's parsing of a release (a
-# local HTTP server for GitHub), and fetch's refusals.  Needs cc, wget and python3.
+# local HTTP server for GitHub), fetch (its sum checked), and the states a power cut or a second update can leave.  Needs cc, wget and python3.
 #   tests/link-update/run.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -73,6 +73,81 @@ check "$(is [ ! -e "$U/trial" ])" "trial: over after the rollback"
 check "$(grep -q 'rolled back to v1.0' "$U/last"; echo $?)" "trial: the rollback noted"
 check "$(run status | grep -qx 'prev=1'; echo $?)" "status: a previous version kept"
 
+# an orderly stop (a restart for settings) is not a failed start; a crash is
+cp "$W/v2" "$W/v2c.up"
+run stage "$W/v2c.up" > /dev/null
+run boot            # v2 installed, on trial (prev = v1)
+run stopped
+run boot
+check "$(is [ "$(cat "$U/trial")" = 0 ])" "stopped: an orderly stop not counted"
+check "$(is [ ! -e "$U/stopped" ])" "stopped: the mark used up"
+run boot
+check "$(is [ "$(cat "$U/trial")" = 1 ])" "stopped: a crash counted"
+echo "x y" > "$U/trial"
+run boot
+check "$(is [ "$(cat "$U/trial")" = 1 ])" "trial: a garbage counter starts again from 0"
+
+# a second update during a trial: the kept copy stays the last kept version (v1), not the one on trial
+mk v3 v3.0
+cp "$W/v3" "$W/v3.up"
+run stage "$W/v3.up" > /dev/null
+run boot
+check "$(is [ "$(ver)" = v3.0 ])" "update during a trial: v3 in place"
+check "$(is [ "$(cat "$U/sendspin-link.prev.version")" = v1.0 ])" "update during a trial: v1 still kept"
+run boot; run boot; run boot
+check "$(is [ "$(ver)" = v1.0 ])" "update during a trial: back to v1, not to the untried v2"
+run confirm v1.0
+
+# a power cut: a kept copy cut short is never put back, and the player stays
+cp "$W/v2" "$W/v2d.up"
+run stage "$W/v2d.up" > /dev/null
+run boot
+: > "$U/sendspin-link.prev"
+check "$(run status | grep -qx 'prev=0'; echo $?)" "damaged copy: status says none kept"
+check "$(run rollback | grep -q 'error=the previous version.s copy is damaged'; echo $?)" "damaged copy: rollback refused"
+run boot; run boot; run boot
+check "$(is [ "$(ver)" = v2.0 ])" "damaged copy: not rolled back to an empty file"
+check "$(is [ ! -e "$U/trial" ])" "damaged copy: the trial ended"
+check "$(grep -q 'could not be put back' "$U/last"; echo $?)" "damaged copy: noted"
+
+# a staged file cut short is not installed
+cp "$W/v3" "$W/v3b.up"
+run stage "$W/v3b.up" > /dev/null
+head -c 100 "$W/v3" > "$U/sendspin-link.new"
+run boot
+check "$(is [ "$(ver)" = v2.0 ])" "damaged staged file: not installed"
+check "$(is [ ! -e "$U/sendspin-link.new" ])" "damaged staged file: removed"
+check "$(is [ ! -e "$U/trial" ])" "damaged staged file: no trial"
+
+# an install cut short after the rename and run again: the kept copy is not overwritten with the new binary
+cp "$W/v3" "$W/v3c.up"
+run stage "$W/v3c.up" > /dev/null
+run boot            # v3 in, prev = v2
+run confirm v3.0
+# (the cut-short boot would have kept v3 first; here the copy is left as it was, v2, which must stay)
+cp "$W/v1" "$W/v1.up"
+run stage "$W/v1.up" > /dev/null
+cp "$U/sendspin-link.new" "$R/usr/local/bin/sendspin-link"    # renamed into place, then the power went
+run boot
+check "$(is [ "$(cat "$U/sendspin-link.prev.version")" = v2.0 ])" "install run again: the kept copy not replaced by the new binary"
+run confirm v1.0
+
+# a missing player: the kept copy put back
+rm "$R/usr/local/bin/sendspin-link"
+run boot
+check "$(is [ "$(ver)" = v2.0 ])" "missing player: the kept copy put back"
+
+# a copy kept by the older link-update (no sum): given one
+rm "$U/sendspin-link.prev.sha256"
+run boot
+check "$(run status | grep -qx 'prev=1'; echo $?)" "older kept copy: a sum made"
+
+# stage with a bare file name (in the current folder)
+cp "$W/v2" "$W/bare.up"
+check "$(cd "$W" && run stage bare.up | grep -qx 'version=v2.0'; echo $?)" "stage: a bare file name"
+run boot
+run confirm v2.0
+
 # check: a release's tag and assets out of GitHub's JSON (a local HTTP server stands in for the API)
 mkdir -p "$W/api/repos/o/r/releases"
 cat > "$W/api/repos/o/r/releases/latest" << 'JSON'
@@ -95,6 +170,20 @@ check "$(printf '%s\n' "$out" | grep -qx 'url=https://github.com/o/r/releases/do
 check "$(printf '%s\n' "$out" | grep -qx 'sum=https://github.com/o/r/releases/download/v0.2.0/sendspin-link-armv7.sha256'; echo $?)" "check: the checksum"
 out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/none run check)
 check "$(printf '%s\n' "$out" | grep -q '^error='; echo $?)" "check: no release"
+# fetch: the download checked against its sum (http allowed for the test only)
+cp "$W/v3" "$W/api/bin"
+sha256sum "$W/api/bin" | sed 's|  .*|  sendspin-link-armv7|' > "$W/api/bin.sha256"
+echo 0000000000000000000000000000000000000000000000000000000000000000 > "$W/api/wrong.sha256"
+echo "<html>not found</html>" > "$W/api/junk.sha256"
+B=http://127.0.0.1:$PORT
+check "$(run fetch "$B/bin" "$B/bin.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused outside the tests"
+check "$(LINK_UPDATE_HTTP=1 run fetch "$B/bin" "$B/wrong.sha256" | grep -q 'error=the download does not match'; echo $?)" "fetch: a wrong sum refused"
+check "$(LINK_UPDATE_HTTP=1 run fetch "$B/bin" "$B/junk.sha256" | grep -q 'error=no checksum'; echo $?)" "fetch: no sum in the file refused"
+check "$(LINK_UPDATE_HTTP=1 run fetch "$B/bin" "$B/none.sha256" | grep -q 'error=the checksum could not be downloaded'; echo $?)" "fetch: a missing sum refused"
+check "$(is [ ! -e "$U/sendspin-link.new" ])" "fetch: nothing staged after refusals"
+check "$(LINK_UPDATE_HTTP=1 run fetch "$B/bin" "$B/bin.sha256" | grep -qx 'version=v3.0'; echo $?)" "fetch: a matching download staged"
+run boot
+check "$(is [ "$(ver)" = v3.0 ])" "fetch: installed"
 kill "$SRV" 2> /dev/null
 check "$(run fetch "http://example.com/x" "https://example.com/x.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused"
 # shellcheck disable=SC2016  # (the $(x) is the test: it must reach link-update as it is)

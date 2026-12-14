@@ -126,10 +126,17 @@ void LinkHw::apply_volume() {
     ctl_.set_int("CS42526 Volume Control AOUT1", {o.aout1});
     ctl_.set_int("CS42526 Volume Control AOUT3", {o.aout3});
     if (on_sub_trim && sub_trim_.exchange(o.sub_trim) != o.sub_trim) on_sub_trim(o.sub_trim);
-    // the digital pair: its samples' attenuation before AOUT2 goes up, and after it goes down (no loud moment)
+    // the digital pair: its samples' attenuation before AOUT2 goes up, and after it goes down (no loud moment).  From
+    // no attenuation to some with AOUT2 going up (optical/coax made volume-controlled, headphones in): the ~40 ms
+    // already in the output's buffer are not attenuated, so they play out at the old AOUT2 level first
     const bool att_first = o.digital_att != 0;
-    if (att_first && on_digital_att && digital_att_.exchange(o.digital_att) != o.digital_att) on_digital_att(o.digital_att);
+    const bool from_unity = digital_att_.load() == 0;
+    if (att_first && on_digital_att && digital_att_.exchange(o.digital_att) != o.digital_att) {
+        on_digital_att(o.digital_att);
+        if (from_unity && aout2_ >= 0 && o.aout2 > aout2_) std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    }
     ctl_.set_int("CS42526 Volume Control AOUT2", {o.aout2});
+    aout2_ = o.aout2;
     if (!att_first && on_digital_att && digital_att_.exchange(o.digital_att) != o.digital_att) on_digital_att(o.digital_att);
     if (spdif_mute_ != static_cast<int>(o.spdif_mute)) {
         ctl_.set_bool("CS8406 Mute Switch", o.spdif_mute);

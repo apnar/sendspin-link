@@ -77,6 +77,13 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
                 b[LED_BLUE] = static_cast<uint8_t>(ph < 1500 ? ph * 0x50 / 1500 : (3000 - ph) * 0x50 / 1500);
             }
             break;
+        case LedAnim::CONFIRM:
+            // the resting state while the settings page waits for a press: the button blinks purple, twice a second
+            if ((t / 250) % 2 == 0) {
+                b[LED_RED] = 0x90;
+                b[LED_BLUE] = 0xff;
+            }
+            break;
         case LedAnim::IDENTIFY: {
             // 3 s: a bright light spins round the ring, the button white
             if (t >= 3000) return LedNext::OFF;

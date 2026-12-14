@@ -163,7 +163,8 @@ Batch with any of these: F7, F16, F22, F25.
 ### Review of the review's work (2026-12-13)
 
 An independent review (Fable) of 1d030b9..e4a7304 before they were pushed. No critical findings; fit to push, but
-fix R1 and R2 (and decide R7, R8) before tagging a first release people update from. All **open**.
+fix R1 and R2 (and decide R7, R8) before tagging a first release people update from. Status (2026-12-14) below the
+table: all fixed but signing (R9), the other digital input (R18) and the route-level tests (R19).
 
 | # | Sev. | Finding | Where |
 |---|---|---|---|
@@ -187,6 +188,43 @@ fix R1 and R2 (and decide R7, R8) before tagging a first release people update f
 | R18 | nit | Redirection order in `link-net` and `sendspin-link-run` (errors when eth0 is missing); cable moves under 3 s missed; `rotate_log` never truncates if `log.1` cannot be written; automatic input does not try the other digital input before RCA. | various |
 | R19 | note | Test gaps: the checksum compare and the R1-R4 states untested; the fake PCM never gives a partial transfer or a failing `prepare()`; no route-level tests of auth, the CSRF header, upload limits or the factory-reset confirm. The TSan job covers the unit tests, not the daemon (F22 "fixed" is generous); M1's rootfs fallback and signed artifacts do not exist yet. | tests, roadmap |
 
+
+Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
+
+- **R1, R3, R6: fixed.** Every binary goes into place as a copy checked against a sha256 kept beside it, flushed and
+  renamed; a staged or kept file that does not match is never installed (the log and `last` say so); a missing
+  player is put back from the kept copy; the copy is skipped when the binary already is the staged one; `stage`
+  takes a bare file name. A copy kept by the older script gets its sum at the next start. Tests for each state.
+- **R2: fixed.** The kept copy is replaced only when no trial runs.
+- **R4: fixed.** An orderly stop during a trial (`link-update stopped`, sent after the daemon's clean stop) is not
+  counted, only crashes are; a garbage counter starts again from 0; the confirm also needs the settings page up.
+  On the Link: a restart for settings during the trial left the count at 0, and the build was kept 60 s later.
+- **R5: fixed.** The factory reset removes `/etc/localtime` too.
+- **R7, R8: fixed.** Without a page password, forget, install, rollback, upload and factory reset wait for a press
+  (`App::with_press`): the button blinks purple, one action at a time, a second request cancels both, at most three
+  asks in ten minutes, an upload waits under its own name. With a password they run at once. A restore is left
+  open: it changes no more than the open settings and network forms. On the Link: the wait, its expiry after 30 s,
+  the double request and the limit; the password path. Not yet seen: the purple light, a real press.
+- **R9: partly.** `ssl_client` and `ca-certificates-bundle` named in the root's packages; the sum downloaded to a
+  file and checked as 64 hex digits; fetch tested end to end (match, mismatch, junk, missing) through a test-only
+  `LINK_UPDATE_HTTP=1`. **Open:** signed releases.
+- **R10: fixed.** `GET /api/backup` needs the header; the page fetches it and saves the file.
+- **R11: fixed.** From no attenuation to some with AOUT2 going up, the buffer plays out at the old AOUT2 level
+  (60 ms) before it rises. Not yet heard with headphones.
+- **R12, R13: fixed.** A period's sleep when a poll fails or a prepare does not recover (tests: 27742 and 327793
+  tries in 300 ms before, under 100 after); the output's stall warning throttled; `write()` checks again after its
+  wait.
+- **R14: fixed.** Fixed optical/coax is muted only by mute, as fixed RCA.
+- **R15: fixed.** An empty Wi-Fi key is always in a backup (an open network).
+- **R16: fixed.** The backup names its unit; a restore from another unit (or an older backup) keeps this Link's
+  player name, host name and address, and says so. On the Link: both cases.
+- **R17: fixed.** `git describe --tags`; `compare()` calls only `<tag>-N-g<hash>[-dirty]` and `<tag>-dirty` ahead.
+- **R18: fixed but one.** Redirection order; the watcher also reads the kernel's carrier-change count (a cable moved
+  within 3 s); the log is emptied even when `log.1` cannot be written; the restore page limit lowered to 5000 bytes.
+  **Open:** automatic input tries RCA, not the other digital input (a feature, with the PCM detection of both).
+- **R19: partly.** Tests added: link-update's states and fetch, the backup round trip through `settings_apply`, the
+  unit header, the open network, no spin, report-once after `close()`. **Open:** route-level tests of the web server
+  (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself.
 
 ## Refactoring pass (plan of 2026-12-13)
 

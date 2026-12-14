@@ -64,6 +64,27 @@ int main() {
         f = backup_network_form(net, "", &note);
         CHECK(f["mode"] == "dhcp" && !f.count("address"), "DHCP");
     }
+    {   // the unit in the header; an open network's empty key kept without the secrets; the settings round trip
+        NetworkSettings open = n;
+        open.wifi_psk.clear();
+        open.wifi_pass.clear();
+        std::string t = backup_text(s, &open, false, "v1", "2026-12-13", "echo-link-a1b2c3");
+        CHECK(t.rfind("# sendspin-link backup: v1, Den Link, 2026-12-13; unit echo-link-a1b2c3\n", 0) == 0, "unit header: %s", t.c_str());
+        std::map<std::string, std::string> set, net;
+        std::string err, unit;
+        CHECK(backup_parse(t, &set, &net, &err, &unit) && unit == "echo-link-a1b2c3", "unit back: '%s'", unit.c_str());
+        std::string note;
+        auto f = backup_network_form(net, "Other", &note);
+        CHECK(f["wifi_open"] == "on" && f["wifi_ssid"] == "My Net", "an open network survives a backup without secrets");
+        Settings back;
+        std::string errs;
+        settings_apply(back, set, &errs);
+        Settings want = s;
+        want.web_password.clear();
+        CHECK(errs.empty() && settings_pairs(back) == settings_pairs(want), "every setting back as it was: %s", errs.c_str());
+        CHECK(backup_parse("# sendspin-link backup: v1, x, y\n[settings]\n", &set, &net, &err, &unit) && unit.empty(),
+              "an older header: no unit");
+    }
     {   // a PC's backup: no [network]
         std::string t = backup_text(s, nullptr, false, "v1", "");
         CHECK(t.find("[network]") == std::string::npos, "no network section");
@@ -81,6 +102,10 @@ int main() {
     CHECK(Updater::compare("v0.1.0", "v0.2.0") == "other", "older");
     CHECK(Updater::compare("7727a04-dirty", "v0.2.0") == "other", "untagged");
     CHECK(Updater::compare("v0.2.0", "") == "other", "no tag");
+    CHECK(Updater::compare("v0.2.0-3-gabcdef0-dirty", "v0.2.0") == "ahead", "ahead, dirty");
+    CHECK(Updater::compare("v0.2.0-dirty", "v0.2.0") == "ahead", "the tag, dirty");
+    CHECK(Updater::compare("v0.2.0-rc1", "v0.2.0") == "other", "a release candidate is not ahead");
+    CHECK(Updater::compare("v0.2.0-rc1-3-gabcdef0", "v0.2.0") == "other", "nor a build on top of it");
 
     if (failed) std::printf("%d failed\n", failed);
     else std::printf("backup_test: all passed\n");

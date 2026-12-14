@@ -2,20 +2,26 @@
 # link-update: updates of the player itself (the sendspin-link binary; the kernel and the Alpine root are updated by
 # hand, docs/install.md).  A new binary is staged as update/sendspin-link.new; `boot` (sendspin-link-run, before
 # each start of the player) puts it in place, keeps the one it replaces as update/sendspin-link.prev, and starts a
-# trial: the player confirms it once it has run for a minute (`confirm`).  Three starts without that and the
-# previous binary comes back by itself.
+# trial: the player confirms it once it has run for a minute (`confirm`).  Three starts after a crash (not after an
+# orderly stop: `stopped`) and the previous binary comes back by itself.
+#
+# Power cuts: every file is put in place by a copy, checked against its sha256 (kept beside it), flushed to disk and
+# renamed, so a cut leaves either the old file or the whole new one; a staged or kept file that does not match its
+# sum is never installed.  The kept copy is replaced only when no trial runs (it is then the last version that was
+# kept), and not when the binary in place already is the staged one (an install cut short and run again).
 #
 #   link-update boot                sendspin-link-run, at each start
 #   link-update confirm VERSION     the player, a minute after its start, while a trial runs
+#   link-update stopped             the player, after an orderly stop while a trial runs (that start is not counted)
 #   link-update check               the latest release on GitHub: tag=, url=, sum= lines
 #   link-update fetch URL SUM_URL   download a release's binary and its .sha256, check, stage
-#   link-update stage FILE          an uploaded binary: check, stage (the file is moved)
-#   link-update rollback            stage the previous binary again
+#   link-update stage FILE          an uploaded binary: check, stage (the file is moved; a path, or a name here)
+#   link-update rollback            stage the previous binary again (when its copy is whole)
 #   link-update status              prev=, prev_version=, trial=, last= lines
 #
 # Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
 # happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_UPDATE_MACHINE (the ELF machine a
-# binary must be for: 40, ARM), LINK_UPDATE_REPO, LINK_UPDATE_API.
+# binary must be for: 40, ARM), LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too).
 set -u
 R=${LINK_UPDATE_ROOT:-}
 U=$R/data/sendspin-linux/update
@@ -31,8 +37,38 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
 fail() { echo "error=$*"; log "failed: $*"; exit 1; }
 last() { echo "$(date '+%Y-%m-%d %H:%M') $*" > "$U/last"; }
 
-# Into place by a copy beside it and a rename in its own folder (the update folder is on another mount)
-put() { cp -p "$1" "$BIN.tmp" && mv -f "$BIN.tmp" "$BIN"; }
+sum() { sha256sum "$1" 2> /dev/null | cut -d ' ' -f 1; }
+# A kept or staged file that is whole: it matches the sum written beside it
+whole() { [ -s "$1" ] && [ -s "$1.sha256" ] && [ "$(sum "$1")" = "$(cat "$1.sha256")" ]; }
+
+# FILE into place as the player: a copy beside it, checked against SUM, flushed, renamed (the update folder is on
+# another mount than the binary's), flushed again
+put() {
+    rm -f "$BIN.tmp"
+    if ! cp -p "$1" "$BIN.tmp" || [ "$(sum "$BIN.tmp")" != "$2" ]; then
+        rm -f "$BIN.tmp"
+        return 1
+    fi
+    chmod 755 "$BIN.tmp"
+    sync
+    mv -f "$BIN.tmp" "$BIN" && sync
+}
+
+# SRC kept as DST (with DST.sha256 and DST.version = VERSION): the old DST stays until the copy is whole and on disk
+keep() {
+    s=$(sum "$1")
+    [ -n "$s" ] || return 1
+    rm -f "$2.tmp"
+    if ! cp -p "$1" "$2.tmp" || [ "$(sum "$2.tmp")" != "$s" ]; then
+        rm -f "$2.tmp"
+        return 1
+    fi
+    echo "$s" > "$2.sha256.tmp"
+    printf '%s\n' "$3" > "$2.version.tmp"
+    sync
+    mv -f "$2.tmp" "$2" && mv -f "$2.sha256.tmp" "$2.sha256" && mv -f "$2.version.tmp" "$2.version"
+    sync
+}
 
 # A binary fit to run here: an ELF for 32-bit ARM, under 32 MB, that runs and prints its version (into V)
 check_bin() {
@@ -47,50 +83,108 @@ check_bin() {
 }
 
 cmd_stage() {
-    [ -f "$1" ] || fail "no such file"
-    check_bin "$1"
-    mv -f "$1" "$U/sendspin-link.new" || fail "could not stage it"
+    f=$1
+    case "$f" in /*) ;; *) f=$PWD/$f ;; esac      # (a bare name would be looked up in PATH when it is run)
+    [ -f "$f" ] || fail "no such file"
+    check_bin "$f"
+    s=$(sum "$f")
+    rm -f "$U/sendspin-link.new"
+    mv -f "$f" "$U/sendspin-link.new.tmp" || fail "could not stage it"
+    [ "$(sum "$U/sendspin-link.new.tmp")" = "$s" ] || { rm -f "$U/sendspin-link.new.tmp"; fail "could not stage it"; }
+    echo "$s" > "$U/sendspin-link.new.sha256"
     echo "$V" > "$U/sendspin-link.new.version"
+    sync
+    mv -f "$U/sendspin-link.new.tmp" "$U/sendspin-link.new" && sync
     log "staged $V"
     echo "version=$V"
 }
 
 cmd_boot() {
+    # a copy kept by an older link-update has no sum beside it: one now, when it looks like a program
+    P=$U/sendspin-link.prev
+    if [ -s "$P" ] && [ ! -f "$P.sha256" ] && [ "$(od -An -tx1 -N4 "$P" | tr -d ' \n')" = 7f454c46 ]; then
+        sum "$P" > "$P.sha256"
+        sync
+    fi
+    # a player that is not there (a disk fault): the kept copy back, when it is whole
+    if [ ! -s "$BIN" ] && whole "$U/sendspin-link.prev" && put "$U/sendspin-link.prev" "$(cat "$U/sendspin-link.prev.sha256")"; then
+        log "the player was missing: $(cat "$U/sendspin-link.prev.version" 2> /dev/null) put back"
+    fi
     if [ -f "$U/sendspin-link.new" ]; then
-        new=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")
-        if [ -f "$BIN" ]; then
-            cp -p "$BIN" "$U/sendspin-link.prev"
-            timeout 10 "$BIN" -V 2> /dev/null | head -n 1 > "$U/sendspin-link.prev.version"
-        fi
-        if put "$U/sendspin-link.new"; then
-            rm -f "$U/sendspin-link.new" "$U/sendspin-link.new.version"
-            echo 0 > "$U/trial"
-            log "installed $new (on trial)"
-            last "installed $new, on trial"
-        else
-            log "could not install $new"
-        fi
+        install_staged
         return 0
     fi
-    [ -f "$U/trial" ] || return 0
-    n=$(( $(cat "$U/trial" 2> /dev/null || echo 0) + 1 ))
-    if [ "$n" -lt "$TRIES" ] || [ ! -f "$U/sendspin-link.prev" ]; then
+    rm -f "$U/sendspin-link.new.tmp"
+    if [ ! -f "$U/trial" ]; then
+        rm -f "$U/stopped"
+        return 0
+    fi
+    # the last run ended in an orderly stop (a restart for settings, a reboot): not a failed start
+    if [ -f "$U/stopped" ]; then
+        rm -f "$U/stopped"
+        return 0
+    fi
+    n=$(cat "$U/trial" 2> /dev/null)
+    case "$n" in '' | *[!0-9]*) n=0 ;; esac
+    n=$((n + 1))
+    if [ "$n" -lt "$TRIES" ]; then
         echo "$n" > "$U/trial"
         return 0
     fi
     prev=$(cat "$U/sendspin-link.prev.version" 2> /dev/null || echo "?")
-    if put "$U/sendspin-link.prev"; then
+    if ! whole "$U/sendspin-link.prev"; then
         rm -f "$U/trial"
+        log "the new player stopped $TRIES times within its first minute, but the kept copy ($prev) is damaged or missing: not rolled back"
+        last "the new version stopped $TRIES times; the previous one could not be put back (its copy is damaged)"
+        return 0
+    fi
+    if put "$U/sendspin-link.prev" "$(cat "$U/sendspin-link.prev.sha256")"; then
+        rm -f "$U/trial"
+        sync
         log "rolled back to $prev: the new player stopped $TRIES times within its first minute"
         last "rolled back to $prev: the new version stopped $TRIES times within its first minute"
+    else
+        echo "$n" > "$U/trial"
+        log "could not roll back to $prev"
+    fi
+}
+
+# The staged binary into place: the one there kept first (unless a trial runs, or it already is the staged one)
+install_staged() {
+    new=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")
+    if ! whole "$U/sendspin-link.new"; then
+        rm -f "$U/sendspin-link.new" "$U/sendspin-link.new.sha256" "$U/sendspin-link.new.version"
+        log "the staged $new is damaged (cut off by a power cut?): not installed"
+        last "the staged $new was damaged and not installed; try the update again"
+        return 0
+    fi
+    if [ -f "$BIN" ] && [ ! -f "$U/trial" ] && ! cmp -s "$BIN" "$U/sendspin-link.new"; then
+        cur=$(timeout 10 "$BIN" -V 2> /dev/null | head -n 1)
+        keep "$BIN" "$U/sendspin-link.prev" "${cur:-?}" || log "could not keep a copy of ${cur:-the player}"
+    fi
+    if put "$U/sendspin-link.new" "$(cat "$U/sendspin-link.new.sha256")"; then
+        echo 0 > "$U/trial"
+        rm -f "$U/stopped" "$U/sendspin-link.new" "$U/sendspin-link.new.sha256" "$U/sendspin-link.new.version"
+        sync
+        log "installed $new (on trial)"
+        last "installed $new, on trial"
+    else
+        log "could not install $new"
     fi
 }
 
 cmd_confirm() {
     [ -f "$U/trial" ] || return 0
-    rm -f "$U/trial"
+    rm -f "$U/trial" "$U/stopped"
+    sync
     log "kept $1"
     last "updated to $1"
+}
+
+cmd_stopped() {
+    [ -f "$U/trial" ] || return 0
+    : > "$U/stopped"
+    sync
 }
 
 cmd_check() {
@@ -111,11 +205,19 @@ cmd_check() {
 
 cmd_fetch() {
     case "$1$2" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
-    case "$1" in https://*) ;; *) fail "not an https address" ;; esac
-    case "$2" in https://*) ;; *) fail "not an https address" ;; esac
+    for a in "$1" "$2"; do
+        case "$a" in
+            https://*) ;;
+            http://*) [ "${LINK_UPDATE_HTTP:-}" = 1 ] || fail "not an https address" ;;
+            *) fail "not an https address" ;;
+        esac
+    done
     f=$U/download
-    rm -f "$f"
-    want=$(wget -q -T 20 -O - "$2" | cut -d ' ' -f 1) || fail "the checksum could not be downloaded"
+    rm -f "$f" "$f.sha256"
+    wget -q -T 20 -O "$f.sha256" "$2" || { rm -f "$f.sha256"; fail "the checksum could not be downloaded"; }
+    want=$(cut -d ' ' -f 1 "$f.sha256" | head -n 1)
+    rm -f "$f.sha256"
+    case "$want" in *[!0-9a-f]* | '') fail "no checksum in the release" ;; esac
     [ ${#want} = 64 ] || fail "no checksum in the release"
     wget -q -T 120 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
     got=$(sha256sum "$f" | cut -d ' ' -f 1)
@@ -125,14 +227,20 @@ cmd_fetch() {
 
 cmd_rollback() {
     [ -f "$U/sendspin-link.prev" ] || fail "no previous version kept"
-    cp -p "$U/sendspin-link.prev" "$U/sendspin-link.new" || fail "could not stage it"
-    cp "$U/sendspin-link.prev.version" "$U/sendspin-link.new.version" 2> /dev/null
-    log "going back to $(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")"
-    echo "version=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")"
+    whole "$U/sendspin-link.prev" || fail "the previous version's copy is damaged"
+    v=$(cat "$U/sendspin-link.prev.version" 2> /dev/null || echo "?")
+    rm -f "$U/sendspin-link.new"
+    keep "$U/sendspin-link.prev" "$U/sendspin-link.new.tmp" "$v" || fail "could not stage it"
+    mv -f "$U/sendspin-link.new.tmp.sha256" "$U/sendspin-link.new.sha256"
+    mv -f "$U/sendspin-link.new.tmp.version" "$U/sendspin-link.new.version"
+    sync
+    mv -f "$U/sendspin-link.new.tmp" "$U/sendspin-link.new" && sync
+    log "going back to $v"
+    echo "version=$v"
 }
 
 cmd_status() {
-    if [ -f "$U/sendspin-link.prev" ]; then echo "prev=1"; else echo "prev=0"; fi
+    if whole "$U/sendspin-link.prev"; then echo "prev=1"; else echo "prev=0"; fi
     echo "prev_version=$(cat "$U/sendspin-link.prev.version" 2> /dev/null)"
     echo "trial=$(cat "$U/trial" 2> /dev/null)"
     echo "last=$(cat "$U/last" 2> /dev/null)"
@@ -141,10 +249,11 @@ cmd_status() {
 case "${1:-}" in
     boot) cmd_boot ;;
     confirm) cmd_confirm "${2:-?}" ;;
+    stopped) cmd_stopped ;;
     check) cmd_check ;;
     fetch) [ $# = 3 ] || fail "fetch URL SUM_URL"; cmd_fetch "$2" "$3" ;;
     stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;
     rollback) cmd_rollback ;;
     status) cmd_status ;;
-    *) echo "usage: link-update boot|confirm VERSION|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
+    *) echo "usage: link-update boot|confirm VERSION|stopped|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
 esac

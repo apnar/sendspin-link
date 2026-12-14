@@ -20,6 +20,7 @@ echo "=== start (Linux) $(date)" >> $L
 if [ -f $S/factory-reset ]; then
     rm -f $S/settings.conf $S/volume $S/esphome-key $S/pairing-token $S/sendspin.state $S/been-online
     rm -f /data/sendspin-linux/network.conf /data/sendspin-linux/network.conf.prev /data/sendspin-linux/localtime
+    rm -f /etc/localtime   # (the daemon's copy in the root: UTC until Home Assistant gives the zone again)
     rm -f $S/factory-reset
     sync
     /usr/local/bin/link-net reset >> $L 2>&1
@@ -27,7 +28,7 @@ if [ -f $S/factory-reset ]; then
 fi
 # The mDNS host: network.conf's HOSTNAME, else echo-link-<the MAC's last three bytes> (as link-net and the ESPHome
 # node name: two Links never share a default).  NAME= there is an older place for the name: settings.conf's wins
-MAC=$(tr -d ':' < /sys/class/net/eth0/address 2> /dev/null)
+MAC=$(tr -d ':' 2> /dev/null < /sys/class/net/eth0/address)
 NAME="Echo Link" HOSTNAME=echo-link${MAC:+-$(echo "$MAC" | tail -c 7)}
 # shellcheck source=/dev/null
 [ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf

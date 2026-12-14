@@ -68,7 +68,7 @@ uptime_s() { cut -d. -f1 $R/proc/uptime; }
 
 # echo-link-<the MAC's last three bytes>: the default host name (as sendspin-link-run and the ESPHome node name)
 default_host() {
-    mac=$(tr -d ':' < $R/sys/class/net/eth0/address 2> /dev/null)
+    mac=$(tr -d ':' 2> /dev/null < $R/sys/class/net/eth0/address)
     echo "echo-link${mac:+-$(echo "$mac" | tail -c 7)}"
 }
 
@@ -349,20 +349,25 @@ up)
     ;;
 watch)
     # automatic: the cable decides; two looks 3 s apart agreeing before a switch (a cable being plugged in)
-    last="" carrier_was=""
+    last="" carrier_was="" changes_was=""
     while true; do
         sleep 3
         load
         want=$(wanted)
         have=$(cat $IFACE 2>/dev/null)
         # The cable back on Ethernet with DHCP: the lease renewed now (the Link may be on another network, or the
-        # router restarted), not at its half-life
+        # router restarted), not at its half-life.  The kernel's count of carrier changes also catches a cable moved
+        # within the 3 s between two looks
         carrier=$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)
-        if [ "$have" = eth0 ] && [ -z "$ADDRESS" ] && [ "$carrier_was" = 0 ] && [ "$carrier" = 1 ]; then
+        changes=$(cat $R/sys/class/net/eth0/carrier_changes 2>/dev/null)
+        back=""
+        if [ "$carrier_was" = 0 ] && [ "$carrier" = 1 ]; then back=1; fi
+        if [ -n "$changes_was" ] && [ -n "$changes" ] && [ "$changes" != "$changes_was" ] && [ "$carrier" = 1 ]; then back=1; fi
+        if [ "$have" = eth0 ] && [ -z "$ADDRESS" ] && [ -n "$back" ]; then
             echo "link-net: the cable is back: renewing the DHCP lease"
             pkill -USR1 -x udhcpc 2>/dev/null
         fi
-        carrier_was=$carrier
+        carrier_was=$carrier changes_was=$changes
         # Wi-Fi failed to load and Ethernet stands in: retry every 5 minutes, and then only the driver load first
         # (a full up flushes the addresses of the connection that works); up follows once the driver is there
         if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ]; then

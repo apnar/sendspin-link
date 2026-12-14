@@ -212,6 +212,8 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
+        else if (path == "/api/backup" && h_.backup && hdr["x-sendspin-link"] != "1")
+            respond(fd, 403, "text/plain", "missing X-Sendspin-Link header\n");
         else if (path == "/api/backup" && h_.backup)
             respond(fd, 200, "text/plain; charset=utf-8", h_.backup(query == "secrets=1"),
                     "Content-Disposition: attachment; filename=\"sendspin-link-backup.txt\"\r\n");

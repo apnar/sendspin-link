@@ -82,9 +82,20 @@ release (its sha256 from the same release must match; HTTPS with the certificate
 checked: an ELF for 32-bit ARM, under 32 MB, that runs here and prints its version (`sendspin-link -V`). It is
 staged in `/data/sendspin-linux/update/`, and the player restarts. At the start, `sendspin-link-run` has
 `link-update boot` put it in place, keeping the one it replaces as `sendspin-link.prev`, and the new one runs on
-trial: once it has run for a minute it is kept. If it stops three times within its first minute, the fourth start
-puts the previous binary back by itself. *Go back* stages the previous binary again (the two swap). The update
-folder's `log` has what happened.
+trial: once it has run for a minute with its settings page up, it is kept. If it crashes three times within its
+first minute, the fourth start puts the previous binary back by itself; an orderly stop (a restart for new settings,
+a reboot) is not counted. *Go back* stages the previous binary again (the two swap). The update folder's `log` has
+what happened.
+
+A power cut at any point leaves the player whole: every binary is put in place by a copy checked against its sha256
+(kept beside the staged and the kept copy), flushed to disk and renamed, and a staged or kept file that no longer
+matches its sum is never installed (the log says so). The kept copy is replaced only when no trial is running, so a
+second update during a trial still falls back to the last version that was kept, not to the untried one. Over SSH,
+`link-update stage FILE` takes a path or a file name in the current folder.
+
+Releases are checked against the sha256 published with them, which catches a damaged download; their authenticity
+rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package
+list). Signed releases are on the roadmap.
 
 This covers the player only: the kernel (`swdl`) and the Alpine root are updated by hand
 ([install.md](install.md#updating)).
@@ -92,10 +103,12 @@ This covers the player only: the kernel (`swdl`) and the Alpine root are updated
 ## Backup
 
 *Download a backup* gives one text file: `[settings]` (as in `settings.conf`) and `[network]` (as in
-`network.conf`), with a header naming the version, the player and the date. The passwords (the page's, the Wi-Fi
-key and passphrase) go in only when *with the passwords* is ticked, which the page offers only while it has a
-password itself. Not in a backup: the device's identity (the Sendspin pairing, Home Assistant's key), so restoring
-onto a second Link does not make it a twin.
+`network.conf`), with a header naming the version, the player, the date and the unit (`echo-link-xxxxxx`). The
+passwords (the page's, the Wi-Fi key and passphrase) go in only when *with the passwords* is ticked, which the page
+offers only while it has a password itself; an open Wi-Fi network (no key) is always in it as such. Not in a backup:
+the device's identity (the Sendspin pairing, Home Assistant's key), so restoring onto a second Link does not make
+it a twin. For the same reason a backup from another unit (or one whose header names none) restores everything but
+the player name, the host name and the address, which stay this Link's own (the answer says so).
 
 *Restore* applies `[settings]` as if saved on the page: checked as a whole, nothing changed if any value is refused;
 settings this version does not know (a newer version's backup) are left out and named. `[network]` only when asked
@@ -233,11 +246,18 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
   same-origin and could send the header above, but its requests still carry its own name.
 - **With a password set**, every request needs HTTP Basic authentication (any user name). The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
-- **Without a password**, forgetting Home Assistant's key (*Forget Home Assistant's key*, `POST /api/esphome/forget`)
-  needs a press of the Link's action button within 30 s as well: the forgotten key leaves the ESPHome API open to
-  adoption, and the adopting client gets the Music Assistant pairing token, as with any unkeyed ESPHome device. The
-  page shows a banner while it has no password (it can be hidden in that browser). Everything else on the page is
-  open to anyone on the LAN until a password is set: set one if the LAN is not yours alone.
+- **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
+  forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client
+  gets the Music Assistant pairing token, as with any unkeyed ESPHome device), installing an update or an uploaded
+  binary (it runs as root), going back to the previous version, and the factory reset. While it waits the button
+  blinks purple and the page says what the press will do; the action then runs and the page shows its answer.
+  One action waits at a time: a second one asked for meanwhile cancels both (a press must never confirm something
+  other than what you asked for), and the button can be asked for at most three times in ten minutes. An uploaded
+  binary waits under a name of its own, so another upload cannot take its place. With a password set, the password
+  vouches for the request and they run at once. The page shows a banner while it has no password (it can be hidden in
+  that browser). Settings, network changes and a restore stay open to anyone on the LAN until a password is set (a
+  restore changes no more than the settings and network forms can): set one if the LAN is not yours alone.
+- **The backup** is fetched by the page with the header above, so another site cannot have a browser download it.
 - The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
   headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 120 s), a release check up to 40 s, a
   download up to 3 minutes, an upload up to 2 minutes.
@@ -258,11 +278,16 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |
-| `GET /api/backup` | the backup file; `?secrets=1` with the passwords (only while the page has one) |
-| `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "network", "note"}` |
+| `GET /api/backup` | the backup file (with the header `X-Sendspin-Link: 1`); `?secrets=1` with the passwords (only while the page has one) |
+| `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "network", "note"}` |
 | `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`) |
 | `POST /api/update/install` | downloads, checks and stages the latest release; the player restarts into it: `{"ok", "version"}` |
 | `POST /api/update/rollback` | stages the previous version; the player restarts into it |
 | `POST /api/update/upload` | the body is a player binary (`Content-Type: application/octet-stream`, up to 32 MB): checked, staged, restarted into |
+
+Without a page password, forget, install, rollback, upload and factory reset answer `{"ok": true, "press": true,
+"within": 30, "id", "what"}` and wait for the button. `GET /api/status` then has `"press": {"id", "what", "left"}`
+while it waits, `"press_busy": id` while the confirmed action runs, and `"press_done": {"id", "result"}` with the
+action's own answer once it is done; a refusal (another request, the limit, busy) is `{"ok": false, "errors"}`.
 
 The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

@@ -312,7 +312,8 @@ a { color:var(--accent); }
 <section>
   <h2>Backup</h2>
   <p class="note">The settings as a file, to keep or to set up another Link the same way. The device's identity (its
-  pairing with Music Assistant, Home Assistant's key) is not in it.</p>
+  pairing with Music Assistant, Home Assistant's key) is not in it, and restored onto another Link the player name,
+  host name and address stay that Link's own.</p>
   <div class="actions">
     <button class="plain" id="backup-btn">Download a backup</button>
     <label id="backup-secrets-l" class="hidden"><input type="checkbox" id="backup-secrets"> with the passwords</label>
@@ -353,6 +354,25 @@ async function post(url, data) {
   return r.json();
 }
 function msg(el, text, kind) { el.textContent = text; el.className = "msg " + (kind || ""); }
+// Without a page password the Link asks for a press of its action button before it hands itself over (an update, a
+// factory reset, forgetting Home Assistant's key): wait for it, then the action's own answer.  r: the first answer
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+async function viaButton(r, m) {
+  if (!r.press) return r;
+  msg(m, `This page has no password: press the Link's action button (it blinks purple) within ${r.within} s to ${r.what}.`, "warn");
+  const end = Date.now() + (r.within + 5) * 1000;
+  let pressed = false, lost = 0;
+  for (;;) {
+    await sleep(700);
+    let d;
+    try { d = await (await fetch("/api/status")).json(); lost = 0; }
+    catch (e) { if (pressed && ++lost > 2) return { ok: true, restarting: true }; continue; }   // (restarting into it)
+    if (d.press_done && d.press_done.id === r.id) return d.press_done.result;
+    if (d.press_busy === r.id) { if (!pressed) msg(m, "Pressed; working\u2026", "warn"); pressed = true; continue; }
+    if (d.press && d.press.id === r.id) { if (Date.now() < end) continue; }
+    return { ok: false, errors: "The button was not pressed in time (or another request came in): nothing was done." };
+  }
+}
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
 function syncShown() {
@@ -555,26 +575,35 @@ $("#ha-forget").addEventListener("click", async () => {
                "added again (or Home Assistant re-adopts it).")) return;
   const m = $("#ha-msg");
   try {
-    const r = await post("/api/esphome/forget", {});
-    if (r.press) msg(m, `This page has no password: press the Link's action button within ${r.within} s to confirm.`, "warn");
-    else msg(m, r.ok ? "Forgotten." : "Not done.", r.ok ? "ok" : "err");
+    const r = await viaButton(await post("/api/esphome/forget", {}), m);
+    msg(m, r.ok ? "Forgotten." : (r.errors || "Not done."), r.ok ? "ok" : "err");
     loadStatus();
   }
   catch (e) { msg(m, e.message, "err"); }
 });
 // Backup and restore
-$("#backup-btn").addEventListener("click", () => {
-  location.href = "/api/backup" + ($("#backup-secrets").checked ? "?secrets=1" : "");
+$("#backup-btn").addEventListener("click", async () => {
+  // fetched with the page's header (another site cannot have a browser fetch it), then saved as a file
+  try {
+    const r = await fetch("/api/backup" + ($("#backup-secrets").checked ? "?secrets=1" : ""), { headers: { "X-Sendspin-Link": "1" } });
+    if (!r.ok) throw new Error(r.status + " " + (await r.text()));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = "sendspin-link-backup.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) { msg($("#restore-msg"), "No backup: " + e.message, "err"); }
 });
 $("#restore-btn").addEventListener("click", async () => {
   const m = $("#restore-msg"), f = $("#restore-file").files[0];
   if (!f) { msg(m, "Choose a backup file first.", "err"); return; }
-  if (f.size > 15000) { msg(m, "That is not a backup (too large).", "err"); return; }
+  if (f.size > 5000) { msg(m, "That is not a backup (too large).", "err"); return; }
   msg(m, "Restoring\u2026");
   try {
     const r = await post("/api/restore", { backup: await f.text(), network: $("#restore-net").checked ? "on" : "off" });
     if (!r.ok) { msg(m, r.errors || "Not restored", "err"); return; }
-    let t = "Restored." + (r.skipped ? " Left out (not in this version): " + r.skipped + "." : "") + (r.note ? " " + r.note : "");
+    let t = "Restored." + (r.skipped ? " Left out (not in this version): " + r.skipped + "." : "") + (r.note ? " " + r.note : "") +
+      (r.kept ? " The backup is from another Link, so this one kept its own " + r.kept + "." : "");
     if (r.network && !r.network.ok) t += " The network settings were not applied: " + (r.network.errors || "?");
     msg(m, t, r.network && !r.network.ok ? "warn" : "ok");
     if (r.network && r.network.ok && !r.network.unchanged) netApplied($("#restore-msg"), r.network);
@@ -601,10 +630,11 @@ async function updAction(url, what, body) {
   const m = $("#upd-msg");
   msg(m, what + "\u2026 (the player restarts into it)");
   try {
-    const r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
+    let r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
       "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
+    r = await viaButton(r, m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
-    msg(m, r.version + " is in place; restarting\u2026", "warn");
+    msg(m, (r.version ? r.version + " is in place; restarting" : "Restarting") + "\u2026", "warn");
     waitBack(m);
   } catch (e) { msg(m, e.message, "err"); }
 }
@@ -638,8 +668,9 @@ $("#factory-btn").addEventListener("click", async () => {
       "may want the settings back.")) return;
   const m = $("#maint-msg");
   try {
-    const r = await post("/api/factory-reset", { confirm: "erase" });
+    const r = await viaButton(await post("/api/factory-reset", { confirm: "erase" }), m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
+    if (r.restarting) { msg(m, "Resetting. The Link comes back on Ethernet with DHCP under its default name.", "warn"); return; }
     m.innerHTML = `Resetting. The Link comes back on Ethernet with DHCP as <a href="${esc(r.url)}">${esc(r.url)}</a>.`;
     m.className = "msg warn";
   } catch (e) { msg(m, e.message, "err"); }

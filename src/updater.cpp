@@ -3,6 +3,8 @@
 
 #include <unistd.h>
 
+#include <cctype>
+
 #include <map>
 #include <sstream>
 
@@ -33,10 +35,21 @@ std::string failed(const std::map<std::string, std::string>& r) {
 
 }  // namespace
 
+// "ahead" only for what git describe makes of a later build on top of the tag: <tag>-<commits>-g<hash>[-dirty], or
+// <tag>-dirty (so v0.2.0-rc1 is not ahead of v0.2.0)
 std::string Updater::compare(const std::string& version, const std::string& tag) {
     if (version == tag) return "same";
-    if (!tag.empty() && version.rfind(tag + "-", 0) == 0) return "ahead";
-    return "other";
+    if (tag.empty() || version.rfind(tag + "-", 0) != 0) return "other";
+    std::string rest = version.substr(tag.size() + 1);
+    if (rest == "dirty") return "ahead";
+    if (rest.size() > 6 && rest.compare(rest.size() - 6, 6, "-dirty") == 0) rest.resize(rest.size() - 6);
+    size_t dash = rest.find("-g");
+    if (dash == 0 || dash == std::string::npos || dash + 2 >= rest.size()) return "other";
+    for (size_t i = 0; i < dash; i++)
+        if (rest[i] < '0' || rest[i] > '9') return "other";
+    for (size_t i = dash + 2; i < rest.size(); i++)
+        if (!std::isxdigit(static_cast<unsigned char>(rest[i]))) return "other";
+    return "ahead";
 }
 
 std::string Updater::status_json() const {
@@ -98,10 +111,14 @@ std::string Updater::stage_json(const std::string& file, bool* restart) const {
     return sl::Json().add("ok", true).add("version", r["version"]).str();
 }
 
-void Updater::confirm_if_due(int64_t running_ms) {
-    if (!enabled_ || confirmed_ || running_ms < 60000) return;
+void Updater::confirm_if_due(int64_t running_ms, bool healthy) {
+    if (!enabled_ || confirmed_ || running_ms < 60000 || !healthy) return;
     confirmed_ = true;
     if (!sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) return;
     LOGI("update", "%s has run for a minute: kept", version_.c_str());
     sl::proc::run({LINK_UPDATE, "confirm", version_});
+}
+
+void Updater::stopped() const {
+    if (enabled_ && sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) sl::proc::run({LINK_UPDATE, "stopped"});
 }

@@ -29,6 +29,8 @@ struct FakeState {
     std::deque<long> script;        // the next transfers' results (-errno), before any real transfer (playback:
                                     // the next transfers with audio in them)
     std::atomic<bool> stalled{false};   // nothing moves, wait() times out
+    std::atomic<bool> always_epipe{false}, prepare_fails{false}, poll_fails{false};   // a device that does not recover
+    std::atomic<uint64_t> transfers{0};
     std::atomic<int> opens{0}, prepares{0}, starts{0}, drops{0};
     std::atomic<long> delay{-1};
     uint32_t channels = 0, period = 0;
@@ -55,6 +57,8 @@ public:
     }
     void close() override {}
     long transfer(void* buf, uint32_t frames) override {
+        ++s_->transfers;
+        if (s_->always_epipe.load()) return -EPIPE;
         // playback: the script applies to periods with audio in them (the output writes silence between them)
         bool has_audio = capture_;
         if (!capture_) {
@@ -88,10 +92,11 @@ public:
         return static_cast<long>(frames);
     }
     int wait(int timeout_ms) override {
+        if (s_->poll_fails.load()) return -1;
         if (s_->stalled.load()) { std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms)); return 0; }
         return 1;
     }
-    bool prepare() override { ++s_->prepares; return true; }
+    bool prepare() override { ++s_->prepares; return !s_->prepare_fails.load(); }
     bool start() override { ++s_->starts; return true; }
     void drop() override { ++s_->drops; }
     long delay() override { return s_->delay.load(); }
@@ -178,6 +183,32 @@ void output_lost_periods_reported() {
     const uint64_t a = s->audio_frames.load();
     CHECK(a == 9600 - 2 * 480, "two periods lost: %llu", (unsigned long long)a);
     o.close();
+    std::this_thread::sleep_for(50ms);
+    CHECK(p.frames.load() == 9600, "still reported once each after close: %llu", (unsigned long long)p.frames.load());
+}
+
+// A device that never recovers (prepare fails after every underrun; poll fails at once): the real-time thread sleeps
+// a period between tries instead of spinning
+void output_no_spin() {
+    for (int mode = 0; mode < 2; mode++) {
+        auto s = std::make_shared<FakeState>();
+        Played p;
+        AlsaOutput o(300, p.fn(), fake(s));
+        CHECK(o.configure(48000, 2, 16), "configure");
+        feed(o, 960);
+        CHECK(eventually([&] { return p.frames.load() == 960; }), "warm-up played");
+        if (mode == 0) { s->prepare_fails = true; s->always_epipe = true; }
+        else { s->poll_fails = true; s->stalled = true; }
+        std::this_thread::sleep_for(50ms);
+        const uint64_t t0 = s->transfers.load();
+        std::this_thread::sleep_for(300ms);
+        const uint64_t n = s->transfers.load() - t0;
+        CHECK(n < 100, "%s: %llu tries in 300 ms", mode == 0 ? "prepare fails" : "poll fails", (unsigned long long)n);
+        auto c0 = std::chrono::steady_clock::now();
+        o.close();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - c0).count();
+        CHECK(ms < 400, "close took %lld ms", (long long)ms);
+    }
 }
 
 void output_stall() {
@@ -291,6 +322,7 @@ int main() {
     output_plain();
     output_underrun_retried();
     output_lost_periods_reported();
+    output_no_spin();
     output_stall();
     output_played_time();
     output_digital_att();

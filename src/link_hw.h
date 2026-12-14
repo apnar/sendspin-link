@@ -78,6 +78,7 @@ public:
     void leds_hold(int held_ms, int full_ms) { leds_.hold(held_ms, full_ms); }
     void leds_reset_done() { leds_.reset_done(); }
     void leds_setup(int mode) { leds_.setup(mode); }
+    void leds_confirm(bool on) { leds_.confirm(on); }
     void leds_identify() { leds_.identify(); }
     void leds_authorized() { leds_.authorized(); }
     void set_led_brightness(int pct) { leds_.set_brightness(pct); }
@@ -105,6 +106,7 @@ private:
     std::atomic<bool> digital_variable_{false};
     std::atomic<int> digital_att_{-2};   // the last attenuation told
     int spdif_mute_ = -1;                // the CS8406's mute as last set (-1: not yet)
+    long aout2_ = -1;                    // AOUT2 as last set (-1: not yet; under vol_mu_)
     std::mutex vol_mu_;                  // apply_volume, from any thread
     std::atomic<bool> headphones_{false};   // (the main loop sets it; set_volume reads it from any thread)
     bool coax_first_ = false;

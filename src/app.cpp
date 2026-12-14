@@ -47,7 +47,7 @@ App::App(Options o)
     : opt_(std::move(o)), settings_path_(opt_.state + "/settings.conf"), vol_path_(opt_.state + "/volume"),
       net_(ON_LINK, opt_.netconf, opt_.mdns_host, opt_.web_port), hw_(opt_.verbose) {}
 
-App::~App() = default;
+App::~App() { press_join(); }
 
 // Settings: the command line's as defaults, then settings.conf (the page's).  The mDNS host from network.conf
 void App::load_settings() {
@@ -193,6 +193,7 @@ int App::run() {
     last_level_log_ms_ = mono_ms();
     while (!g_quit.load() && loop_once()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     stop();
+    if (updater_) updater_->stopped();   // (an update on trial: this start ended in order, not in a crash)
     return 0;
 }
 
@@ -213,7 +214,7 @@ bool App::loop_once() {
     publish_status();
     if (!host_name_same()) return false;
     controls();
-    if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_);
+    if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_, !opt_.web_port || web_ != nullptr);
     rotate_log();
     announce_cycle();
     persist_volume();
@@ -353,14 +354,8 @@ void App::controls() {
             LOGI("button", "taken for the phone's setup");
             continue;
         }
-        // the page asked to forget Home Assistant's key, with no password to vouch for it: this press confirms it
-        if (forget_armed_until_.load() > mono_ms()) {
-            forget_armed_until_.store(0);
-            bool ok = api_ && api_->forget_key();
-            LOGI("esphome", "key forgotten (confirmed with the button): %s", ok ? "done" : "failed");
-            hw_.leds_authorized();
-            continue;
-        }
+        // an action asked for on the page, with no password to vouch for it: this press confirms it
+        if (take_press()) continue;
         if (button == "mute") {
             bool m = !player_listener_.muted.load();
             player_listener_.muted.store(m);
@@ -373,6 +368,7 @@ void App::controls() {
             LOGI("button", "%s", pause ? "pause" : "play");
         }
     }
+    press_tick();
     if (improv_) {
         hw_.leds_setup(improv_->ring());
         if (improv_->take_identify()) hw_.leds_identify();
@@ -464,6 +460,7 @@ std::string App::change_settings(const std::map<std::string, std::string>& form,
 
 void App::stop() {
     LOGI("main", "stopping");
+    press_join();                   // an action confirmed with the button finishes first (it may use the parts below)
     web_.reset();                   // first: its status handler reads the setup's state
     if (improv_) improv_->stop();   // the radio off, before the link it uses goes
     ble_.reset();
@@ -488,6 +485,9 @@ void App::rotate_log() {
     if (fstat(STDERR_FILENO, &st) || !S_ISREG(st.st_mode) || st.st_size <= 1048576) return;
     const std::string log = opt_.state + "/log";
     const std::string all = sl::fs::read_tail(log, static_cast<size_t>(st.st_size));
-    if (all.empty() || !sl::fs::write_atomic(log + ".1", all, 0600)) return;
-    if (ftruncate(STDERR_FILENO, 0) == 0) LOGI("main", "log rotated (%lld bytes to log.1)", static_cast<long long>(st.st_size));
+    // (log.1 not written, a full disk: emptied all the same, or the log would grow and be read whole every minute)
+    const bool kept = !all.empty() && sl::fs::write_atomic(log + ".1", all, 0600);
+    if (ftruncate(STDERR_FILENO, 0) != 0) return;
+    if (kept) LOGI("main", "log rotated (%lld bytes to log.1)", static_cast<long long>(st.st_size));
+    else LOGW("main", "log emptied: log.1 could not be written (%lld bytes lost)", static_cast<long long>(st.st_size));
 }

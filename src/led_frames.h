@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIFY, AUTHORIZED };
+enum class LedAnim { NONE, VOLUME, READY, CONNECTED, HOLD, RESET, SETUP, IDENTIFY, AUTHORIZED, CONFIRM };
 
 // The white LEDs in the ring's order, clockwise from 7 o'clock (an amplifier dial's minimum) round to 5 (its maximum;
 // there are none at 6 and 12): the driver's LED numbers (echoux bytes 3..12) sit at 5, 3, 2, 1, 11, 10, 9, 8, 7, 4
@@ -18,6 +18,7 @@ struct LedInputs {
     int held_ms = 0;            // the button held now (HOLD)
     int hold_full_ms = 1;       // ... and when the reset comes
     int setup = 0;              // SETUP: 1 offering the setup, 2 a phone waits for the button
+    bool confirm = false;       // CONFIRM: the settings page waits for a press of the button
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
     uint8_t status_green = 0;         // the status light (0: off): the button's green under the volume bar
 };

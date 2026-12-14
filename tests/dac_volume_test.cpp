@@ -71,6 +71,9 @@ int main() {
     in.muted = false;
     o = dac::levels(in);
     check(!o.spdif_mute && o.digital_att == 0, "not muted, digital fixed: S/PDIF as it is");
+    in.player_pct = 0;
+    o = dac::levels(in);
+    check(!o.spdif_mute && o.aout1 > 0, "volume 0, not muted: fixed S/PDIF plays on, as the fixed RCA output does");
 
     // optical/coax volume-controlled: the samples take the volume, the headphones' DAC stays calibrated
     in = {};
