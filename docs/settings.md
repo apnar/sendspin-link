@@ -54,10 +54,41 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 - **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
   ([home-assistant.md](home-assistant.md)).
 - **Password**: optional, see *Security*.
+- **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
+  latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
+  (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
+- **Backup**: the settings as a file, and a restore from one. See *Backup* below.
 - **Maintenance**: the daemon's log, restart the daemon, reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again).
 
 Everything except the name and line-in on/off applies at once, without interrupting playback.
+
+## Updates
+
+`link-update` (in the Linux root) does the work; the page only asks it. A new player binary, downloaded from a
+release (its sha256 from the same release must match; HTTPS with the certificate checked) or uploaded, is first
+checked: an ELF for 32-bit ARM, under 32 MB, that runs here and prints its version (`sendspin-link -V`). It is
+staged in `/data/sendspin-linux/update/`, and the player restarts. At the start, `sendspin-link-run` has
+`link-update boot` put it in place, keeping the one it replaces as `sendspin-link.prev`, and the new one runs on
+trial: once it has run for a minute it is kept. If it stops three times within its first minute, the fourth start
+puts the previous binary back by itself. *Go back* stages the previous binary again (the two swap). The update
+folder's `log` has what happened.
+
+This covers the player only: the kernel (`swdl`) and the Alpine root are updated by hand
+([install.md](install.md#updating)).
+
+## Backup
+
+*Download a backup* gives one text file: `[settings]` (as in `settings.conf`) and `[network]` (as in
+`network.conf`), with a header naming the version, the player and the date. The passwords (the page's, the Wi-Fi
+key and passphrase) go in only when *with the passwords* is ticked, which the page offers only while it has a
+password itself. Not in a backup: the device's identity (the Sendspin pairing, Home Assistant's key), so restoring
+onto a second Link does not make it a twin.
+
+*Restore* applies `[settings]` as if saved on the page: checked as a whole, nothing changed if any value is refused;
+settings this version does not know (a newer version's backup) are left out and named. `[network]` only when asked
+(*also the network settings*), as a network change on trial like the network form's. Without a Wi-Fi password in the
+backup, the Link keeps the key it has when the backup names the same network, and otherwise leaves the Wi-Fi as it is.
 
 ## Network changes are tried, then confirmed
 
@@ -202,7 +233,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | Request | |
 |---|---|
 | `GET /api/status` | live state |
-| `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`) |
+| `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`, `caps.update`, `caps.version`), the update state (`update`) |
 | `GET /api/log` | the daemon's log, last 64 kB |
 | `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
 | `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
@@ -211,5 +242,11 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |
+| `GET /api/backup` | the backup file; `?secrets=1` with the passwords (only while the page has one) |
+| `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "network", "note"}` |
+| `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`) |
+| `POST /api/update/install` | downloads, checks and stages the latest release; the player restarts into it: `{"ok", "version"}` |
+| `POST /api/update/rollback` | stages the previous version; the player restarts into it |
+| `POST /api/update/upload` | the body is a player binary (`Content-Type: application/octet-stream`, up to 32 MB): checked, staged, restarted into |
 
 The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

@@ -39,7 +39,9 @@
    "hw": "bool",
    "kernel": "string",
    "network": "bool",
-   "reboot_returns": "bool"
+   "reboot_returns": "bool",
+   "update": "bool",
+   "version": "string"
   },
   "settings": {
    "name": "Echo Link",

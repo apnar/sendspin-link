@@ -129,8 +129,10 @@ stock Fire OS, untouched.
 
 ## Updating
 
-- The daemon or the root's scripts: copy them over SSH (the daemon is `/usr/local/bin/sendspin-link`; init
-  restarts it), or rebuild `rootfs.tar`.
+- The player: the settings page's *Updates* (a release from GitHub, or a binary file), on trial with the previous
+  version kept ([settings.md](settings.md#updates)). Over SSH: `link-update stage <file>`, then `killall
+  sendspin-link` (the same trial), or copy it to `/usr/local/bin/sendspin-link` by hand (no trial).
+- The root's scripts: copy them over SSH, or rebuild `rootfs.tar`.
 - The kernel: write a new boot image to `swdl` from the running system
   (`dd if=boot-mainline-full.img of=/dev/mmcblk0p<swdl> conv=fsync`, swdl found by its `PARTNAME` in
   `/sys/class/block/*/uevent`), then `reboot`. To try a kernel without writing it, `kernel/dev/kexec-into.sh`.

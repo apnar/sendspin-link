@@ -1,0 +1,37 @@
+# A release for every v* tag: the Link's player binary and its sha256, which the settings page's "Check for an update"
+# finds (linux/overlay/usr/local/bin/link-update).  The version the binary reports is the tag (git describe).
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive, fetch-depth: 0 }
+      - name: zig 0.13.0
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" >> "$GITHUB_ENV"
+      - name: build
+        run: |
+          cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build-link -j"$(nproc)"
+          cp build-link/sendspin-link.stripped sendspin-link-armv7
+          # the version inside is the tag itself, not a later or dirty build
+          grep -a -q -x -F "$GITHUB_REF_NAME" <(strings sendspin-link-armv7)
+          sha256sum sendspin-link-armv7 > sendspin-link-armv7.sha256
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" sendspin-link-armv7 sendspin-link-armv7.sha256 \
+              --title "$GITHUB_REF_NAME" --generate-notes

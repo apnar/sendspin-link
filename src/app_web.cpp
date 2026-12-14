@@ -3,8 +3,10 @@
 #include <unistd.h>
 
 #include <cmath>
+#include <ctime>
 
 #include "app.h"
+#include "backup.h"
 #include "system_info.h"
 #include "util/clock.h"
 #include "util/fs.h"
@@ -58,6 +60,22 @@ void App::start_web() {
     // Wi-Fi: networks in range, and a test join beside the active interface (link-net does both)
     wh.wifi_scan = [this] { return net_.scan_json(); };
     wh.wifi_test = [this](const std::map<std::string, std::string>& form) { return net_.test_json(form); };
+    wh.backup = [this](bool secrets) { return backup_file(secrets); };
+    wh.restore = [this](const std::map<std::string, std::string>& form) { return restore_backup(form); };
+    // Updates of the player itself, where link-update is installed (the Link's root)
+    updater_ = std::make_unique<Updater>(ON_LINK && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
+    if (updater_->enabled()) {
+        Updater* u = updater_.get();
+        auto restarting = [this](bool r, std::string j) {
+            if (r) restart_at_.store(sl::mono_ms() + 800);   // after the answer has gone out
+            return j;
+        };
+        wh.update_check = [u] { return u->check_json(); };
+        wh.update_install = [u, restarting] { bool r = false; std::string j = u->install_json(&r); return restarting(r, j); };
+        wh.update_rollback = [u, restarting] { bool r = false; std::string j = u->rollback_json(&r); return restarting(r, j); };
+        wh.update_stage = [u, restarting](const std::string& f) { bool r = false; std::string j = u->stage_json(f, &r); return restarting(r, j); };
+        wh.update_upload_path = u->upload_path();
+    }
     wh.reboot = [this]() -> std::string {
         if (!net_.enabled()) return sl::json_ok(false);
         LOGI("reboot", "asked from the settings page");
@@ -113,6 +131,62 @@ std::string App::settings_json() {
     struct utsname un {};
     uname(&un);
     j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled()).add("reboot_returns", reboot_returns)
-                      .add("kernel", un.release).str());
+                      .add("kernel", un.release).add("update", updater_ && updater_->enabled())
+                      .add("version", SENDSPIN_LINK_VERSION).str());
+    if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
+    return j.str();
+}
+
+// The settings as a file (backup.h).  The passwords go in only when asked for and the page has a password: whoever
+// fetched it then gave that password, and could read and change everything already
+std::string App::backup_file(bool secrets) {
+    char date[32] = "";
+    {
+        std::lock_guard<std::mutex> z(sl::log::zone_mutex());
+        time_t now = time(nullptr);
+        struct tm tm {};
+        if (localtime_r(&now, &tm)) strftime(date, sizeof date, "%Y-%m-%d %H:%M", &tm);
+    }
+    NetworkSettings n;
+    if (net_.enabled()) n = net_.load();
+    std::lock_guard<std::mutex> l(cfg_mu_);
+    const bool with = secrets && !cfg_.web_password.empty();
+    return backup_text(cfg_, net_.enabled() ? &n : nullptr, with, SENDSPIN_LINK_VERSION, date);
+}
+
+// A backup back: its [settings] as if saved on the page, its [network] only with network=on (on trial, like the
+// page's network form).  Nothing is applied when the file does not parse or a setting in it is refused
+std::string App::restore_backup(const std::map<std::string, std::string>& form) {
+    auto it = form.find("backup");
+    if (it == form.end() || it->second.empty()) return sl::json_fail("no backup file");
+    std::map<std::string, std::string> set, net;
+    std::string err;
+    if (!backup_parse(it->second, &set, &net, &err)) return sl::json_fail(err);
+    // a backup from a newer version may hold settings this one does not have: left out, and said so
+    std::string skipped;
+    for (auto i = set.begin(); i != set.end();) {
+        if (setting_def(i->first)) { ++i; continue; }
+        skipped += (skipped.empty() ? "" : ", ") + i->first;
+        i = set.erase(i);
+    }
+    // the settings first, checked as a whole before anything changes (change_settings applies all or none)
+    bool restart = false;
+    if (!set.empty()) {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        err = change_settings(set, &restart);
+    }
+    if (!err.empty()) return sl::json_fail(err);
+    if (api_) api_->publish_all();
+    LOGI("settings", "restored from a backup (%zu settings)", set.size());
+    sl::Json j;
+    j.add("ok", true).add("restart", restart);
+    if (!skipped.empty()) j.add("skipped", skipped);
+    auto want = form.find("network");
+    if (want != form.end() && want->second == "on" && !net.empty() && net_.enabled()) {
+        std::string note;
+        auto nf = backup_network_form(net, net_.load().wifi_ssid, &note);
+        j.raw("network", net_.save(nf));
+        if (!note.empty()) j.add("note", note);
+    }
     return j.str();
 }

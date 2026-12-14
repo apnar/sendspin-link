@@ -8,6 +8,10 @@
 #include "sendspin/client.h"
 #include "util/text.h"
 
+#ifndef SENDSPIN_LINK_VERSION
+#define SENDSPIN_LINK_VERSION "dev"
+#endif
+
 namespace {
 
 #ifdef SL_LINK_HW
@@ -37,7 +41,8 @@ void usage(const char* p) {
             "  -m            no mDNS announcement\n"
             "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
-            "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n",
+            "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n"
+            "  -V            print the version and exit\n",
             p, sendspin::SendspinClientConfig::DEFAULT_SERVER_PORT, DEFAULT_WEB_PORT);
 }
 
@@ -51,7 +56,7 @@ Options::Options() : port(sendspin::SendspinClientConfig::DEFAULT_SERVER_PORT), 
 
 bool parse_options(int argc, char** argv, Options* o, int* exit_code) {
     // getopt: at start, on the main thread alone
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvh")) != -1;) {   // NOLINT(concurrency-mt-unsafe)
+    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvVh")) != -1;) {   // NOLINT(concurrency-mt-unsafe)
         switch (c) {
             case 'n': o->name = optarg; break;
             case 'd': o->state = optarg; break;
@@ -69,6 +74,10 @@ bool parse_options(int argc, char** argv, Options* o, int* exit_code) {
             case 'H': o->mdns_host = optarg; break;
             case 'L': o->probe = true; break;
             case 'v': o->verbose++; break;
+            case 'V':   // the version, and that this binary runs here (link-update checks a new one with it)
+                std::printf("%s\n", SENDSPIN_LINK_VERSION);
+                *exit_code = 0;
+                return false;
             default:
                 usage(argv[0]);
                 *exit_code = c == 'h' ? 0 : 2;

@@ -25,3 +25,5 @@ sl_test(wpa_psk_test wpa_psk_test.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
 sl_test(text_test text_test.cpp)
 # The output and the capture against a fake PCM device (their glitch handling and timing)
 sl_test(alsa_io_test alsa_io_test.cpp ${CMAKE_SOURCE_DIR}/src/alsa_output.cpp ${CMAKE_SOURCE_DIR}/src/alsa_capture.cpp ${CMAKE_SOURCE_DIR}/src/pcm_kernel.cpp)
+# The settings backup and restore's parsing, and the updater's version comparison
+sl_test(backup_test backup_test.cpp ${CMAKE_SOURCE_DIR}/src/backup.cpp ${CMAKE_SOURCE_DIR}/src/updater.cpp ${CMAKE_SOURCE_DIR}/src/settings.cpp ${CMAKE_SOURCE_DIR}/src/settings_schema.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)

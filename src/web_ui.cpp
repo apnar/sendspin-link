@@ -7,6 +7,7 @@
 #include "web_page.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -14,6 +15,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cerrno>
@@ -26,6 +28,7 @@ namespace {
 
 constexpr size_t MAX_HEADER = 8192;
 constexpr size_t MAX_BODY = 16384;
+constexpr size_t MAX_UPLOAD = 32u << 20;   // a player binary (about 2 MB today)
 
 std::string url_decode(const std::string& s) {
     std::string o;
@@ -72,7 +75,8 @@ bool send_all(int fd, const char* p, size_t n) {
 void respond(int fd, int code, const char* type, const std::string& body, const char* extra = "") {
     const char* text = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request"
                      : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found"
-                     : code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large" : "Error";
+                     : code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large"
+                     : code == 421 ? "Misdirected Request" : code == 500 ? "Internal Server Error" : "Error";
     char head[512];
     int n = std::snprintf(head, sizeof head,
                           "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
@@ -169,8 +173,11 @@ void WebUi::serve(int fd) {
     std::string line = head.substr(0, eol);
     size_t sp1 = line.find(' '), sp2 = line.find(' ', sp1 + 1);
     if (sp1 == std::string::npos || sp2 == std::string::npos) { respond(fd, 400, "text/plain", "bad request\n"); return; }
-    std::string method = line.substr(0, sp1), path = line.substr(sp1 + 1, sp2 - sp1 - 1);
-    if (size_t q = path.find('?'); q != std::string::npos) path.resize(q);
+    std::string method = line.substr(0, sp1), path = line.substr(sp1 + 1, sp2 - sp1 - 1), query;
+    if (size_t q = path.find('?'); q != std::string::npos) {
+        query = path.substr(q + 1);
+        path.resize(q);
+    }
 
     std::map<std::string, std::string> hdr;
     for (size_t i = eol + 2; i < head.size();) {
@@ -205,6 +212,9 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
+        else if (path == "/api/backup" && h_.backup)
+            respond(fd, 200, "text/plain; charset=utf-8", h_.backup(query == "secrets=1"),
+                    "Content-Disposition: attachment; filename=\"sendspin-link-backup.txt\"\r\n");
         else if (path == "/favicon.ico") respond(fd, 204, "text/plain", "");
         else respond(fd, 404, "text/plain", "not found\n");
         return;
@@ -214,6 +224,10 @@ void WebUi::serve(int fd) {
 
     size_t len = 0;
     if (auto it = hdr.find("content-length"); it != hdr.end()) len = std::strtoul(it->second.c_str(), nullptr, 10);
+    if (path == "/api/update/upload" && h_.update_stage && !h_.update_upload_path.empty()) {
+        upload(fd, len, body);
+        return;
+    }
     if (len > MAX_BODY) { respond(fd, 413, "text/plain", "body too large\n"); return; }
     while (body.size() < len) {
         ssize_t n = recv_by(fd, buf, sizeof buf, deadline);
@@ -231,5 +245,43 @@ void WebUi::serve(int fd) {
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
     else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
     else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
+    else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));
+    else if (path == "/api/update/check" && h_.update_check) respond(fd, 200, "application/json", h_.update_check());
+    else if (path == "/api/update/install" && h_.update_install) respond(fd, 200, "application/json", h_.update_install());
+    else if (path == "/api/update/rollback" && h_.update_rollback) respond(fd, 200, "application/json", h_.update_rollback());
     else respond(fd, 404, "text/plain", "not found\n");
+}
+
+// A new player binary as the body: straight into a file (not held in memory), 2 minutes for it all, then staged
+void WebUi::upload(int fd, size_t len, const std::string& start) {
+    if (len == 0 || len > MAX_UPLOAD) { respond(fd, 413, "text/plain", "a binary of up to 32 MB\n"); return; }
+    const std::string& path = h_.update_upload_path;
+    int out = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
+    if (out < 0) { respond(fd, 500, "text/plain", "cannot write the upload\n"); return; }
+    auto put = [out](const char* p, size_t n) {
+        while (n) {
+            ssize_t w = ::write(out, p, n);
+            if (w <= 0) return false;
+            p += w;
+            n -= static_cast<size_t>(w);
+        }
+        return true;
+    };
+    size_t got = std::min(start.size(), len);
+    bool ok = put(start.data(), got);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+    char buf[16384];
+    while (ok && got < len) {
+        ssize_t n = recv_by(fd, buf, std::min(sizeof buf, len - got), deadline);
+        if (n <= 0) { ok = false; break; }
+        ok = put(buf, static_cast<size_t>(n));
+        got += static_cast<size_t>(n);
+    }
+    ::close(out);
+    if (!ok) {
+        ::unlink(path.c_str());
+        respond(fd, 400, "text/plain", "upload incomplete\n");
+        return;
+    }
+    respond(fd, 200, "application/json", h_.update_stage(path));
 }

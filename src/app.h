@@ -36,6 +36,7 @@
 #include "player_glue.h"
 #include "settings.h"
 #include "status.h"
+#include "updater.h"
 #include "web_ui.h"
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
@@ -92,6 +93,8 @@ private:
     // Shared by the page, Home Assistant and the button: checked, saved, applied by the main loop.  Under cfg_mu_;
     // the error text ("" = taken) and whether the daemon restarts for it
     std::string change_settings(const std::map<std::string, std::string>& form, bool* restart);
+    std::string backup_file(bool secrets);
+    std::string restore_backup(const std::map<std::string, std::string>& form);
     EsphomeApi::State ha_state(uint32_t key);                         // app_ha.cpp
     void ha_command(uint32_t key, const EsphomeApi::State& v);        // app_ha.cpp
     std::string status_json();                                        // app_web.cpp
@@ -128,6 +131,8 @@ private:
     std::mutex mdns_txt_mu_;                 // mdns_esphome_txt_ is set after the API thread runs, which may call it
     std::function<void()> mdns_esphome_txt_;
     std::unique_ptr<WebUi> web_;
+    std::unique_ptr<Updater> updater_;                // the page's updates (link-update)
+    const int64_t started_ms_ = sl::mono_ms();        // for the update's trial: kept after a minute's run
     std::unique_ptr<Improv> improv_;
     std::unique_ptr<BlePeripheral> ble_;
 

@@ -1,0 +1,150 @@
+#!/bin/sh
+# link-update: updates of the player itself (the sendspin-link binary; the kernel and the Alpine root are updated by
+# hand, docs/install.md).  A new binary is staged as update/sendspin-link.new; `boot` (sendspin-link-run, before
+# each start of the player) puts it in place, keeps the one it replaces as update/sendspin-link.prev, and starts a
+# trial: the player confirms it once it has run for a minute (`confirm`).  Three starts without that and the
+# previous binary comes back by itself.
+#
+#   link-update boot                sendspin-link-run, at each start
+#   link-update confirm VERSION     the player, a minute after its start, while a trial runs
+#   link-update check               the latest release on GitHub: tag=, url=, sum= lines
+#   link-update fetch URL SUM_URL   download a release's binary and its .sha256, check, stage
+#   link-update stage FILE          an uploaded binary: check, stage (the file is moved)
+#   link-update rollback            stage the previous binary again
+#   link-update status              prev=, prev_version=, trial=, last= lines
+#
+# Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
+# happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_UPDATE_MACHINE (the ELF machine a
+# binary must be for: 40, ARM), LINK_UPDATE_REPO, LINK_UPDATE_API.
+set -u
+R=${LINK_UPDATE_ROOT:-}
+U=$R/data/sendspin-linux/update
+BIN=$R/usr/local/bin/sendspin-link
+REPO=${LINK_UPDATE_REPO:-apnar/sendspin-link}
+API=${LINK_UPDATE_API:-https://api.github.com}
+MACHINE=${LINK_UPDATE_MACHINE:-40}
+ASSET=sendspin-link-armv7
+TRIES=3
+mkdir -p "$U"
+
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
+fail() { echo "error=$*"; log "failed: $*"; exit 1; }
+last() { echo "$(date '+%Y-%m-%d %H:%M') $*" > "$U/last"; }
+
+# Into place by a copy beside it and a rename in its own folder (the update folder is on another mount)
+put() { cp -p "$1" "$BIN.tmp" && mv -f "$BIN.tmp" "$BIN"; }
+
+# A binary fit to run here: an ELF for 32-bit ARM, under 32 MB, that runs and prints its version (into V)
+check_bin() {
+    [ -s "$1" ] || fail "an empty file"
+    [ "$(stat -c %s "$1")" -lt 33554432 ] || fail "too large for the player"
+    [ "$(od -An -tx1 -N4 "$1" | tr -d ' \n')" = 7f454c46 ] || fail "not a Linux program"
+    m=$(od -An -tu2 -j18 -N2 "$1" | tr -d ' \n')
+    [ "$m" = "$MACHINE" ] || fail "built for another processor (ELF machine $m)"
+    chmod 755 "$1"
+    V=$(timeout 10 "$1" -V 2> /dev/null | head -n 1) || V=""
+    [ -n "$V" ] || fail "does not run here"
+}
+
+cmd_stage() {
+    [ -f "$1" ] || fail "no such file"
+    check_bin "$1"
+    mv -f "$1" "$U/sendspin-link.new" || fail "could not stage it"
+    echo "$V" > "$U/sendspin-link.new.version"
+    log "staged $V"
+    echo "version=$V"
+}
+
+cmd_boot() {
+    if [ -f "$U/sendspin-link.new" ]; then
+        new=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")
+        if [ -f "$BIN" ]; then
+            cp -p "$BIN" "$U/sendspin-link.prev"
+            timeout 10 "$BIN" -V 2> /dev/null | head -n 1 > "$U/sendspin-link.prev.version"
+        fi
+        if put "$U/sendspin-link.new"; then
+            rm -f "$U/sendspin-link.new" "$U/sendspin-link.new.version"
+            echo 0 > "$U/trial"
+            log "installed $new (on trial)"
+            last "installed $new, on trial"
+        else
+            log "could not install $new"
+        fi
+        return 0
+    fi
+    [ -f "$U/trial" ] || return 0
+    n=$(( $(cat "$U/trial" 2> /dev/null || echo 0) + 1 ))
+    if [ "$n" -lt "$TRIES" ] || [ ! -f "$U/sendspin-link.prev" ]; then
+        echo "$n" > "$U/trial"
+        return 0
+    fi
+    prev=$(cat "$U/sendspin-link.prev.version" 2> /dev/null || echo "?")
+    if put "$U/sendspin-link.prev"; then
+        rm -f "$U/trial"
+        log "rolled back to $prev: the new player stopped $TRIES times within its first minute"
+        last "rolled back to $prev: the new version stopped $TRIES times within its first minute"
+    fi
+}
+
+cmd_confirm() {
+    [ -f "$U/trial" ] || return 0
+    rm -f "$U/trial"
+    log "kept $1"
+    last "updated to $1"
+}
+
+cmd_check() {
+    j=$(wget -q -T 20 -O - --header "Accept: application/vnd.github+json" "$API/repos/$REPO/releases/latest") ||
+        fail "GitHub could not be reached, or the project has no release yet"
+    # one JSON member a line is enough for the three values (GitHub's strings carry no commas here)
+    # shellcheck disable=SC2020  # (each of the three characters to a line end)
+    lines=$(printf '%s' "$j" | tr ',{}' '\n\n\n')
+    tag=$(printf '%s\n' "$lines" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+    url=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET\)\".*|\1|p" | head -n 1)
+    sum=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET.sha256\)\".*|\1|p" | head -n 1)
+    [ -n "$tag" ] || fail "no release found"
+    if [ -z "$url" ] || [ -z "$sum" ]; then fail "the latest release ($tag) has no binary for the Link"; fi
+    echo "tag=$tag"
+    echo "url=$url"
+    echo "sum=$sum"
+}
+
+cmd_fetch() {
+    case "$1$2" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
+    case "$1" in https://*) ;; *) fail "not an https address" ;; esac
+    case "$2" in https://*) ;; *) fail "not an https address" ;; esac
+    f=$U/download
+    rm -f "$f"
+    want=$(wget -q -T 20 -O - "$2" | cut -d ' ' -f 1) || fail "the checksum could not be downloaded"
+    [ ${#want} = 64 ] || fail "no checksum in the release"
+    wget -q -T 120 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
+    got=$(sha256sum "$f" | cut -d ' ' -f 1)
+    [ "$got" = "$want" ] || { rm -f "$f"; fail "the download does not match its checksum"; }
+    cmd_stage "$f"
+}
+
+cmd_rollback() {
+    [ -f "$U/sendspin-link.prev" ] || fail "no previous version kept"
+    cp -p "$U/sendspin-link.prev" "$U/sendspin-link.new" || fail "could not stage it"
+    cp "$U/sendspin-link.prev.version" "$U/sendspin-link.new.version" 2> /dev/null
+    log "going back to $(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")"
+    echo "version=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")"
+}
+
+cmd_status() {
+    if [ -f "$U/sendspin-link.prev" ]; then echo "prev=1"; else echo "prev=0"; fi
+    echo "prev_version=$(cat "$U/sendspin-link.prev.version" 2> /dev/null)"
+    echo "trial=$(cat "$U/trial" 2> /dev/null)"
+    echo "last=$(cat "$U/last" 2> /dev/null)"
+}
+
+case "${1:-}" in
+    boot) cmd_boot ;;
+    confirm) cmd_confirm "${2:-?}" ;;
+    check) cmd_check ;;
+    fetch) [ $# = 3 ] || fail "fetch URL SUM_URL"; cmd_fetch "$2" "$3" ;;
+    stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;
+    rollback) cmd_rollback ;;
+    status) cmd_status ;;
+    *) echo "usage: link-update boot|confirm VERSION|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
+esac

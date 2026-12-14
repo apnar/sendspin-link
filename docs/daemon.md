@@ -22,10 +22,11 @@ for the hardware, for protocol tests against a real server).
 | `app_setup.cpp` | the setup from a phone: Improv's hooks |
 | `settings.cpp`, `settings_schema.cpp`, `wpa_psk.cpp` | the settings files, each setting defined once, WPA2's key from a passphrase |
 | `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join, the connection's status |
+| `updater.cpp`, `backup.cpp` | the player's updates through `link-update` (staged, on trial, rolled back), the settings backup and restore |
 | `clock_sync.cpp` | the wall clock: Home Assistant's time and zone, the hand-over to NTP |
 | `system_info.cpp`, `status.h` | the System panel's readings; the status the page and Home Assistant show |
 | `player_glue.h` | sendspin-cpp's listeners for the player and source roles |
-| `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover), the line-in, the mixer |
+| `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `pcm_kernel.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover), the line-in, the PCM device they share (`pcm_io.h`), the mixer |
 | `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button |
 | `host_audio.h` | the PC build's stand-ins for the audio and the hardware |
 | `esphome_api.cpp`, `web_ui.cpp` + `web_page.h`, `mdns_responder.cpp` | the ESPHome API, the settings page's server and page, mDNS |

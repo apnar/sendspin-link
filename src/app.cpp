@@ -212,6 +212,7 @@ bool App::loop_once() {
     publish_status();
     if (!host_name_same()) return false;
     controls();
+    if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_);
     announce_cycle();
     persist_volume();
     source_signal();

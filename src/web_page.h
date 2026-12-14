@@ -277,6 +277,46 @@ a { color:var(--accent); }
   </form>
 </section>
 
+<section id="update-sec" class="hidden">
+  <h2>Updates</h2>
+  <p class="note">Updates of the player itself (the kernel and the Linux root are updated by hand). A new version runs
+  on trial: if it stops three times within its first minute, the previous one comes back by itself.</p>
+  <div class="grid">
+    <div class="stat"><div class="k">This version</div><div class="v" id="upd-version">?</div></div>
+    <div class="stat"><div class="k">Last change</div><div class="v" id="upd-last">-</div></div>
+  </div>
+  <div class="actions">
+    <button class="plain" id="upd-check">Check for an update</button>
+    <button class="hidden" id="upd-install">Install</button>
+    <button class="plain hidden" id="upd-back">Go back</button>
+    <span class="msg" id="upd-msg"></span>
+  </div>
+  <div class="actions">
+    <input type="file" id="upd-file">
+    <button class="plain" id="upd-upload">Install this file</button>
+  </div>
+  <p class="note" style="margin-top:8px">Checking asks GitHub (only when you press the button) for the project's latest
+  release. A file: the <code>sendspin-link-armv7</code> binary of a release, or one you built.</p>
+</section>
+
+<section>
+  <h2>Backup</h2>
+  <p class="note">The settings as a file, to keep or to set up another Link the same way. The device's identity (its
+  pairing with Music Assistant, Home Assistant's key) is not in it.</p>
+  <div class="actions">
+    <button class="plain" id="backup-btn">Download a backup</button>
+    <label id="backup-secrets-l" class="hidden"><input type="checkbox" id="backup-secrets"> with the passwords</label>
+  </div>
+  <div class="actions">
+    <input type="file" id="restore-file" accept=".txt,text/plain">
+    <label class="net"><input type="checkbox" id="restore-net"> also the network settings (on trial)</label>
+    <button class="plain" id="restore-btn">Restore</button>
+    <span class="msg" id="restore-msg"></span>
+  </div>
+  <p class="note" style="margin-top:8px">The passwords (this page's, the Wi-Fi's) can go in only while this page has a
+  password itself. Restored without them, Wi-Fi keeps the key the Link has for the same network.</p>
+</section>
+
 <section>
   <h2>Maintenance</h2>
   <div class="actions" style="margin-top:0">
@@ -330,6 +370,15 @@ async function loadSettings() {
   if (sv !== "last") $("#startup_volume_n").value = sv;
   $("#web_password").value = "";
   $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
+  $("#backup-secrets-l").classList.toggle("hidden", !d.settings.password_set);
+  $("#update-sec").classList.toggle("hidden", !caps.update);
+  if (caps.update && d.update) {
+    $("#upd-version").textContent = caps.version;
+    $("#upd-last").textContent = d.update.last || "-";
+    const back = $("#upd-back");
+    back.classList.toggle("hidden", !d.update.prev);
+    back.textContent = "Go back to " + (d.update.prev_version || "the previous version");
+  }
   if (d.network) {
     for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el && typeof v === "string") el.value = v; }
     $("#wifi_open").value = d.network.wifi_open ? "on" : "off";
@@ -488,6 +537,65 @@ $("#ha-forget").addEventListener("click", async () => {
   try { const r = await post("/api/esphome/forget", {}); msg(m, r.ok ? "Forgotten." : "Not done.", r.ok ? "ok" : "err"); loadStatus(); }
   catch (e) { msg(m, e.message, "err"); }
 });
+// Backup and restore
+$("#backup-btn").addEventListener("click", () => {
+  location.href = "/api/backup" + ($("#backup-secrets").checked ? "?secrets=1" : "");
+});
+$("#restore-btn").addEventListener("click", async () => {
+  const m = $("#restore-msg"), f = $("#restore-file").files[0];
+  if (!f) { msg(m, "Choose a backup file first.", "err"); return; }
+  if (f.size > 15000) { msg(m, "That is not a backup (too large).", "err"); return; }
+  msg(m, "Restoring\u2026");
+  try {
+    const r = await post("/api/restore", { backup: await f.text(), network: $("#restore-net").checked ? "on" : "off" });
+    if (!r.ok) { msg(m, r.errors || "Not restored", "err"); return; }
+    let t = "Restored." + (r.skipped ? " Left out (not in this version): " + r.skipped + "." : "") + (r.note ? " " + r.note : "");
+    if (r.network && !r.network.ok) t += " The network settings were not applied: " + (r.network.errors || "?");
+    msg(m, t, r.network && !r.network.ok ? "warn" : "ok");
+    if (r.network && r.network.ok && !r.network.unchanged) netApplied($("#restore-msg"), r.network);
+    if (r.restart) waitBack(m); else loadSettings();
+  } catch (e) { msg(m, "Not restored: " + e.message, "err"); }
+});
+
+// Updates
+let updLatest = "";
+$("#upd-check").addEventListener("click", async () => {
+  const m = $("#upd-msg"), b = $("#upd-install");
+  msg(m, "Asking GitHub\u2026");
+  b.classList.add("hidden");
+  try {
+    const r = await post("/api/update/check", {});
+    if (!r.ok) { msg(m, r.errors || "Could not check", "err"); return; }
+    updLatest = r.latest;
+    if (r.compare === "same") msg(m, "Up to date: " + r.latest + " is the latest release.", "ok");
+    else if (r.compare === "ahead") msg(m, "This build is newer than the latest release (" + r.latest + ").", "ok");
+    else { msg(m, "The latest release is " + r.latest + ".", "warn"); b.textContent = "Install " + r.latest; b.classList.remove("hidden"); }
+  } catch (e) { msg(m, e.message, "err"); }
+});
+async function updAction(url, what, body) {
+  const m = $("#upd-msg");
+  msg(m, what + "\u2026 (the player restarts into it)");
+  try {
+    const r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
+      "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
+    if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
+    msg(m, r.version + " is in place; restarting\u2026", "warn");
+    waitBack(m);
+  } catch (e) { msg(m, e.message, "err"); }
+}
+$("#upd-install").addEventListener("click", () => {
+  if (confirm("Install " + updLatest + "?\n\nThe player restarts into it (music stops for a few seconds).")) updAction("/api/update/install", "Downloading " + updLatest);
+});
+$("#upd-back").addEventListener("click", () => {
+  if (confirm($("#upd-back").textContent + "?\n\nThe player restarts into it.")) updAction("/api/update/rollback", "Going back");
+});
+$("#upd-upload").addEventListener("click", () => {
+  const f = $("#upd-file").files[0];
+  if (!f) { msg($("#upd-msg"), "Choose a file first.", "err"); return; }
+  if (confirm("Install " + f.name + "?\n\nIt is checked first (a program for the Link that runs); then the player restarts into it."))
+    updAction("/api/update/upload", "Uploading " + f.name, f);
+});
+
 $("#log-btn").addEventListener("click", async () => {
   const p = $("#log");
   p.classList.remove("hidden");
