@@ -39,6 +39,7 @@ struct Inputs {
     double line_pct = 100;     // that level
     bool headphones = false;   // plugged
     bool digital_variable = false;   // optical and coax follow the volume (else they carry the stream as it is)
+    bool hp_mutes_rca = false; // headphones plugged in silence the RCA outputs and the sub
     BassConfig bass;
 };
 
@@ -53,7 +54,7 @@ struct Inputs {
 inline Levels levels(const Inputs& in) {
     Levels o;
     const long player = in.muted ? 0 : value(in.player_pct);
-    const long line = in.muted ? 0 : in.line_fixed ? value(in.line_pct) : player;
+    const long line = in.muted || (in.hp_mutes_rca && in.headphones) ? 0 : in.line_fixed ? value(in.line_pct) : player;
     constexpr long PAD = 2 * BassConfig::PAD_DB;
     o.aout1 = line > 0 && in.bass.highpass_on() ? std::min(FULL, line + PAD) : line;
     o.aout3 = line;

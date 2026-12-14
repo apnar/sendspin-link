@@ -73,7 +73,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 
 Bluetooth sink (large); a setup access point for phones without the Home Assistant app; IPv6 for mDNS, HTTP
 and the ESPHome API; Sendspin visualizer role on the LED ring and color role on the button LED;
-balance/EQ; muting line out while headphones are plugged. All **open**. (Settings export/import: done 145523c.)
+balance/EQ (done 2026-12-14, M12); muting line out while headphones are plugged (done 2026-12-14, `hp_mutes_rca`). The rest **open**. (Settings export/import: done 145523c.)
 
 ### Suggested cuts
 

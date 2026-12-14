@@ -40,6 +40,7 @@ struct Settings {
     int bass = 0, treble = 0;              // -12..12 dB: shelves on the RCA outputs (100 Hz, 8 kHz)
     int balance = 0;                       // -100 (left) .. 100 (right), the RCA outputs
     bool rca_mono = false;                 // the RCA outputs in mono
+    bool hp_mutes_rca = false;             // headphones plugged in silence the RCA outputs and the sub
     std::string startup_volume = "last";   // last | 0..100
     int knob_step = 2;                     // volume points per knob step
     std::string button = "play_pause";     // play_pause | mute | none (two presses: next, three: previous)

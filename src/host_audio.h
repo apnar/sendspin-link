@@ -175,6 +175,7 @@ public:
     }
     void set_output_options(bool, int, int) {}
     void set_adc_gain(int) {}
+    void set_hp_mutes_rca(bool) {}
     void set_bass(const BassConfig&) {}
     void set_input_mode(InputMode) {}
     void set_coax_first(bool) {}

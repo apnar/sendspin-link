@@ -194,6 +194,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `bass`, `treble` | `0` | -12 to 12 (dB: shelves at 100 Hz and 8 kHz on the RCA outputs; a boost lowers the RCA level by as much first) |
 | `balance` | `0` | -100 (left only) to 100 (right only), the RCA outputs |
 | `rca_mono` | `off` | `on` (the RCA outputs both carry the mono mix), `off` |
+| `hp_mutes_rca` | `off` | `on` (headphones plugged in silence the RCA outputs and the sub, fixed level or not), `off` |
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |

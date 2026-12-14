@@ -58,6 +58,7 @@ from either side shows on the other at once.
 | Bass, Treble | number -12 to +12 dB | `bass`, `treble` |
 | Balance | number -100 to 100 | `balance` |
 | RCA outputs in mono | switch | `rca_mono` |
+| Headphones mute the RCA outputs | switch | `hp_mutes_rca` |
 | Line-in streaming | switch (restarts the player) | `line_in` |
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | RCA input gain | number -15 to +15 dB | `line_in_gain` |

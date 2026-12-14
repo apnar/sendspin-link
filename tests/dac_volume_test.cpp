@@ -94,6 +94,21 @@ int main() {
     o = dac::levels(in);
     check(o.aout2 == 0 && o.digital_att == 24, "headphones unplugged: AOUT2 muted, S/PDIF still follows");
 
+    // headphones muting the RCA outputs (and the sub), when set
+    in = {};
+    in.player_pct = 50;
+    in.headphones = true;
+    in.hp_mutes_rca = true;
+    in.bass.sub = BassConfig::LOWPASS;
+    o = dac::levels(in);
+    check(o.aout1 == 0 && o.aout3 == 0 && o.aout2 == value(50), "headphones in, set to mute RCA: RCA and sub silent, headphones play");
+    in.line_fixed = true;
+    o = dac::levels(in);
+    check(o.aout1 == 0, "... a fixed RCA level too");
+    in.headphones = false;
+    o = dac::levels(in);
+    check(o.aout1 > 0 && o.aout3 > 0, "headphones out: the RCA outputs back");
+
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

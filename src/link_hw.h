@@ -57,6 +57,7 @@ public:
     // Optical and coax volume-controlled (else the stream as it is); on_digital_att (set once, before the first call)
     // hears the attenuation the output thread gives their samples (alsa_output.h set_digital_att)
     void set_digital_out(bool variable);
+    void set_hp_mutes_rca(bool on) { hp_mutes_rca_.store(on); apply_volume(); }
     std::function<void(int)> on_digital_att;
 
     // Main loop: the plug detects once a second; true when the input changed
@@ -107,6 +108,7 @@ private:
     BassConfig bass_;                    // (bass_mu_)
     std::atomic<int> sub_trim_{-1};      // the last trim told
     std::atomic<bool> digital_variable_{false};
+    std::atomic<bool> hp_mutes_rca_{false};
     std::atomic<int> digital_att_{-2};   // the last attenuation told
     int spdif_mute_ = -1;                // the CS8406's mute as last set (-1: not yet)
     long aout2_ = -1;                    // AOUT2 as last set (-1: not yet; under vol_mu_)

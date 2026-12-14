@@ -304,6 +304,7 @@ void App::apply_hw(const Settings& c) {
     hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
     hw_.set_adc_gain(c.line_in_gain);
     hw_.set_digital_out(c.digital_out == "variable");
+    hw_.set_hp_mutes_rca(c.hp_mutes_rca);
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
     hw_.set_status_light(c.status_light);

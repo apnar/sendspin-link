@@ -73,6 +73,7 @@
    "sub_polarity": "normal",
    "sub_delay": "0",
    "mains_highpass": "off",
+   "hp_mutes_rca": "off",
    "bass": "0",
    "treble": "0",
    "balance": "0",

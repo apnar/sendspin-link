@@ -69,6 +69,9 @@ std::vector<SettingDef> make() {
     add({.key = "mains_highpass", .type = D::BOOL, .flag = &S::mains_highpass,
          .ha = {.key = HK_MAINS_HP, .object_id = "rca_high_pass", .name = "RCA high-pass at the crossover",
                 .icon = "mdi:filter", .hw = true}});
+    add({.key = "hp_mutes_rca", .type = D::BOOL, .flag = &S::hp_mutes_rca,
+         .ha = {.key = HK_HP_MUTES_RCA, .object_id = "headphones_mute_rca", .name = "Headphones mute the RCA outputs",
+                .icon = "mdi:headphones", .hw = true}});
     add({.key = "bass", .type = D::INT, .num = &S::bass, .lo = -12, .hi = 12, .range = "-12 to +12 dB",
          .ha = {.key = HK_BASS, .object_id = "bass", .name = "Bass", .icon = "mdi:speaker", .unit = "dB", .mode = 2,
                 .hw = true}});

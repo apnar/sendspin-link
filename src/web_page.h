@@ -161,6 +161,8 @@ a { color:var(--accent); }
       <div><select id="digital_out" name="digital_out"><option value="fixed">As the stream is</option><option value="variable">Volume-controlled</option></select>
       <div class="help">As the stream is: bit-exact, for a receiver or DAC with its own volume control. Volume-controlled:
       for powered speakers or a soundbar without one; the volume is applied to the samples (24-bit, dithered).</div></div></div>
+    <div class="row"><label for="hp_mutes_rca">Headphones plugged in</label>
+      <div><select id="hp_mutes_rca" name="hp_mutes_rca"><option value="off">The RCA outputs play on</option><option value="on">The RCA outputs and the sub go silent</option></select></div></div>
     <div class="row"><label for="sub_out">Sub out</label>
       <div><select id="sub_out" name="sub_out"><option value="lowpass">Low-pass (the Link's crossover)</option>
         <option value="full">Full range (the sub filters)</option><option value="off">Off</option></select>

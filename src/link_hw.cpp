@@ -117,6 +117,7 @@ void LinkHw::apply_volume() {
     in.line_pct = line_level_.load();
     in.headphones = headphones_.load();
     in.digital_variable = digital_variable_.load();
+    in.hp_mutes_rca = hp_mutes_rca_.load();
     {
         std::lock_guard<std::mutex> l(bass_mu_);
         in.bass = bass_;
