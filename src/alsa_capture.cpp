@@ -3,7 +3,9 @@
 #include "util/clock.h"
 #include "util/log.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <thread>
 #include <cstdio>
@@ -29,7 +31,7 @@ bool AlsaCapture::open_pcm() {
     c.capture = true;
     c.rate = RATE;
     c.channels = CHANNELS;
-    c.sample_bits = 16;
+    c.sample_bits = bits_ == 24 ? 32 : 16;
     c.period = PERIOD_FRAMES;
     c.periods = PERIODS;   // a full buffer is an overrun: recover() starts again
     if (!pcm || !pcm->open(c)) return false;
@@ -49,7 +51,7 @@ bool AlsaCapture::start() {
     if (!open_pcm()) return false;
     run_.store(true);
     thread_ = std::thread([this] { run(); });
-    LOGI("capture", "card %d device %d, %u Hz %u ch, %u ms periods", CARD, device_, RATE, CHANNELS,
+    LOGI("capture", "card %d device %d, %u Hz %u ch %d-bit, %u ms periods", CARD, device_, RATE, CHANNELS, bits_,
                  PERIOD_FRAMES * 1000 / RATE);
     return true;
 }
@@ -62,7 +64,7 @@ void AlsaCapture::stop() {
 
 void AlsaCapture::run() {
     set_realtime("capture", 55);
-    std::vector<int16_t> buf(PERIOD_FRAMES * CHANNELS);
+    std::vector<uint8_t> buf(PERIOD_FRAMES * frame_bytes());
     uint32_t got = 0;          // frames of the period read so far
     unsigned reopens = 0;
     int64_t last_data_ms = sl::mono_ms();
@@ -85,7 +87,7 @@ void AlsaCapture::run() {
     };
     while (run_.load()) {
         if (!pcm_) { reopen(); continue; }
-        long r = pcm_->transfer(buf.data() + static_cast<size_t>(got) * CHANNELS, PERIOD_FRAMES - got);
+        long r = pcm_->transfer(buf.data() + static_cast<size_t>(got) * frame_bytes(), PERIOD_FRAMES - got);
         if (r > 0) {
             got += static_cast<uint32_t>(r);
             last_data_ms = sl::mono_ms();
@@ -127,19 +129,53 @@ void AlsaCapture::run() {
     present_.store(false);
 }
 
-void AlsaCapture::on_period(const int16_t* s, int64_t capture_us) {
-    size_t n = PERIOD_FRAMES * CHANNELS;
-    double sum = 0;
-    for (size_t i = 0; i < n; i++) sum += static_cast<double>(s[i]) * s[i];
+void AlsaCapture::on_period(const uint8_t* raw, int64_t capture_us) {
+    const size_t n = PERIOD_FRAMES * CHANNELS;
+    // each sample against full scale (24-bit: the low 24 bits of a little-endian word, sign-extended)
+    auto sample = [&](size_t i) -> double {
+        if (bits_ == 16) {
+            int16_t v;
+            std::memcpy(&v, raw + i * 2, 2);
+            return v / 32768.0;
+        }
+        uint32_t u;
+        std::memcpy(&u, raw + i * 4, 4);
+        auto v = static_cast<int32_t>(u << 8) >> 8;
+        return v / 8388608.0;
+    };
+    double sum = 0, top = 0;
+    for (size_t i = 0; i < n; i++) {
+        const double x = sample(i);
+        sum += x * x;
+        top = std::max(top, std::fabs(x));
+    }
     double ms = sum / static_cast<double>(n);
-    level_.store(ms > 0 ? static_cast<float>(10.0 * std::log10(ms / (32768.0 * 32768.0))) : -120.0f,
-                 std::memory_order_relaxed);
+    level_.store(ms > 0 ? static_cast<float>(10.0 * std::log10(ms)) : -120.0f, std::memory_order_relaxed);
     uint32_t period_ms = PERIOD_FRAMES * 1000 / RATE;
+    // the peak held for a second; a sample within 0.01 dB of full scale is a clip (the ADC's or the source's)
+    const float pk = top > 0 ? static_cast<float>(20.0 * std::log10(top)) : -120.0f;
+    peak_age_ms_ += period_ms;
+    if (pk >= peak_.load(std::memory_order_relaxed) || peak_age_ms_ >= 1000) {
+        peak_.store(pk, std::memory_order_relaxed);
+        peak_age_ms_ = 0;
+    }
+    if (top >= 0.999) {
+        clip_hold_ms_.store(2000, std::memory_order_relaxed);
+        ++clips_;
+    } else if (int h = clip_hold_ms_.load(std::memory_order_relaxed); h > 0) {
+        clip_hold_ms_.store(h - static_cast<int>(period_ms), std::memory_order_relaxed);
+    }
     if (ms >= threshold_ms_.load(std::memory_order_relaxed)) { above_ms_ += period_ms; below_ms_ = 0; }
     else { below_ms_ += period_ms; above_ms_ = 0; }
     if (!present_.load(std::memory_order_relaxed) && above_ms_ >= PRESENT_HOLD_MS) present_.store(true);
     if (present_.load(std::memory_order_relaxed) && below_ms_ >= absent_hold_ms_.load(std::memory_order_relaxed)) present_.store(false);
 
-    if (streaming_.load(std::memory_order_relaxed) && sink_)
-        sink_(reinterpret_cast<const uint8_t*>(s), n * sizeof(int16_t), capture_us);
+    if (!streaming_.load(std::memory_order_relaxed) || !sink_) return;
+    if (bits_ == 16) {
+        sink_(raw, n * 2, capture_us);
+        return;
+    }
+    packed_.resize(n * 3);
+    for (size_t i = 0; i < n; i++) std::memcpy(packed_.data() + i * 3, raw + i * 4, 3);   // (little-endian: the low three)
+    sink_(packed_.data(), packed_.size(), capture_us);
 }

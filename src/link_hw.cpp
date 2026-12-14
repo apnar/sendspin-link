@@ -83,7 +83,6 @@ void LinkHw::route_init() {
     ctl_.set_bool("O04 I06 Switch", true);
     ctl_.set_bool("O09 I03 Switch", true);
     ctl_.set_bool("O10 I04 Switch", true);
-    ctl_.set_int("CS42526 ADC Gain", {23});
     apply_volume();
 }
 

@@ -21,6 +21,8 @@ struct Settings {
     std::string input = "auto";            // auto | rca | optical | coax
     std::string auto_priority = "optical"; // auto with both digital inputs plugged: optical | coax first
     bool line_in = true;                   // the source role at all                            (restart)
+    std::string line_in_bits = "24";       // 24 | 16: the line-in's samples to Music Assistant (restart)
+    int line_in_gain = 8;                  // the ADC's gain on the RCA input, -15..15 dB (Amazon's: +8)
     int signal_threshold = -50;            // dBFS: above it the input has a signal
     int signal_hold = 3;                   // s below the threshold before the signal counts as gone
     std::string line_out = "variable";     // the RCA outputs: variable (the player's volume) | fixed

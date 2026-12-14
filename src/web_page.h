@@ -121,6 +121,14 @@ a { color:var(--accent); }
       have no plug detection).</div></div></div>
     <div class="row" id="prio-row"><label for="auto_priority">With both digital inputs plugged</label>
       <div><select id="auto_priority" name="auto_priority"><option value="optical">Optical first</option><option value="coax">Coaxial first</option></select></div></div>
+    <div class="row"><label for="line_in_gain">RCA input gain</label>
+      <div><input type="range" id="line_in_gain" name="line_in_gain" min="-15" max="15" step="1"> <span data-show="line_in_gain"></span> dB
+      <div class="help">The ADC's gain on the RCA jacks (+8 dB is Amazon's). Lower it when the status shows the line-in
+      clipping; raise it for a quiet source. The digital inputs are as they arrive. The RCA input is line level: a
+      turntable needs a phono preamp.</div></div></div>
+    <div class="row"><label for="line_in_bits">Samples to Music Assistant</label>
+      <div><select id="line_in_bits" name="line_in_bits"><option value="24">24-bit</option><option value="16">16-bit</option></select>
+      <div class="help">24-bit keeps the converter's full resolution (FLAC either way). Saving restarts the player.</div></div></div>
     <div class="row"><label for="signal_threshold">Signal threshold</label>
       <div><input type="range" id="signal_threshold" name="signal_threshold" min="-90" max="-10" step="1"> <span data-show="signal_threshold"></span> dBFS
       <div class="help">Louder than this counts as a signal. Current level: <span id="level-now">?</span> dBFS.</div></div></div>
@@ -479,7 +487,8 @@ async function loadStatus() {
   if (caps.hw) {
     h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : "") +
       (d.no_pcm ? ` <span style="color:var(--warn)">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
-    h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS</span>`);
+    h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS, peak ${d.peak.toFixed(0)} dBFS</span>` +
+      (d.clipping ? ` <span style="color:var(--bad)">clipping: lower the RCA input gain (or the source)</span>` : ""));
     h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?

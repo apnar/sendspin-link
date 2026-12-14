@@ -56,6 +56,7 @@ from either side shows on the other at once.
 | RCA high-pass at the crossover | switch (acts only while the sub out is on) | `mains_highpass` |
 | Line-in streaming | switch (restarts the player) | `line_in` |
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
+| RCA input gain | number -15 to +15 dB | `line_in_gain` |
 | Silence before stopped | number 1-600 s | `signal_hold` |
 | Knob sensitivity | number 1-10 | `knob_step` |
 | Knob sets | select: This player, The whole group | `knob_target` |
@@ -75,6 +76,7 @@ Status:
 | Current input | text sensor | RCA, Optical, Coaxial |
 | Input level | sensor, dBFS (diagnostic) | sent at most every 10 s, and only when it moved by a whole dB |
 | Headphones | binary sensor (plug, diagnostic) | |
+| Line-in clipping | binary sensor (problem, diagnostic) | a sample of the line-in at full scale within the last 2 s: lower the RCA input gain |
 | Connection | text sensor (diagnostic) | Ethernet or Wi-Fi |
 | Wi-Fi signal | sensor, dBm (diagnostic) | while on Wi-Fi; sent when it moved by 2 dB, at most every 30 s |
 | SoC temperature | sensor, °C (diagnostic) | the mainline kernel's thermal zone; sent when it moved by 1 °C, at most every 30 s |

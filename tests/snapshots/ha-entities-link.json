@@ -402,5 +402,29 @@
   "category": 1,
   "device_class": "restart",
   "disabled_by_default": false
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 35,
+  "object_id": "rca_input_gain",
+  "name": "RCA input gain",
+  "icon": "mdi:knob",
+  "category": 1,
+  "min_value": -15.0,
+  "max_value": 15.0,
+  "step": 1.0,
+  "unit_of_measurement": "dB",
+  "mode": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "BinarySensorInfo",
+  "key": 36,
+  "object_id": "line_in_clipping",
+  "name": "Line-in clipping",
+  "icon": "mdi:waveform",
+  "category": 2,
+  "device_class": "problem",
+  "disabled_by_default": false
  }
 ]

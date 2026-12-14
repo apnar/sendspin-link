@@ -21,6 +21,11 @@ std::vector<SettingDef> make() {
     add({.key = "line_in", .type = D::BOOL, .flag = &S::line_in, .restart = true,
          .ha = {.key = HK_LINE_IN, .object_id = "line_in_streaming", .name = "Line-in streaming",
                 .icon = "mdi:record-player"}});
+    add({.key = "line_in_bits", .type = D::CHOICE, .str = &S::line_in_bits,
+         .choices = {{"24", "24-bit"}, {"16", "16-bit"}}, .restart = true});
+    add({.key = "line_in_gain", .type = D::INT, .num = &S::line_in_gain, .lo = -15, .hi = 15, .range = "-15 to +15 dB",
+         .ha = {.key = HK_LINE_IN_GAIN, .object_id = "rca_input_gain", .name = "RCA input gain", .icon = "mdi:knob",
+                .unit = "dB", .mode = 1, .hw = true}});
     add({.key = "signal_threshold", .type = D::INT, .num = &S::signal_threshold, .lo = -90, .hi = -10,
          .range = "-90 to -10 dBFS",
          .ha = {.key = HK_THRESHOLD, .object_id = "signal_threshold", .name = "Signal threshold", .icon = "mdi:waveform",

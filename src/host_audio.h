@@ -112,6 +112,10 @@ public:
     float level_dbfs() const { return silent_ ? -120.0f : -23.0f; }
     uint32_t overruns() const { return 0; }
     uint32_t stalls() const { return 0; }
+    void set_bits(int bits) { bits_ = bits == 24 ? 24 : 16; }
+    float peak_dbfs() const { return silent_ ? -120.0f : -20.0f; }
+    bool clipping() const { return false; }
+    uint32_t clips() const { return 0; }
 
 private:
     void run() {
@@ -126,11 +130,24 @@ private:
                 buf[i] = buf[i + 1] = s;
                 ph += step;
             }
-            if (streaming_) sink_(reinterpret_cast<const uint8_t*>(buf.data()), buf.size() * 2, sendspin::SendspinClient::now_us() - 20000);
+            if (!streaming_) continue;
+            if (bits_ == 16) {
+                sink_(reinterpret_cast<const uint8_t*>(buf.data()), buf.size() * 2, sendspin::SendspinClient::now_us() - 20000);
+                continue;
+            }
+            std::vector<uint8_t> p(buf.size() * 3);   // 24-bit, three bytes a sample: the 16-bit value shifted up
+            for (size_t i = 0; i < buf.size(); i++) {
+                auto v = static_cast<uint32_t>(static_cast<int32_t>(buf[i]) * 256);
+                p[i * 3] = static_cast<uint8_t>(v);
+                p[i * 3 + 1] = static_cast<uint8_t>(v >> 8);
+                p[i * 3 + 2] = static_cast<uint8_t>(v >> 16);
+            }
+            sink_(p.data(), p.size(), sendspin::SendspinClient::now_us() - 20000);
         }
     }
     SinkFn sink_;
     bool silent_;
+    int bits_ = 16;
     std::atomic<bool> running_{false}, streaming_{false};
     std::thread thr_;
 };
@@ -154,6 +171,7 @@ public:
         first_ = false;
     }
     void set_output_options(bool, int, int) {}
+    void set_adc_gain(int) {}
     void set_bass(const BassConfig&) {}
     void set_input_mode(InputMode) {}
     void set_coax_first(bool) {}

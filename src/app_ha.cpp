@@ -104,6 +104,7 @@ EsphomeApi::State App::ha_state(uint32_t key) {
         case HK_UNDERRUNS: st.f = static_cast<float>(s.underruns + s.out_stalls); break;
         case HK_OVERRUNS: st.f = static_cast<float>(s.overruns + s.in_stalls); st.missing = !cap_; break;
         case HK_MA_CONNECTED: st.b = s.connected; break;
+        case HK_CLIPPING: st.b = s.clipping; st.missing = !cap_; break;
         case HK_LAST_RESTART: st.s = start_reason_; break;
         default: st.missing = true;
     }
@@ -147,6 +148,7 @@ void App::publish_status() {
     const int64_t now = sl::mono_ms();
     if (!told_any_ || st.signal != told_.signal) keys.push_back(HK_SIGNAL);
     if (!told_any_ || st.connected != told_.connected) keys.push_back(HK_MA_CONNECTED);
+    if (ON_LINK && (!told_any_ || st.clipping != told_.clipping)) keys.push_back(HK_CLIPPING);
     if (!told_any_ || st.streaming != told_.streaming) keys.push_back(HK_STREAMING);
     if (!told_any_ || st.input != told_.input) keys.push_back(HK_CUR_INPUT);
     if (!told_any_ || st.headphones != told_.headphones) keys.push_back(HK_HEADPHONES);

@@ -153,6 +153,8 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `input` | `auto` | `auto`, `rca`, `optical`, `coax` |
 | `auto_priority` | `optical` | `optical`, `coax` |
 | `line_in` | `on` | `on`, `off` |
+| `line_in_bits` | `24` | `24`, `16` (the line-in's samples to Music Assistant, FLAC either way; restarts the player) |
+| `line_in_gain` | `8` | -15 to 15 (dB: the ADC's gain on the RCA input; +8 is Amazon's) |
 | `signal_threshold` | `-50` | -90 to -10 (dBFS) |
 | `signal_hold` | `3` | 1 to 600 (seconds) |
 | `line_out` | `variable` | `variable`, `fixed` |

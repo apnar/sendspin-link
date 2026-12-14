@@ -1,5 +1,7 @@
 {
  "status": {
+  "clipping": "bool",
+  "clips": "number",
   "clock": "number",
   "clock_set": "number",
   "clock_source": "string",
@@ -26,6 +28,7 @@
   "no_pcm": "bool",
   "out_stalls": "number",
   "overruns": "number",
+  "peak": "number",
   "playing": "bool",
   "signal": "bool",
   "soc_temp": "number",
@@ -73,6 +76,8 @@
    "led_brightness",
    "led_volume",
    "line_in",
+   "line_in_bits",
+   "line_in_gain",
    "line_out",
    "line_out_level",
    "mains_highpass",

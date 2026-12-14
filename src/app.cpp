@@ -110,7 +110,7 @@ void App::make_player() {
         SourceRoleConfig sc;
         sc.sample_rate = AlsaCapture::RATE;
         sc.channels = AlsaCapture::CHANNELS;
-        sc.bit_depth = 16;
+        sc.bit_depth = cfg_.line_in_bits == "16" ? 16 : 24;
         sc.codec = SendspinCodecFormat::FLAC;
         source_ = &client_->add_source(sc);
         SourceRole* source = source_;
@@ -118,6 +118,7 @@ void App::make_player() {
                                              [source](const uint8_t* pcm, size_t len, int64_t t) {
                                                  source->write_audio(pcm, len, t);
                                              });
+        cap_->set_bits(sc.bit_depth);
         source_listener_.cap = cap_.get();
         source_->set_listener(&source_listener_);
     }
@@ -268,6 +269,7 @@ void App::apply_hw(const Settings& c) {
                        : c.input == "coax" ? Hw::InputMode::COAX : Hw::InputMode::AUTO);
     hw_.set_coax_first(c.auto_priority == "coax");
     hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
+    hw_.set_adc_gain(c.line_in_gain);
     hw_.set_digital_out(c.digital_out == "variable");
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
@@ -294,6 +296,9 @@ void App::refresh_status() {
     if (cap_) {
         s.signal = cap_->signal_present();
         s.level = cap_->level_dbfs();
+        s.peak = cap_->peak_dbfs();
+        s.clipping = cap_->clipping();
+        s.clips = cap_->clips();
         s.streaming = cap_->streaming();
         s.overruns = cap_->overruns();
         s.in_stalls = cap_->stalls();

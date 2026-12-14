@@ -33,14 +33,14 @@ struct FakeState {
     std::atomic<uint64_t> transfers{0};
     std::atomic<int> opens{0}, prepares{0}, starts{0}, drops{0};
     std::atomic<long> delay{-1};
-    uint32_t channels = 0, period = 0;
+    uint32_t channels = 0, period = 0, sample_bits = 16;
     // playback: frames written whose AOUT2 left sample is not zero (real audio, not the period's silence), and the
     // last such sample
     std::atomic<uint64_t> audio_frames{0};
     std::atomic<int32_t> last_aout2{0};
     // capture: frames given per transfer, and their sample value
     uint32_t chunk = 100;
-    int16_t value = 1000;
+    std::atomic<int16_t> value{1000};
 };
 
 class FakePcm final : public PcmIo {
@@ -50,6 +50,7 @@ public:
         capture_ = c.capture;
         s_->channels = c.channels;
         s_->period = c.period;
+        s_->sample_bits = c.sample_bits;
         ++s_->opens;
         ++s_->prepares;
         if (c.capture) ++s_->starts;
@@ -77,8 +78,13 @@ public:
         std::this_thread::sleep_for(1ms);
         if (capture_) {
             uint32_t n = std::min(frames, s_->chunk);
-            auto* p = static_cast<int16_t*>(buf);
-            for (uint32_t i = 0; i < n * s_->channels; i++) p[i] = s_->value;
+            if (s_->sample_bits == 32) {   // S24_LE in a 32-bit word: the same level, 8 more bits
+                auto* p = static_cast<int32_t*>(buf);
+                for (uint32_t i = 0; i < n * s_->channels; i++) p[i] = s_->value.load() * 256;
+            } else {
+                auto* p = static_cast<int16_t*>(buf);
+                for (uint32_t i = 0; i < n * s_->channels; i++) p[i] = s_->value.load();
+            }
             return static_cast<long>(n);
         }
         const auto* p = static_cast<const int32_t*>(buf);
@@ -302,6 +308,33 @@ void capture_periods() {
     c.stop();
 }
 
+// 24-bit: S24_LE words read, three bytes a sample to the source, the same level as 16-bit; the peak, and a clip
+void capture_24bit_and_clip() {
+    auto s = std::make_shared<FakeState>();
+    s->delay = 0;
+    std::atomic<size_t> len{0};
+    std::atomic<int32_t> first{0};
+    AlsaCapture c(3, -50.0, [&](const uint8_t* p, size_t n, int64_t) {
+        len = n;
+        first = static_cast<int32_t>(static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 | static_cast<uint32_t>(p[2]) << 16);
+    }, fake(s), [] { return int64_t{9000000}; });
+    c.set_bits(24);
+    CHECK(c.start(), "start");
+    c.set_streaming(true);
+    CHECK(s->sample_bits == 32, "opened as 32-bit words: %u", s->sample_bits);
+    CHECK(eventually([&] { return len.load() == 960 * 2 * 3; }), "three bytes a sample: %zu", len.load());
+    CHECK(first.load() == 1000 * 256, "the sample as it was: %d", first.load());
+    CHECK(eventually([&] { return std::fabs(c.level_dbfs() - 20 * std::log10(1000 / 32768.0)) < 0.1; }), "level %.2f", c.level_dbfs());
+    CHECK(std::fabs(c.peak_dbfs() - c.level_dbfs()) < 0.1 && !c.clipping(), "peak %.2f, no clipping", c.peak_dbfs());
+    s->value = 32767;
+    CHECK(eventually([&] { return c.clipping(); }), "full scale: clipping");
+    CHECK(c.clips() >= 1 && c.peak_dbfs() > -0.01, "clips %u, peak %.3f", c.clips(), c.peak_dbfs());
+    s->value = 1000;
+    CHECK(eventually([&] { return !c.clipping(); }, 3500ms), "clipping over 2 s later");
+    CHECK(eventually([&] { return c.peak_dbfs() < -20; }, 2500ms), "the peak falls back after a second: %.1f", c.peak_dbfs());
+    c.stop();
+}
+
 void capture_stall() {
     auto s = std::make_shared<FakeState>();
     AlsaCapture c(3, -50.0, [](const uint8_t*, size_t, int64_t) {}, fake(s));
@@ -328,6 +361,7 @@ int main() {
     output_digital_att();
     output_bad_format();
     capture_periods();
+    capture_24bit_and_clip();
     capture_stall();
     if (failed) std::printf("%d failed\n", failed);
     else std::printf("alsa_io_test: all passed\n");

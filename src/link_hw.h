@@ -48,6 +48,7 @@ public:
     // Settings (main loop): the RCA outputs at a fixed level (percent of the calibrated 100 %) instead of the
     // player's volume; the player's 100 % played at max_pct (the headphones follow it, never fixed)
     void set_output_options(bool line_fixed, int line_level_pct, int max_pct);
+    void set_adc_gain(int db) { ctl_.set_int("CS42526 ADC Gain", {db + 15, db + 15}); }   // -15..15 dB (0..30)
     // The sub out (crossover.h): its level on AOUT3's volume, and the 3 dB the crossover pads its filtered paths by
     // made up on AOUT1 (the high-pass on) and AOUT3 (the sub on).  on_sub_trim (set once, before the first call)
     // hears the sub's gain AOUT3 could not give, in 0.5 dB steps, for the crossover to give digitally.

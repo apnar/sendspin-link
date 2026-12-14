@@ -13,6 +13,9 @@ struct Status {
     uint32_t rate = 0;
     uint8_t bits = 0, volume = 0;
     float level = -120;
+    float peak = -120;           // the line-in's highest sample in the last second, dBFS
+    bool clipping = false;       // a sample at full scale in the last 2 s
+    uint32_t clips = 0;          // periods with one, since the player started
     uint16_t delay_ms = 0;
     std::string input = "-";
     std::string iface;           // eth0, wlan0 ("" where link-net does not run)
