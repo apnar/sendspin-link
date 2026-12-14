@@ -76,6 +76,15 @@ line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -
 busybox's `watchdog`: a reset there would boot stock Fire OS, so a hung daemon must not stop it. Tested
 (2026-12-10): a daemon frozen with `SIGSTOP` was restarted after 68 s.
 
+**A silent network** is restarted too. Every 30 s `link-net watch` asks the gateway by ARP on the interface in use
+(with a carrier, outside a trial, from 2 min after boot). After 4 checks with no answer (2 min) it saves the kernel's
+log and the interface's state to `/data/local/sendspin-link/netloss-<date>.txt` (the newest three kept: `/run` is
+lost at a power cycle), restarts the interface (Ethernet down and up, which resets the driver's rings) and takes the
+address again. Still silent 5 min later, the Link reboots (kexec), at most once in 6 h; otherwise the interface is
+restarted again every 10 min. Why: on 2026-12-14 the Ethernet went silent with its link up and the daemon running,
+and stayed so for two hours until a power cycle; nothing on the Link noticed, and the kernel's log was lost with the
+power cycle.
+
 ## Shutdown and reboot
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,

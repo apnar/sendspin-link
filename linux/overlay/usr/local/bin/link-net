@@ -49,7 +49,7 @@ R=${LINK_NET_ROOT:-}
 # with a test root, every tool that changes the system must be a stub: a shell that runs its own applets before the
 # PATH (busybox ash on a PC) would otherwise rename the host and flush its addresses
 if [ -n "$R" ]; then
-    for t in hostname ip udhcpc pkill wpa_supplicant wpa_cli iw arping ntpd insmod mount umount; do
+    for t in hostname ip udhcpc pkill wpa_supplicant wpa_cli iw arping ntpd insmod mount umount dmesg reboot; do
         case "$(command -v $t)" in "$LINK_NET_PATH"/*) ;; *) echo "link-net: a test root, but $t is not a stub" >&2; exit 3 ;; esac
     done
 fi
@@ -307,6 +307,63 @@ ntp_start() {
 # it would hold the lock for as long as it runs, and every later change would wait for ever
 locked_up() { ( flock 9; up ) 9> $LOCK; }
 
+# The network check (watch, every 30 s): the gateway answers ARP on the interface in use.  On 2026-12-14 the Link's
+# Ethernet went silent with its link up and the player running (the switch aged it out 11 min later) and stayed so
+# for two hours, unnoticed.  Four failed checks in a row (2 min): the kernel's log and the interface's state saved
+# to userdata (/run is lost at the power cycle that would otherwise follow), the interface restarted (Ethernet down
+# and up: the driver's rings reset) and its address taken again.  Still silent 5 min later: a reboot (kexec), at most
+# one in 6 h; otherwise the interface restarted again every 10 min.  Not during a trial, without a carrier (the
+# watcher's own business), without a gateway (a static address with none), or in the first 2 min after boot.
+EVIDENCE=$R/data/local/sendspin-link
+NETCHECK=$R/run/link-net.netcheck    # failed checks in a row
+netcheck() {
+    ifc=$1
+    [ -n "$ifc" ] && [ ! -e $PENDING ] && [ "$(uptime_s)" -ge 120 ] || return 0
+    [ "$(cat $R/sys/class/net/$ifc/carrier 2>/dev/null)" = 1 ] || { rm -f $NETCHECK; return 0; }
+    gw=$(ip route show default dev $ifc 2>/dev/null | sed -n 's/.*via \([0-9.]*\).*/\1/p' | head -1)
+    [ -n "$gw" ] || return 0
+    fails=$(cat $NETCHECK 2>/dev/null || echo 0)
+    case "$fails" in *[!0-9]*|"") fails=0 ;; esac
+    if arping -q -f -c 3 -w 3 -I $ifc $gw > /dev/null 2>&1; then
+        [ "$fails" -ge 4 ] && echo "link-net: the gateway $gw answers again on $ifc"
+        rm -f $NETCHECK
+        return 0
+    fi
+    fails=$((fails + 1))
+    echo $fails > $NETCHECK
+    if [ $fails = 4 ]; then
+        f=$EVIDENCE/netloss-$(date +%Y%m%d-%H%M%S).txt
+        mkdir -p $EVIDENCE
+        {
+            echo "netloss: $ifc, gateway $gw silent for 2 min; $(date); uptime $(cat $R/proc/uptime)"
+            for x in carrier operstate carrier_changes; do echo "$x=$(cat $R/sys/class/net/$ifc/$x 2>/dev/null)"; done
+            ip -s link show $ifc; ip addr; ip route; ip neigh
+            grep -i -E "eth|emac|mmc" $R/proc/interrupts
+            echo "== link-net.log"; tail -40 $R/run/link-net.log
+            echo "== dmesg"; dmesg | tail -200
+        } > $f 2>&1
+        sync
+        # the newest three kept
+        # shellcheck disable=SC2012  # (the names are ours: netloss- and a date)
+        ls -t $EVIDENCE/netloss-*.txt 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old"; done
+        echo "link-net: the gateway $gw silent on $ifc for 2 min (state saved: ${f#"$R"}): $ifc restarted"
+    fi
+    if [ $fails -ge 14 ] && [ $((fails % 20)) = 14 ]; then
+        last=$EVIDENCE/netloss-reboot
+        if [ ! -e $last ] || [ -n "$(find $last -mmin +360 2>/dev/null)" ]; then
+            touch $last && sync
+            echo "link-net: the gateway $gw still silent on $ifc after a restart: rebooting"
+            reboot
+            return 0
+        fi
+        echo "link-net: the gateway $gw still silent on $ifc (rebooted for this within 6 h): $ifc restarted again"
+    fi
+    if [ $fails = 4 ] || { [ $fails -ge 14 ] && [ $((fails % 20)) = 14 ]; }; then
+        if [ $ifc = eth0 ]; then ip link set eth0 down; sleep 1; ip link set eth0 up; fi
+        locked_up
+    fi
+}
+
 # Scan results of `iw dev wlan0 scan`, one line a network (the strongest of each name)
 scan_parse() {
     # (bytes, not characters: busybox awk's %c is a byte anyway; GNU awk in a UTF-8 locale would encode it again)
@@ -349,12 +406,14 @@ up)
     ;;
 watch)
     # automatic: the cable decides; two looks 3 s apart agreeing before a switch (a cable being plugged in)
-    last="" carrier_was="" changes_was=""
+    last="" carrier_was="" changes_was="" tick=0
     while true; do
-        sleep 3
+        sleep ${LINK_NET_TICK:-3}
         load
         want=$(wanted)
         have=$(cat $IFACE 2>/dev/null)
+        tick=$((tick + 1))
+        [ $((tick % ${LINK_NET_CHECK_TICKS:-10})) = 0 ] && netcheck "$have"
         # The cable back on Ethernet with DHCP: the lease renewed now (the Link may be on another network, or the
         # router restarted), not at its half-life.  The kernel's count of carrier changes also catches a cable moved
         # within the 3 s between two looks

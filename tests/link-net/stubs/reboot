@@ -1,0 +1,3 @@
+#!/bin/sh
+# stub: records the call (tests/link-net/run.sh)
+echo "reboot $*" >> "$LINK_NET_ROOT/calls"

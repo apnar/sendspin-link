@@ -1,0 +1,4 @@
+#!/bin/sh
+# stub: records the call (tests/link-net/run.sh)
+echo "dmesg $*" >> "$LINK_NET_ROOT/calls"
+echo "[ 1.0] kernel log stand-in"
