@@ -51,6 +51,10 @@ STOCK_BOOT=boot_b.img kernel/mkfull.sh    # the boot image: out/boot-mainline-fu
 `STOCK_BOOT` is your Link's own stock boot image (`boot_a` or `boot_b`, as dumped): its header is the template lk
 expects. Nothing of its kernel or ramdisk goes into the new image.
 
+`DEBUG=0` makes an image without the bring-up aids: no root shell on the USB serial port (`ttyGS0`, on the micro-USB
+to the tether host) and no logs written into `swdl` for a BROM read. The default (`DEBUG=1`) keeps them: while the
+boot is tethered they are the way in when the network is not.
+
 The boot image carries, besides the kernel and its DTB, an initramfs ([`kernel/initramfs/init`](../kernel/initramfs/init))
 with busybox, e2fsck, kexec and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module
 and kexec to `/data/sendspin-linux/mainline/` when they differ (so they always match the kernel that booted), and

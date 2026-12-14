@@ -23,6 +23,8 @@ cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/libc.musl-aarch64.so.1"
 for l in libext2fs.so.2 libcom_err.so.2 libblkid.so.1 libuuid.so.1 libe2p.so.2 libeconf.so.0; do
     cp -L $E/usr/lib/$l "$T/initramfs/usr/lib/"
 done
+# bring-up aids (the root shell on the USB serial, logs into swdl): DEBUG=0 leaves them out, for an image to hand out
+[ "${DEBUG:-1}" = 1 ] && : > "$T/initramfs/etc/sl-debug"
 # no real-time clock: the time is wrong this early, so no time-based checks (the mount count still triggers them)
 printf '[options]\n\tbroken_system_clock = 1\n' > "$T/initramfs/etc/e2fsck.conf"
 # STOCK_BOOT: the unit's own stock boot image (boot_a or boot_b as dumped), the template of the image header lk

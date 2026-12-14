@@ -83,7 +83,7 @@ balance/EQ (done 2026-12-14, M12); muting line out while headphones are plugged 
 | System panel | A bring-up dashboard; hide behind a diagnostics toggle. | declined: asked for by the owner |
 | Wi-Fi test join | Duplicates what trial-and-revert protects. | open |
 | In-daemon SHA-1/PBKDF2 | wpa_supplicant could derive the WPA2 key from the stored passphrase. | open |
-| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | partly: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the `swdl` log writes and the USB root shell open |
+| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | done but the decision: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the `swdl` log writes and the USB root shell behind `DEBUG` (kernel/mkfull.sh, on by default while the boot is tethered; `DEBUG=0` for a release image), 2026-12-14 |
 
 ## Maturity and completeness review (2026-12-13)
 
