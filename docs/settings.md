@@ -88,7 +88,7 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   the attempt runs; a press of the action button opens the pairing window that admits it (the ring and the button
   blink while a server waits). With a page password, the page also shows the pairing token, for Music Assistant's
   token pairing.
-- **Maintenance**: the daemon's log, a diagnostics file for a bug report (version, status, the settings without
+- **Maintenance**: a syslog server the player's log also goes to (optional), the daemon's log, a diagnostics file for a bug report (version, status, the settings without
   passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon, reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
@@ -196,6 +196,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `bass`, `treble` | `0` | -12 to 12 (dB: shelves at 100 Hz and 8 kHz on the RCA outputs; a boost lowers the RCA level by as much first) |
 | `balance` | `0` | -100 (left only) to 100 (right only), the RCA outputs |
 | `rca_mono` | `off` | `on` (the RCA outputs both carry the mono mix), `off` |
+| `syslog` | empty | a host name or address, `:port` optional (514): the player's log also goes there (UDP, RFC 3164, facility user); empty: off |
 | `hp_mutes_rca` | `off` | `on` (headphones plugged in silence the RCA outputs and the sub, fixed level or not), `off` |
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |

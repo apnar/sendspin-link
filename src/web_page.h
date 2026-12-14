@@ -398,6 +398,13 @@ a { color:var(--accent); }
 
 <section>
   <h2>Maintenance</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="syslog">Syslog server</label>
+      <div><input type="text" id="syslog" name="syslog" maxlength="100" placeholder="none">
+      <div class="help">A host name or address (:port, 514 by default): the player's log also goes there over UDP.
+      Empty: off.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
   <div class="actions" style="margin-top:0">
     <button class="plain" id="log-btn">Show the log</button>
     <button class="plain" id="diag-btn">Download diagnostics</button>

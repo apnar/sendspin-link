@@ -168,6 +168,7 @@ private:
     bool mon_on_ = false;
     std::atomic<bool> mon_flag_{false};
     int64_t mon_idle_since_ms_ = -1;
+    std::string syslog_applied_ = "\x01";    // the remote syslog last set (main loop)
     std::thread tone_thread_;
 
     ClockSync clock_{ON_LINK};

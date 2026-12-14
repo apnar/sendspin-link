@@ -105,6 +105,7 @@ std::vector<SettingDef> make() {
     add({.key = "status_light", .type = D::BOOL, .flag = &S::status_light,
          .ha = {.key = HK_STATUS_LIGHT, .object_id = "status_light", .name = "Status light", .icon = "mdi:led-on",
                 .hw = true}});
+    add({.key = "syslog", .type = D::HOST, .str = &S::syslog, .hi = 100});
     add({.key = "time_source", .type = D::CHOICE, .str = &S::time_source,
          .choices = {{"auto", "Automatic"}, {"ntp", "NTP"}, {"ha", "Home Assistant"}}});
     add({.key = "improv", .type = D::BOOL, .flag = &S::improv});

@@ -82,6 +82,19 @@ bool hostname_ok(const std::string& v) {
     return true;
 }
 
+bool host_port_ok(const std::string& v) {   // a name or address, :port optional (1..65535)
+    size_t c = v.rfind(':');
+    std::string h = c == std::string::npos ? v : v.substr(0, c);
+    if (c != std::string::npos) {
+        int port;
+        if (!parse_int(v.substr(c + 1), 1, 65535, &port)) return false;
+    }
+    if (h.empty() || h.size() > 253 || h.front() == '.' || h.front() == '-') return false;
+    for (unsigned char ch : h)
+        if (!std::isalnum(ch) && ch != '-' && ch != '.') return false;
+    return true;
+}
+
 bool host_list_ok(const std::string& v) {   // NTP servers: names or addresses, space-separated
     if (v.size() > 200) return false;
     for (unsigned char c : v)
@@ -184,6 +197,13 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
                 s.*d->str = v;
                 break;
             }
+            case SettingDef::HOST:
+                if (v.size() > static_cast<size_t>(d->hi) || (!v.empty() && !host_port_ok(v))) {
+                    bad(k, "empty, or a host name or address, :port optional");
+                    continue;
+                }
+                s.*d->str = v;
+                break;
             case SettingDef::LAST_OR_INT:
                 if (v != "last" && !parse_int(v, d->lo, d->hi, &n)) {
                     bad(k, "last, or " + std::to_string(d->lo) + " to " + std::to_string(d->hi) + " %");

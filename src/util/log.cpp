@@ -1,19 +1,94 @@
 // sendspin-link: the log (log.h)
 #include "util/log.h"
 
+#include <netdb.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
+#include <algorithm>
 #include <ctime>
 #include <system_error>
+#include <thread>
 
 namespace sl::log {
 
 namespace {
 std::atomic<int> g_level{INFO};
+// the remote syslog: a connected UDP socket (-1: none) and our host name, under g_remote_mu
+std::mutex g_remote_mu;
+int g_remote_fd = -1;
+std::string g_remote_host;
+unsigned g_remote_gen = 0;   // a newer set_remote() wins over a lookup still running
+
+void send_remote(Level l, const char* text, size_t n) {
+    std::lock_guard<std::mutex> g(g_remote_mu);
+    if (g_remote_fd < 0) return;
+    static const int SEV[] = {3, 4, 6, 7};   // err, warning, info, debug
+    char head[160];
+    time_t now = time(nullptr);
+    tm t{};
+    char stamp[20] = "";
+    {
+        std::lock_guard<std::mutex> z(zone_mutex());
+        if (localtime_r(&now, &t)) strftime(stamp, sizeof stamp, "%b %e %H:%M:%S", &t);
+    }
+    int h = std::snprintf(head, sizeof head, "<%d>%s %s sendspin-link: ", 8 + SEV[l & 3], stamp, g_remote_host.c_str());
+    if (h <= 0) return;
+    char pkt[1200];
+    size_t len = std::min(static_cast<size_t>(h), sizeof pkt);
+    std::memcpy(pkt, head, len);
+    size_t body = std::min(n, sizeof pkt - len);
+    std::memcpy(pkt + len, text, body);
+    (void)!::send(g_remote_fd, pkt, len + body, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+}  // namespace
+
+void set_remote(const std::string& target, const std::string& host) {
+    unsigned gen;
+    {
+        std::lock_guard<std::mutex> g(g_remote_mu);
+        gen = ++g_remote_gen;
+        if (g_remote_fd >= 0) ::close(g_remote_fd);
+        g_remote_fd = -1;
+        g_remote_host = host.empty() ? "-" : host;
+    }
+    if (target.empty()) return;
+    std::thread([target, gen] {
+        std::string name = target, port = "514";
+        if (size_t c = target.rfind(':'); c != std::string::npos) {
+            name = target.substr(0, c);
+            port = target.substr(c + 1);
+        }
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_DGRAM;
+        addrinfo* res = nullptr;
+        if (getaddrinfo(name.c_str(), port.c_str(), &hints, &res) != 0 || !res) {
+            write(WARN, "log", "syslog server %s not found", target.c_str());
+            return;
+        }
+        int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0 && ::connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
+            ::close(fd);
+            fd = -1;
+        }
+        freeaddrinfo(res);
+        if (fd < 0) return;
+        {
+            std::lock_guard<std::mutex> g(g_remote_mu);
+            if (gen != g_remote_gen) {   // set again meanwhile
+                ::close(fd);
+                return;
+            }
+            g_remote_fd = fd;
+        }
+        write(INFO, "log", "also to the syslog server %s", target.c_str());
+    }).detach();
 }
 
 void set_level(Level l) { g_level.store(l); }
@@ -41,6 +116,7 @@ void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
                                               ts.tv_nsec / 1000000));
     }
     static const char L[] = "EWID";
+    const size_t level_at = n;   // where the level starts: the remote copy begins there (the server stamps the time)
     n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, "%c %s: ", L[l & 3], tag));
     if (n > sizeof line - 1) n = sizeof line - 1;   // (a prefix that filled the line: room for the end)
     // (clang-tidy 18's analyzer takes a va_list parameter for uninitialized; write() starts it.  Not so from 21 on)
@@ -48,6 +124,8 @@ void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
     if (m > 0) n += static_cast<size_t>(m);
     if (n > sizeof line - 2) n = sizeof line - 2;   // cut long lines, keep the newline
     line[n++] = '\n';
+    // the remote copy: the line from the level on, without its newline
+    if (level_at < n - 1) send_remote(l, line + level_at, n - 1 - level_at);
     // one write: lines from several threads never interleave
     for (size_t off = 0; off < n;) {
         ssize_t w = ::write(2, line + off, n - off);

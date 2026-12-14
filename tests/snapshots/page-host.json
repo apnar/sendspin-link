@@ -85,6 +85,7 @@
    "led_brightness": "40",
    "led_volume": "on",
    "status_light": "off",
+   "syslog": "",
    "time_source": "auto",
    "improv": "on",
    "password_set": false

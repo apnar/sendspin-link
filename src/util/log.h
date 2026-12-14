@@ -19,6 +19,11 @@ void write(Level l, const char* tag, const char* fmt, ...) __attribute__((format
 // make safe against each other (getenv in its tzset reads the string setenv frees)
 std::mutex& zone_mutex();
 
+// Every line also to a syslog server over UDP (RFC 3164, facility user, tagged sendspin-link, from `host`): target
+// "name-or-address[:port]" (514 by default), "" for none.  The name is looked up on a thread of its own; lines go
+// there once it is found.  Lines written before are not sent
+void set_remote(const std::string& target, const std::string& host);
+
 // errno's text, thread-safe (strerror is not)
 std::string err(int e);
 std::string err();             // errno's

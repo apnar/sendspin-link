@@ -305,6 +305,10 @@ void App::apply_hw(const Settings& c) {
     hw_.set_adc_gain(c.line_in_gain);
     hw_.set_digital_out(c.digital_out == "variable");
     hw_.set_hp_mutes_rca(c.hp_mutes_rca);
+    if (c.syslog != syslog_applied_) {
+        syslog_applied_ = c.syslog;
+        sl::log::set_remote(c.syslog, opt_.mdns_host);
+    }
     hw_.set_led_brightness(c.led_brightness);
     hw_.set_led_volume(c.led_volume);
     hw_.set_status_light(c.status_light);

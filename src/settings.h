@@ -41,6 +41,7 @@ struct Settings {
     int balance = 0;                       // -100 (left) .. 100 (right), the RCA outputs
     bool rca_mono = false;                 // the RCA outputs in mono
     bool hp_mutes_rca = false;             // headphones plugged in silence the RCA outputs and the sub
+    std::string syslog;                    // host[:port]: the log also to a syslog server (UDP); empty: off
     std::string startup_volume = "last";   // last | 0..100
     int knob_step = 2;                     // volume points per knob step
     std::string button = "play_pause";     // play_pause | mute | none (two presses: next, three: previous)
@@ -69,6 +70,7 @@ struct SettingDef {
         INT,           // lo..hi (num)
         CHOICE,        // one of choices' values (str)
         LAST_OR_INT,   // "last", or lo..hi (str)
+        HOST,          // empty, or a host name or IPv4 address with an optional :port (str; hi: the length)
     };
     const char* key;
     Type type;
