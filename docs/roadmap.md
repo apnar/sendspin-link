@@ -46,7 +46,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 |---|---|---|---|
 | Crash kernel (`kexec -p`) at boot | A kernel panic reboots into stock Alexa today; a crash kernel brings it back into Linux. A hard hang reset by the watchdog still lands in Alexa. | medium | parked: a crash kernel came back from a panic in 26 s, but the return to the normal image hung; the work (with a crash-log section for the settings page) is on the local branch `crash-kernel-wip`. A persistent bootloader patch makes it moot: a panic's reset then comes back into Linux by itself (crash logs could then come from pstore/ramoops). |
 | Daemon liveness tied to the watchdog | init only respawns on exit; a hung player is never noticed. | small | done: `link-alive` restarts a daemon whose heartbeat is 60 s old (not via the hardware watchdog, whose reset would boot Fire OS); tested with `SIGSTOP` |
-| Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | open |
+| Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | the player done 145523c (review M1 stage one); the root and the kernel open |
 | Fresh install tested end to end; OTA warning | `install.md` step 4 never run start to finish. A stock boot could take an Amazon update that changes the preloader or lk the patcher is pinned to. | small–medium | open |
 
 ### Should-have
@@ -72,7 +72,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 
 Bluetooth sink (large); a setup access point for phones without the Home Assistant app; IPv6 for mDNS, HTTP
 and the ESPHome API; Sendspin visualizer role on the LED ring and color role on the button LED;
-balance/EQ; muting line out while headphones are plugged; settings export/import. All **open**.
+balance/EQ; muting line out while headphones are plugged. All **open**. (Settings export/import: done 145523c.)
 
 ### Suggested cuts
 
@@ -115,21 +115,21 @@ reset). All items **open** unless marked.
 | F15 | low | Wi-Fi power save and roaming left at driver defaults. Unverified impact. | `link-net` | check |
 | F16 | low-med | No password by default on the page or the ESPHome API, with no prominent nudge. A banner, and a button press to forget the Home Assistant key while no password is set. | `src/web_page.h` | open (partly #17) |
 | F17 | low | No throttle on password attempts. | `src/web_ui.cpp` | open |
-| F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | open |
+| F18 | nit | HTTP 421 is sent with the reason phrase "Error". | `src/web_ui.cpp` | fixed 145523c |
 | F19 | low | The entity list is rebuilt and the thermal zone read on every state publish. | `src/ha_bridge.cpp` | open |
 | F20 | med | Music Assistant reconnection rests on the withdraw/re-announce cycle; the upstream reports are drafted, not filed. File them, and send a close frame on stop in the pinned sendspin-cpp; keep the cycle as a fallback. | `src/app.cpp`, `docs/upstream.md` | open (needs the owner's OK to file) |
 | F21 | med | The ALSA modules are Link-only and untested. A small PCM interface with a fake for ctest. | `CMakeLists.txt` | fixed 7dade94 |
 | F22 | low-med | No ThreadSanitizer job for a daemon with about ten threads. | `.github/workflows/ci.yml` | fixed 7dade94 |
 | F23 | low | Tests: Basic auth, Host check and the CSRF header are only fuzzed, not asserted; the TZif writer and `tz_rule_ok` untested; mDNS never checked against a real resolver (python-zeroconf). | `tests/` | open |
-| F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | open |
+| F24 | low | Reproducibility: Alpine packages unpinned, the apk-tools-static URL will vanish, FetchContent pinned by tag not hash, kernel PGP signature unchecked, no tags so versions are bare hashes, kernel and rootfs not built in CI. Tag releases, record package versions in the rootfs, a weekly kernel/rootfs CI job. | build scripts, CI | partly 145523c: a release workflow builds tagged binaries; no tag yet, packages unpinned, kernel/rootfs not in CI |
 | F25 | nit | Doc drift: SoC temperature missing from `home-assistant.md`; `settings.md` says a test holds the server 60 s (code: 120 s); stale comments in `alsa_output.h` (DAC latency) and `link_hw.h` (AOUT3); nothing says the RCA input is line level (a turntable needs a phono preamp). | docs, headers | open |
 
 ### Missing or weak features
 
 | # | Feature | Value | Size | Suggested approach | Status |
 |---|---|---|---|---|---|
-| M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | open |
-| M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | open |
+| M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | stage one done 145523c (the player: release or upload, trial, rollback; release workflow); the A/B root and the kernel open |
+| M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | done 145523c |
 | M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | open |
 | M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | open |
 | M5 | Non-PCM / unlocked S/PDIF input (was medium) | med | small | The CS8422 driver already exposes a sysfs `pcm` detect bit; read it in the input poll and mute plus report no signal while it is 0. Unverified: whether it clears on loss of lock. | open |
