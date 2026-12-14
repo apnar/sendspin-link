@@ -6,6 +6,8 @@
 #include <ctime>
 #include <string>
 
+#include <unistd.h>
+
 #include "clock_sync.h"
 
 static int failed = 0;
@@ -16,12 +18,18 @@ namespace {
 // The local time of a UTC instant under the zone file made from rule: "HH:MM dst"
 std::string local_at(const std::string& rule, time_t utc) {
     const std::string tzif = ClockSync::tzif_from_posix(rule);
-    char path[] = "/tmp/sl-tzif-XXXXXX";
+    // a name of its own for each file: the C library reads the zone again only when TZ changes (a temporary name
+    // that came back after a removal kept the first zone: seen in CI)
+    static int n = 0;
+    char path[64];
+    std::snprintf(path, sizeof path, "/tmp/sl-tzif-%d-%d-XXXXXX", static_cast<int>(getpid()), ++n);
     int fd = mkstemp(path);
     if (fd < 0) return "no temp file";
     FILE* f = fdopen(fd, "wb");
     std::fwrite(tzif.data(), 1, tzif.size(), f);
     std::fclose(f);
+    unsetenv("TZ");
+    tzset();
     setenv("TZ", path, 1);   // (an absolute path: the file itself)
     tzset();
     tm t{};
