@@ -164,50 +164,65 @@ W=$!
 sleep 4; echo 6 > "$R/sys/class/net/eth0/carrier_changes"; sleep 3.5
 kill $W 2> /dev/null
 check "$(grep -q 'pkill -USR1 -x udhcpc' "$R/calls"; echo $?)" "watch: a quick cable move renews the lease too"
-# The network check: the gateway silent on a live link
+# The network check: the interface in use hears nothing (its received-packet count stands still)
 netwatch() {   # SECONDS: the watcher with a check every 0.2 s tick
     echo eth0 > "$R/run/link-net.iface"
     echo 192.0.2.1 > "$R/stub/gw"
+    mkdir -p "$R/sys/class/net/eth0/statistics"
+    echo 1000 > "$R/sys/class/net/eth0/statistics/rx_packets"
     LINK_NET_TICK=0.2 LINK_NET_CHECK_TICKS=1 "$LN" watch > "$R/watch.log" 2>&1 &
     W=$!
     sleep "$1"
     kill $W 2> /dev/null; wait $W 2> /dev/null
 }
-fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+netroot() {   # a fresh root on Ethernet by DHCP
+    fresh
+    printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+}
+saved() { ls "$R"/data/local/sendspin-link/netloss-*.txt > /dev/null 2>&1; }
+netroot
 netwatch 2
-if ls "$R"/data/local/sendspin-link/netloss-*.txt > /dev/null 2>&1; then r=1; else r=0; fi
-check $r "netcheck: a gateway that answers: nothing saved"
-check "$(grep -q 'arping -q -f -c 3 -w 3 -I eth0 192.0.2.1' "$R/calls"; echo $?)" "netcheck: the gateway asked by ARP"
+if saved; then r=1; else r=0; fi
+check $r "netcheck: a live network: nothing saved"
+check "$(grep -q 'arping -q -c 1 -w 1 -I eth0 192.0.2.1' "$R/calls"; echo $?)" "netcheck: the gateway asked by ARP"
 if grep -q 'ip link set eth0 down' "$R/calls"; then r=1; else r=0; fi
-check $r "netcheck: a gateway that answers: no restart"
-fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+check $r "netcheck: a live network: no restart"
+# the router away, the LAN alive (others' broadcasts still come): a healthy Link, left alone
+netroot
 touch "$R/stub/arping-fail"
-netwatch 5
-check "$(ls "$R"/data/local/sendspin-link/netloss-*.txt > /dev/null 2>&1; echo $?)" "netcheck: silent 4 checks: the state saved"
+( while :; do f="$R/sys/class/net/eth0/statistics/rx_packets"; [ -f "$f" ] && echo $(($(cat "$f") + 3)) > "$f"; sleep 0.1; done ) &
+N=$!
+netwatch 3
+kill $N 2> /dev/null; wait $N 2> /dev/null
+if saved || grep -q 'ip link set eth0 down' "$R/calls"; then r=1; else r=0; fi
+check $r "netcheck: the gateway silent but the LAN heard: no restart"
+# nothing heard at all, on DHCP (the restart flushes the lease's default route)
+netroot
+touch "$R/stub/arping-fail"
+netwatch 6
+check "$(saved; echo $?)" "netcheck: nothing heard for 4 checks: the state saved"
 check "$(grep -q 'kernel log stand-in' "$R"/data/local/sendspin-link/netloss-*.txt; echo $?)" "netcheck: the kernel log in it"
 check "$(grep -q 'ip link set eth0 down' "$R/calls"; echo $?)" "netcheck: Ethernet restarted"
-check "$(grep -q 'udhcpc' "$R/calls"; echo $?)" "netcheck: the address taken again"
-check "$(grep -q '^reboot' "$R/calls"; echo $?)" "netcheck: still silent: a reboot"
+check "$(grep -q 'udhcpc' "$R/calls"; echo $?)" "netcheck: set up again"
+if [ -e "$R/stub/gw" ]; then r=1; else r=0; fi
+check $r "netcheck: (the default route gone with the flush)"
+check "$(grep -q '^reboot' "$R/calls"; echo $?)" "netcheck: still silent with no route: a reboot"
 if [ -e "$R/data/local/sendspin-link/netloss-reboot" ]; then r=0; else r=1; fi
 check $r "netcheck: the reboot marked"
-check "$(grep -q 'silent on eth0 for 2 min (state saved: /data/local/sendspin-link/netloss-' "$R/watch.log"; echo $?)" "netcheck: logged"
+check "$(grep -q 'received nothing for 2 min (state saved: /data/local/sendspin-link/netloss-' "$R/watch.log"; echo $?)" "netcheck: logged"
 # a second episode within 6 h: restarted again, not rebooted
-fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+netroot
 touch "$R/stub/arping-fail"
 mkdir -p "$R/data/local/sendspin-link"; touch "$R/data/local/sendspin-link/netloss-reboot"
-netwatch 5
+netwatch 6
 if grep -q '^reboot' "$R/calls"; then r=1; else r=0; fi
 check $r "netcheck: rebooted within 6 h: no second reboot"
 check "$(grep -c 'ip link set eth0 down' "$R/calls" | grep -qx 2; echo $?)" "netcheck: restarted again instead"
 # no carrier: the watcher's own business
-fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+netroot
 touch "$R/stub/arping-fail"; echo 0 > "$R/sys/class/net/eth0/carrier"
 netwatch 2
-if grep -q arping "$R/calls" 2> /dev/null; then r=1; else r=0; fi
+if grep -q arping "$R/calls" 2> /dev/null || saved; then r=1; else r=0; fi
 check $r "netcheck: no carrier: no check"
 
 # The default host name: echo-link- and the MAC's last three bytes

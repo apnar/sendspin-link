@@ -450,5 +450,92 @@
   "icon": "mdi:sine-wave",
   "category": 1,
   "disabled_by_default": false
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 39,
+  "object_id": "bass",
+  "name": "Bass",
+  "icon": "mdi:speaker",
+  "category": 1,
+  "min_value": -12.0,
+  "max_value": 12.0,
+  "step": 1.0,
+  "unit_of_measurement": "dB",
+  "mode": 2,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 40,
+  "object_id": "treble",
+  "name": "Treble",
+  "icon": "mdi:speaker",
+  "category": 1,
+  "min_value": -12.0,
+  "max_value": 12.0,
+  "step": 1.0,
+  "unit_of_measurement": "dB",
+  "mode": 2,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "NumberInfo",
+  "key": 41,
+  "object_id": "balance",
+  "name": "Balance",
+  "icon": "mdi:scale-balance",
+  "category": 1,
+  "min_value": -100.0,
+  "max_value": 100.0,
+  "step": 5.0,
+  "mode": 2,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 42,
+  "object_id": "rca_mono",
+  "name": "RCA outputs in mono",
+  "icon": "mdi:speaker-wireless",
+  "category": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 43,
+  "object_id": "play_input_here",
+  "name": "Play the input here",
+  "icon": "mdi:speaker-play",
+  "category": 1,
+  "options": [
+   "Off",
+   "While Music Assistant is away",
+   "Whenever nothing else plays"
+  ],
+  "disabled_by_default": false
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 44,
+  "object_id": "headphones_mute_rca",
+  "name": "Headphones mute the RCA outputs",
+  "icon": "mdi:headphones",
+  "category": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "SelectInfo",
+  "key": 45,
+  "object_id": "ring_visualizer",
+  "name": "Ring visualizer",
+  "icon": "mdi:equalizer",
+  "category": 1,
+  "options": [
+   "Off",
+   "The level",
+   "The beat"
+  ],
+  "disabled_by_default": false
  }
 ]

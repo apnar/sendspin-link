@@ -229,6 +229,27 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
   unit header, the open network, no spin, report-once after `close()`. **Open:** route-level tests of the web server
   (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself.
 
+## Review of the 2026-12-14 batch (19 commits, 07ef303..afd1937)
+
+A second reviewer read the backlog work of 2026-12-14 (controls and lights through the network watchdog). Verdict:
+not fit to push until B1-B3 were fixed. All fixed the same day; tested on the Link where it needs the hardware.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| B1 | high | The output configured and closed from three threads (the stream, the local monitor, the test tone) with no lock: the monitor's hand-over to a 44.1 kHz stream could run two `configure()`s at once | fixed: one owner at a time (`App::owner_` under `out_mu_`; the main loop only try_locks), `playing()` set before the hand-over, and `configure()`/`close()` serialized inside the output too. On the Link: monitor to a 44.1 kHz stream and the tone to a stream, both clean, no underruns |
+| B2 | high | The network watchdog took "the gateway does not answer" for "the interface is dead": a router restart would restart a healthy Link's network (and with a static address reboot it) | fixed: the measure is the interface's received-packet count (a live LAN always carries broadcasts; the gateway is still asked by ARP so its answer counts); a test with the gateway silent and the LAN heard |
+| B3 | medium | On DHCP the reboot stage was unreachable (no lease after the restart, so no gateway, so the check returned early); the test's `ip` stub hid it | fixed with B2 (no gateway needed); the stub now drops the route on a flush |
+| B4 | medium | A stream taking over from the test tone played behind its leftover half second and stayed that far out of sync | fixed with B1: a new owner closes the output first, the old frames are dropped and not reported as played |
+| B5 | medium/low | The tone's write loop could spin when the output was closed under it | fixed: the tone writes only while it owns the output, and gives up after a second with nothing taken |
+| B6 | low | Two test tones could start at once (page and Home Assistant); `group_state()` read off the main loop; a tone could start during stop | fixed: `tone_mu_`, the group's play state kept by the main loop in an atomic, no tone once stopping |
+| B7 | medium/low | Remote syslog resolved and connected once: dead if the network was not up at start, or after an address change | fixed: an unconnected socket (`sendto`, routed per datagram) and the name looked up again every minute; the stamp made once a second. On the Link: received on a listener |
+| B8 | low | The password lockout refused everyone, the right password included: anyone on the LAN, or a stale tab, could lock the owner out | fixed: per client address, and the same wrong password repeated counts once; tests for both |
+| B9 | low | Any press admitted whichever server asked to pair; the code readable without a password | fixed: the wait ends after a minute, at most three asks in 10 minutes, no pairing press while music plays here, the code hidden in diagnostics; documented that without a page password the press is the whole protection |
+| B10 | low | mDNS legacy replies kept the cache-flush bit (F12 only partly fixed); a forward pointer in an echoed question | fixed: plain class IN in legacy replies, such questions not answered; tests |
+| B11 | low | The oversized-upload test passed on the lockout's 429 | fixed: run before the password section, 404 or 413 only |
+| B12 | low | Docs: the watchdog's reboot claim, the README's purple row without pairing, diagnostics "nothing secret", a stale threading comment | fixed |
+| B13 | nit | `netcheck` clobbered the watch loop's `last`; `boot-release` without its folder; `DEBUG=0` recovery not documented; `/api/backup` 403 without a handler; tone shelves vs pad glide; sub delay steps; auto input never noticed coax starting again while on RCA; FetchContent submodule lists dropped | fixed: renamed; `mkdir -p`; documented; 404 again; a deeper pad applies at once; delay changes crossfade over 10 ms (test); the receiver alternates between both plugged digital inputs every 3 s while on RCA; lists restored. Kept: the `/run/sendspin-link.press` test hook (root only, used by the hand tests) |
+
 ## Refactoring pass (plan of 2026-12-13)
 
 A step back once the feature set settled: code quality, duplicate code and the debt left by code borrowed

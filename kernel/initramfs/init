@@ -96,6 +96,7 @@ if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
 fi
 log "userdata mounted"
 # the image's debug state for the Alpine root (link-boot writes no log into swdl from a release image)
+mkdir -p /data/sendspin-linux
 if [ -n "$DEBUG" ]; then rm -f /data/sendspin-linux/boot-release; else : > /data/sendspin-linux/boot-release; fi
 
 LX=/data/sendspin-linux

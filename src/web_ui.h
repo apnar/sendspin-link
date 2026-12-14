@@ -71,11 +71,11 @@ public:
     WebUi& operator=(const WebUi&) = delete;
 
     bool start();
-    void serve_fd(int fd) { serve(fd); }    // one request on a connected socket, as run() does (fuzz harness)
+    void serve_fd(int fd) { serve(fd, "fuzz"); }   // one request on a connected socket, as run() does (fuzz harness)
 
 private:
     void run();
-    void serve(int fd);
+    void serve(int fd, const std::string& peer);
     void upload(int fd, size_t len, const std::string& start);
     bool host_ok(const std::string& host_hdr) const;
 
@@ -85,6 +85,12 @@ private:
     std::thread thread_;
     std::atomic<bool> run_{false};
     sl::Waker wake_;                 // the stop
-    std::vector<std::chrono::steady_clock::time_point> fails_;   // wrong passwords of the last 5 minutes
-    std::chrono::steady_clock::time_point locked_until_{};       // refused until then after five
+    // The password lockout, per client address: its distinct wrong passwords of the last 5 minutes (a hash of each:
+    // a stale tab repeating an old password counts once) and the time it is refused until after five.  Another
+    // address (the owner's) is not locked out by someone else's guesses.  At most 64 addresses kept
+    struct Guard {
+        std::vector<std::pair<std::chrono::steady_clock::time_point, size_t>> fails;
+        std::chrono::steady_clock::time_point locked_until{};
+    };
+    std::map<std::string, Guard> guards_;
 };

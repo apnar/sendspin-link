@@ -5,6 +5,8 @@ if [ "$1" = -4 ] && [ "$3" = addr ] && [ "$4" = show ]; then
     f="$LINK_NET_ROOT/stub/addr-$6"
     [ -s "$f" ] && echo "3: $6    inet $(cat "$f")/24 brd 192.0.2.255 scope global $6"
 fi
+# a flush of the interface's addresses or routes takes the default route with it (no lease after it, on DHCP)
+if { [ "$1" = addr ] || [ "$1" = route ]; } && [ "$2" = flush ]; then rm -f "$LINK_NET_ROOT/stub/gw"; fi
 # "ip route show default dev IF": the gateway in $LINK_NET_ROOT/stub/gw
 if [ "$1" = route ] && [ "$2" = show ] && [ "$3" = default ] && [ -s "$LINK_NET_ROOT/stub/gw" ]; then
     echo "default via $(cat "$LINK_NET_ROOT/stub/gw") dev $5 metric 202"

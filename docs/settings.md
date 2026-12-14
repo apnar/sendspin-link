@@ -86,9 +86,11 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   Assistant (which hands Music Assistant the pairing token by itself), add the player in Music Assistant and choose
   pairing by code: the Link offers a six-digit code (Sendspin's dynamic pairing code), which this page shows while
   the attempt runs; a press of the action button opens the pairing window that admits it (the ring and the button
-  blink while a server waits). With a page password, the page also shows the pairing token, for Music Assistant's
-  token pairing.
-- **Maintenance**: a syslog server the player's log also goes to (optional), the daemon's log, a diagnostics file for a bug report (version, status, the settings without
+  blink while a server waits). The press admits whichever server asks: the wait ends after a minute, at most three
+  asks in 10 minutes are offered to the button, and while music plays here a press stays play/pause. Without a page
+  password the code is on the open page too, so there the press is the whole protection. With a page password, the
+  page also shows the pairing token, for Music Assistant's token pairing.
+- **Maintenance**: a syslog server the player's log also goes to (optional), the daemon's log, a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
   passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon, reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
@@ -197,7 +199,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `bass`, `treble` | `0` | -12 to 12 (dB: shelves at 100 Hz and 8 kHz on the RCA outputs; a boost lowers the RCA level by as much first) |
 | `balance` | `0` | -100 (left only) to 100 (right only), the RCA outputs |
 | `rca_mono` | `off` | `on` (the RCA outputs both carry the mono mix), `off` |
-| `syslog` | empty | a host name or address, `:port` optional (514): the player's log also goes there (UDP, RFC 3164, facility user); empty: off |
+| `syslog` | empty | a host name or address, `:port` optional (514): the player's log also goes there (UDP, RFC 3164, facility user; the name looked up again every minute, so a server or network that comes later is found); empty: off |
 | `hp_mutes_rca` | `off` | `on` (headphones plugged in silence the RCA outputs and the sub, fixed level or not), `off` |
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
@@ -281,7 +283,7 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **The `Host` header must name the Link:** an IP address, `localhost`, its host name or `<host name>.local`
   (anything else gets `421`). A website that points its own DNS name at the Link's address (DNS rebinding) is
   same-origin and could send the header above, but its requests still carry its own name.
-- **With a password set**, every request needs HTTP Basic authentication (any user name). Five wrong passwords within 5 minutes lock the page for a minute (429); a request with none at all, a browser asking, does not count. The password is never
+- **With a password set**, every request needs HTTP Basic authentication (any user name). Five different wrong passwords within 5 minutes from one address lock the page for that address for a minute (429); a request with none at all (a browser asking) does not count, and the same wrong one again (a tab still on an old password) counts once. Another address is not locked out. The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
 - **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
   forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client

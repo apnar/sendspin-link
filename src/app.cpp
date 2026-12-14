@@ -89,9 +89,9 @@ void App::make_player() {
     }
     player_ = &client_->add_player(std::move(pc));
     PlayerRole* player = player_;
-    // (a test tone's frames are not the stream's: not reported)
+    // (the monitor's and the test tone's frames are not the stream's: not reported)
     auto played = [this, player](uint32_t frames, int64_t finish_us) {
-        if (!tone_on_.load() && !mon_flag_.load()) player->notify_audio_played(frames, finish_us);
+        if (owner_.load() == Owner::STREAM) player->notify_audio_played(frames, finish_us);
     };
 
     // The audio threads run SCHED_FIFO (pcm_kernel.cpp); with the daemon's pages locked as they are touched, a
@@ -102,9 +102,26 @@ void App::make_player() {
     hw_.poll_input();
     out_ = std::make_unique<Output>(static_cast<int64_t>(opt_.latency_ms * 1000), played);
     Output* out = out_.get();
-    player_listener_.out = {[out](uint32_t r, uint8_t c, uint8_t b) { return out->configure(r, c, b); },
-                            [out](const uint8_t* d, size_t n, uint32_t t) { return out->write(d, n, t); },
-                            [out] { out->clear(); }};
+    // the stream takes the output from whoever has it (the monitor, the test tone: their buffered frames dropped)
+    player_listener_.out = {[this, out](uint32_t r, uint8_t c, uint8_t b) {
+                                std::lock_guard<std::mutex> l(out_mu_);
+                                const Owner was = owner_.load();
+                                if (was == Owner::MONITOR)
+                                    LOGI("monitor", "a stream from Music Assistant: the input off this Link's outputs");
+                                if (was == Owner::TONE) LOGI("tone", "a stream started: the test tone stops");
+                                if (was != Owner::STREAM && was != Owner::NONE) out->close();
+                                owner_.store(Owner::STREAM);
+                                return out->configure(r, c, b);
+                            },
+                            [this, out](const uint8_t* d, size_t n, uint32_t t) {
+                                std::lock_guard<std::mutex> l(out_mu_);
+                                if (owner_.load() != Owner::STREAM) return OutputFns::NOT_OURS;
+                                return out->write(d, n, t);
+                            },
+                            [this, out] {
+                                std::lock_guard<std::mutex> l(out_mu_);
+                                if (owner_.load() == Owner::STREAM) out->clear();
+                            }};
     player_listener_.volume = [this](uint8_t v, bool m) { hw_.set_volume(v, m); };
     hw_.on_sub_trim = [out](int t) { out->set_sub_trim(t); };
     hw_.on_digital_att = [out](int a) { out->set_digital_att(a); };
@@ -137,22 +154,13 @@ void App::make_player() {
                                                  source->write_audio(pcm, len, t);
                                              });
         cap_->set_bits(sc.bit_depth);
-        // the local monitor: each period to the output while it has it (never waiting: what does not fit is dropped)
+        // the local monitor: each period to the output while it has it (never waiting, on the lock or for room: what
+        // does not fit is dropped)
         cap_->set_monitor([this](const uint8_t* d, size_t n, int64_t) {
-            if (!mon_flag_.load(std::memory_order_relaxed)) return;
-            std::lock_guard<std::mutex> l(mon_mu_);
-            if (mon_on_) out_->write(d, n, 0);
+            if (owner_.load(std::memory_order_relaxed) != Owner::MONITOR) return;
+            std::unique_lock<std::mutex> l(out_mu_, std::try_to_lock);
+            if (l.owns_lock() && owner_.load() == Owner::MONITOR) out_->write(d, n, 0);
         });
-        // a stream from Music Assistant takes the output back before it configures it
-        player_listener_.take_output = [this] {
-            if (!mon_flag_.load()) return false;
-            std::lock_guard<std::mutex> l(mon_mu_);
-            if (!mon_on_) return false;
-            mon_on_ = false;
-            mon_flag_.store(false);
-            LOGI("monitor", "a stream from Music Assistant: the input off this Link's outputs");
-            return true;
-        };
         source_listener_.cap = cap_.get();
         source_->set_listener(&source_listener_);
     }
@@ -255,6 +263,7 @@ int App::run() {
 
 bool App::loop_once() {
     client_->loop();
+    group_playing_now_.store(group_playing());
     if (int64_t at = restart_at_.load(); at && mono_ms() >= at) {
         LOGI("main", "restarting for new settings");
         return false;
@@ -449,8 +458,10 @@ void App::controls() {
         }
         // an action asked for on the page, with no password to vouch for it: this press confirms it
         if (take_press()) continue;
-        // a server asks to pair by a code: this press opens the pairing window that admits it
-        if (client_events_.window_wanted.exchange(false)) {
+        // a server asks to pair by a code: this press opens the pairing window that admits it (not while music
+        // plays here: then the press is the owner's play/pause, not a yes to whoever asks)
+        if (client_events_.window_wanted() && !player_listener_.playing()) {
+            client_events_.window_since_ms.store(0);
             client_->confirm_pairing_window();
             LOGI("button", "pairing allowed");
             hw_.leds_authorized();
@@ -561,12 +572,15 @@ void App::page_controls() {
 
 // The test tone: 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz on both (the sub plays that through
 // its low-pass), at -12 dBFS with 20 ms fades, through the normal output path at the player's volume.  Refused while
-// anything plays; a stream that starts meanwhile ends it at once and keeps the output
+// anything plays; a stream that starts meanwhile takes the output (owner_) and ends it at once.  Called from the
+// web server's thread and from Home Assistant's connections: one at a time (tone_mu_)
 std::string App::test_tone() {
     if (!ON_LINK) return sl::json_fail("no outputs on this build");
+    std::lock_guard<std::mutex> l(tone_mu_);
+    if (stopping_.load()) return sl::json_fail("the player is stopping");
     if (tone_on_.load()) return sl::json_fail("a test tone is playing");
-    if (mon_flag_.load()) return sl::json_fail("the input plays here (Play the input here): stop it first");
-    if (player_listener_.playing() || group_playing()) return sl::json_fail("something is playing: stop it first");
+    if (owner_.load() == Owner::MONITOR) return sl::json_fail("the input plays here (Play the input here): stop it first");
+    if (player_listener_.playing() || group_playing_now_.load()) return sl::json_fail("something is playing: stop it first");
     if (player_listener_.muted.load()) return sl::json_fail("the player is muted: unmute it first");
     if (player_listener_.vol.load() == 0) return sl::json_fail("the volume is 0: turn it up first");
     tone_join();
@@ -580,19 +594,41 @@ void App::tone_run() {
     constexpr uint32_t RATE = 48000, CHUNK = RATE / 50;   // 20 ms
     struct Part { int ch; double hz, s; };                // ch: 1 left, 2 right, 3 both, 0 silence
     const Part parts[] = {{1, 440, 1.5}, {0, 0, 0.4}, {2, 440, 1.5}, {0, 0, 0.4}, {3, 50, 2.0}};
-    LOGI("tone", "test tone: left, right, then 50 Hz for the sub");
-    bool taken = false;   // a stream started: the output is its now
-    if (out_->configure(RATE, 2, 16)) {
+    bool ours = false;
+    {
+        std::lock_guard<std::mutex> l(out_mu_);
+        // (checked again under the lock: a stream may have started since test_tone())
+        if (!player_listener_.playing() && owner_.load() != Owner::MONITOR) {
+            if (owner_.load() != Owner::NONE) out_->close();
+            owner_.store(Owner::TONE);
+            ours = out_->configure(RATE, 2, 16);
+            if (!ours) owner_.store(Owner::NONE);
+        }
+    }
+    // A chunk to the output while it is the tone's (false: taken, aborted, or nothing taken for a second)
+    auto put = [this](const uint8_t* b, size_t len) {
+        int idle = 0;
+        for (size_t at = 0; at < len;) {
+            if (tone_abort_.load()) return false;
+            std::unique_lock<std::mutex> l(out_mu_);
+            if (owner_.load() != Owner::TONE) return false;
+            const size_t n = out_->write(b + at, len - at, 20);
+            l.unlock();
+            if (n) idle = 0;
+            else if (++idle >= 50) return false;   // (a device that takes nothing: no spinning on it)
+            at += n;
+        }
+        return true;
+    };
+    bool whole = ours;
+    if (ours) {
+        LOGI("tone", "test tone: left, right, then 50 Hz for the sub");
         std::vector<int16_t> buf(CHUNK * 2);
         const double amp = 0.25 * 32767;
         for (const Part& p : parts) {
             const auto n = static_cast<uint32_t>(p.s * RATE);
             double ph = 0;
-            for (uint32_t done = 0; done < n && !taken;) {
-                if (tone_abort_.load() || sl::mono_ms() - player_listener_.last_audio_ms.load() < 1000) {
-                    taken = !tone_abort_.load();
-                    break;
-                }
+            for (uint32_t done = 0; done < n && whole;) {
                 const uint32_t k = std::min(CHUNK, n - done);
                 for (uint32_t i = 0; i < k; i++, done++) {
                     const double fade = std::min({1.0, done / (0.02 * RATE), (n - done) / (0.02 * RATE)});
@@ -601,19 +637,19 @@ void App::tone_run() {
                     buf[i * 2] = p.ch & 1 ? v : 0;
                     buf[i * 2 + 1] = p.ch & 2 ? v : 0;
                 }
-                const auto* b = reinterpret_cast<const uint8_t*>(buf.data());
-                for (size_t at = 0, len = k * 4; at < len && !tone_abort_.load();) at += out_->write(b + at, len - at, 100);
+                whole = put(reinterpret_cast<const uint8_t*>(buf.data()), k * 4);
             }
-            if (taken || tone_abort_.load()) break;
+            if (!whole) break;
         }
-        // the buffered half second plays out, then the output is closed and the player configures it again
-        for (int i = 0; i < 7 && !taken && !tone_abort_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (!taken) {
+        // the buffered half second plays out, then the output is closed and whoever comes next configures it
+        for (int i = 0; i < 7 && whole && !tone_abort_.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::lock_guard<std::mutex> l(out_mu_);
+        if (owner_.load() == Owner::TONE) {
             out_->close();
-            player_listener_.reopen.store(true);
+            owner_.store(Owner::NONE);
         }
     }
-    LOGI("tone", "%s", taken ? "stopped: a stream started" : "done");
+    LOGI("tone", "%s", !ours ? "not played: the output is in use" : whole ? "done" : "stopped");
     tone_on_.store(false);
 }
 
@@ -650,21 +686,28 @@ void App::monitor_tick() {
     const bool quiet = cap_->signal_present() && !tone_on_.load() && !player_listener_.playing();
     if (!quiet) mon_idle_since_ms_ = -1;
     else if (mon_idle_since_ms_ < 0) mon_idle_since_ms_ = now;
-    bool want = quiet && mode != "off";
+    bool want = quiet && mode != "off" && now >= mon_retry_ms_;
     if (mode == "no_server") want = want && !client_->is_connected();
     if (mode == "idle") want = want && now - mon_idle_since_ms_ >= 5000;
-    std::lock_guard<std::mutex> l(mon_mu_);
-    if (want && !mon_on_) {
+    if (want == (owner_.load() == Owner::MONITOR)) return;
+    // (try_lock: a stream's write holds the lock for up to its timeout; the next tick tries again)
+    std::unique_lock<std::mutex> l(out_mu_, std::try_to_lock);
+    if (!l.owns_lock()) return;
+    if (want) {
+        // checked again under the lock: a stream or the tone may have taken the output since
+        if (player_listener_.playing() || tone_on_.load() || owner_.load() == Owner::TONE) return;
+        if (owner_.load() != Owner::NONE) out_->close();
+        owner_.store(Owner::MONITOR);
         if (out_->configure(AlsaCapture::RATE, AlsaCapture::CHANNELS, static_cast<uint8_t>(cap_->bits()))) {
-            mon_on_ = true;
-            mon_flag_.store(true);
             LOGI("monitor", "the input plays here (%s)", mode == "no_server" ? "no Music Assistant" : "nothing else plays");
+        } else {
+            owner_.store(Owner::NONE);
+            mon_retry_ms_ = now + 5000;
+            LOGW("monitor", "the output did not open: tried again in 5 s");
         }
-    } else if (!want && mon_on_) {
-        mon_on_ = false;
-        mon_flag_.store(false);
+    } else if (owner_.load() == Owner::MONITOR) {
         out_->close();
-        player_listener_.reopen.store(true);
+        owner_.store(Owner::NONE);
         LOGI("monitor", "the input no longer plays here");
     }
 }
@@ -768,8 +811,12 @@ std::string App::change_settings(const std::map<std::string, std::string>& form,
 
 void App::stop() {
     LOGI("main", "stopping");
+    stopping_.store(true);          // no new test tone from here (the web server and Home Assistant still answer)
     press_join();                   // an action confirmed with the button finishes first (it may use the parts below)
-    tone_join();
+    {
+        std::lock_guard<std::mutex> l(tone_mu_);
+        tone_join();
+    }
     web_.reset();                   // first: its status handler reads the setup's state
     if (improv_) improv_->stop();   // the radio off, before the link it uses goes
     ble_.reset();
@@ -777,7 +824,11 @@ void App::stop() {
     api_.reset();
     if (cap_) cap_->stop();
     client_->stop();
-    out_->close();
+    {
+        std::lock_guard<std::mutex> l(out_mu_);
+        out_->close();
+        owner_.store(Owner::NONE);
+    }
     hw_.leds_setup(0);
     hw_.leds_off();
 }

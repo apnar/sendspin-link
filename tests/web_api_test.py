@@ -4,7 +4,8 @@
 Runs build-host/sendspin-link with its own state folder and ports, then checks, with plain HTTP (no browser):
   - the Host header must name the device (421 otherwise; a DNS-rebinding site's name is refused)
   - a POST, the backup and the diagnostics need the X-Sendspin-Link header (403 otherwise)
-  - the page's password: 401 without it or with a wrong one, 200 with it; five wrong ones lock it for a minute (429),
+  - the page's password: 401 without it or with a wrong one, 200 with it; five different wrong ones lock it for a
+    minute for that address (429), the same wrong one repeated counts once, another address is not locked,
     a request with no credentials at all (a browser asking) does not count
   - the backup and diagnostics carry no password, the backup names the unit
   - /api/control checks its values; an upload over 32 MB is refused before a byte is read (413)
@@ -26,9 +27,10 @@ def check(cond, what):
         fails += 1
 
 
-def req(method, path, body=None, headers=None, host="127.0.0.1"):
-    """(status, body text, headers) of one request; the header X-Sendspin-Link only when given"""
-    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10)
+def req(method, path, body=None, headers=None, host="127.0.0.1", src="127.0.0.1"):
+    """(status, body text, headers) of one request; the header X-Sendspin-Link only when given; src: the client's
+    address (any of 127/8 on Linux: another client for the lockout)"""
+    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10, source_address=(src, 0))
     h = {"Host": host}
     h.update(headers or {})
     if body is not None and "Content-Type" not in h:
@@ -81,6 +83,19 @@ def main():
     check(req("GET", "/nothing-here")[0] == 404, "unknown route: 404")
     check(req("PUT", "/api/settings", "a=b", X)[0] == 405, "PUT: 405")
 
+    # an upload bigger than the limit, refused from its Content-Length (the host build has no updates: the route is
+    # the Link's; here it must at least not take the body).  Before the password: an answer of the size check or the
+    # route, not of the lockout
+    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10)
+    c.putrequest("POST", "/api/update/upload", skip_host=True)
+    c.putheader("Host", "127.0.0.1")
+    c.putheader("X-Sendspin-Link", "1")
+    c.putheader("Content-Length", str(40 * 1024 * 1024))
+    c.endheaders()
+    s = c.getresponse().status
+    c.close()
+    check(s in (404, 413), "an oversized upload is not taken (%d)" % s)
+
     # the password
     s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", X)
     check(s == 200 and json.loads(t)["ok"], "password set")
@@ -97,23 +112,17 @@ def main():
     check(s == 200 and "s3cret-pw" not in t, "diagnostics: no password in it")
     for _ in range(3):
         req("GET", "/api/status")   # browsers asking: not counted
-    for i in range(4):
-        check(req("GET", "/api/status", headers=auth("wrong%d" % i))[0] == 401, "wrong password %d: 401" % (i + 1))
+    for _ in range(6):   # a tab still on an old password: the same wrong one again and again counts once
+        req("GET", "/api/status", headers=auth("old-pw"))
+    check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 200, "one wrong password repeated: not locked")
+    for i in range(3):
+        check(req("GET", "/api/status", headers=auth("wrong%d" % i))[0] == 401, "wrong password %d: 401" % (i + 2))
     check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 200, "after four wrong ones the right one still works")
     check(req("GET", "/api/status", headers=auth("wrong4"))[0] == 401, "the fifth wrong one: 401")
     check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 429, "then locked: even the right one gets 429")
+    check(req("GET", "/api/status", headers=auth("s3cret-pw"), src="127.0.0.2")[0] == 200,
+          "another address is not locked out")
 
-    # an upload bigger than the limit, refused from its Content-Length (the host build has no updates: the route is
-    # the Link's; here it must at least not take the body)
-    c = http.client.HTTPConnection("127.0.0.1", WEB, timeout=10)
-    c.putrequest("POST", "/api/update/upload", skip_host=True)
-    c.putheader("Host", "127.0.0.1")
-    c.putheader("X-Sendspin-Link", "1")
-    c.putheader("Content-Length", str(40 * 1024 * 1024))
-    c.endheaders()
-    s = c.getresponse().status
-    c.close()
-    check(s in (404, 413, 429), "an oversized upload is not taken (%d)" % s)
 
 
 def wait(pred, secs=3.0):

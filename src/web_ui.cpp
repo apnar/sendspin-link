@@ -131,13 +131,20 @@ void WebUi::run() {
     while (run_.load()) {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
         if (poll(p, 2, wake_.timeout_ms()) <= 0 || !(p[0].revents & POLLIN)) continue;
-        int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
+        sockaddr_storage sa{};
+        socklen_t sl = sizeof sa;
+        int fd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&sa), &sl, SOCK_CLOEXEC);
         if (fd < 0) continue;
+        char peer[INET6_ADDRSTRLEN] = "";
+        if (sa.ss_family == AF_INET)
+            inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&sa)->sin_addr, peer, sizeof peer);
+        else if (sa.ss_family == AF_INET6)
+            inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&sa)->sin6_addr, peer, sizeof peer);
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         // a handler's exception (a bug) answers 500 and is logged, instead of ending the whole player
         try {
-            serve(fd);
+            serve(fd, peer);
         } catch (const std::exception& e) {
             LOGW("web", "a request failed: %s", e.what());
             respond(fd, 500, "text/plain", "internal error\n");
@@ -176,7 +183,7 @@ bool WebUi::host_ok(const std::string& host_hdr) const {
     return false;
 }
 
-void WebUi::serve(int fd) {
+void WebUi::serve(int fd, const std::string& peer) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     std::string req;
     char buf[2048];
@@ -222,21 +229,30 @@ void WebUi::serve(int fd) {
             if (!sl::b64_decode(sl::trim(auth.substr(6)), &cred)) cred.clear();
             if (size_t c = cred.find(':'); c != std::string::npos) got = cred.substr(c + 1);
         }
-        // wrong passwords: five within 5 minutes lock the page for a minute (a request with none at all is a
-        // browser asking which one: not counted).  The server is one thread: no lock needed
+        // wrong passwords: five different ones within 5 minutes from one address lock the page for that address for
+        // a minute (a request with none at all is a browser asking which one: not counted; the same wrong one again,
+        // a tab still on an old password, counted once).  The server is one thread: no lock needed
         const auto now = std::chrono::steady_clock::now();
-        if (now < locked_until_) {
+        const auto old = [now](const auto& f) { return now - f.first > std::chrono::minutes(5); };
+        for (auto it = guards_.begin(); it != guards_.end();) {   // (addresses with nothing left to remember)
+            std::erase_if(it->second.fails, old);
+            if (it->second.fails.empty() && now >= it->second.locked_until) it = guards_.erase(it);
+            else ++it;
+        }
+        if (auto g = guards_.find(peer); g != guards_.end() && now < g->second.locked_until) {
             respond(fd, 429, "text/plain", "too many wrong passwords: try again in a minute\n");
             return;
         }
         if (!same(got, pw)) {
-            if (!auth.empty()) {
-                std::erase_if(fails_, [now](auto t) { return now - t > std::chrono::minutes(5); });
-                fails_.push_back(now);
-                if (fails_.size() >= 5) {
-                    locked_until_ = now + std::chrono::minutes(1);
-                    fails_.clear();
-                    LOGW("web", "five wrong passwords: the page refuses for a minute");
+            if (!auth.empty() && (guards_.count(peer) || guards_.size() < 64)) {
+                Guard& g = guards_[peer];
+                const size_t h = std::hash<std::string>{}(got);
+                if (std::none_of(g.fails.begin(), g.fails.end(), [h](const auto& f) { return f.second == h; }))
+                    g.fails.emplace_back(now, h);
+                if (g.fails.size() >= 5) {
+                    g.locked_until = now + std::chrono::minutes(1);
+                    g.fails.clear();
+                    LOGW("web", "five wrong passwords from %s: refused there for a minute", peer.c_str());
                 }
             }
             respond(fd, 401, "text/plain", "password needed\n", "WWW-Authenticate: Basic realm=\"sendspin-link\"\r\n");
@@ -249,7 +265,8 @@ void WebUi::serve(int fd) {
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
         else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
-        else if ((path == "/api/backup" || path == "/api/diagnostics") && hdr["x-sendspin-link"] != "1")
+        else if (((path == "/api/backup" && h_.backup) || (path == "/api/diagnostics" && h_.diagnostics)) &&
+                 hdr["x-sendspin-link"] != "1")
             respond(fd, 403, "text/plain", "missing X-Sendspin-Link header\n");
         else if (path == "/api/diagnostics" && h_.diagnostics)
             respond(fd, 200, "text/plain; charset=utf-8", h_.diagnostics(),

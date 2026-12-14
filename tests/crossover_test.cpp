@@ -125,12 +125,26 @@ int main() {
         }
         CHECK(at == 10 + 240, "sub 5 ms (240 samples) later: at %d", at);
         CHECK(mains_at == 10, "the mains not delayed: at %d", mains_at);
-        c.delay_ms = 0;
-        x.set(c);
-        x.prepare(48000);
-        int32_t l = 1000000, r = l, sub = 0;
+        // a change of delay crossfades over 10 ms: on a slow ramp (100 a sample) the 5 ms tap is 24000 behind, which a
+        // switch at once would show as a step of that size; crossfaded, each sample moves by little more than the ramp
+        int32_t prev = 0, step = 0;
+        for (int i = 0; i < 2000; i++) {
+            if (i == 1000) {
+                c.delay_ms = 0;
+                x.set(c);
+                x.prepare(48000);
+            }
+            int32_t l = i * 100, r = l, sub = 0;
+            x.run(l, r, sub);
+            if (i > 500) step = std::max(step, std::abs(sub - prev));
+            prev = sub;
+        }
+        CHECK(step < 1000, "a delay change: no step on the sub (largest %d)", step);
+        int32_t l = 0, r = 0, sub = 0;
         x.run(l, r, sub);
-        CHECK(sub != 0, "no delay: at once");
+        l = r = 1000000;
+        x.run(l, r, sub);
+        CHECK(sub != 0, "no delay after the crossfade: at once");
     }
 
     {   // tone: flat is the samples as they are; a boost lowers the rest; balance and mono

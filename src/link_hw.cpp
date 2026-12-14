@@ -187,8 +187,8 @@ bool LinkHw::poll_input() {
             else if (opt) digital = Input::OPTICAL;
             else if (coax) digital = Input::COAX;
             // Plugged but silent (a player that is off, or sending Dolby): the other plugged digital input is tried
-            // for FALLBACK_S, then the RCA jacks, until the receiver, tuned back to the first, hears PCM again (the
-            // other one is not watched meanwhile: the receiver hears one input at a time)
+            // for FALLBACK_S, then the RCA jacks, until the receiver hears PCM again.  It hears one input at a time:
+            // with both plugged it is turned between them meanwhile (probe_sel_), so either one starting is found
             const Input other = digital == Input::OPTICAL && coax ? Input::COAX
                               : digital == Input::COAX && opt   ? Input::OPTICAL : Input::RCA;
             if (digital != fallback_from_) fallback_from_ = Input::RCA;
@@ -200,16 +200,30 @@ bool LinkHw::poll_input() {
                     LOGI("input", "%s: no PCM for %d s, trying %s", name(digital), FALLBACK_S, name(other));
                 } else {
                     fallback_from_ = digital;
+                    probe_sel_ = digital;
+                    probe_ticks_ = 0;
                     LOGI("input", "%s: no PCM for %d s, the RCA jacks meanwhile", name(digital), FALLBACK_S);
                 }
             } else if (trying_other_ && input_ == other && no_pcm_s_ >= FALLBACK_S) {
                 trying_other_ = false;
                 fallback_from_ = digital;
                 ctl_.set_enum("CS8422 Rxn Input Sel", digital == Input::OPTICAL ? "RX0" : "RX1");   // listen there again
+                probe_sel_ = digital;
+                probe_ticks_ = 0;
                 LOGI("input", "no PCM on either digital input: the RCA jacks meanwhile");
             } else if (fallback_from_ != Input::RCA && pcm == 1) {
-                LOGI("input", "%s: PCM again", name(fallback_from_));
+                if (other != Input::RCA && probe_sel_ == other) {   // the other one started
+                    LOGI("input", "%s: PCM", name(other));
+                    trying_other_ = true;
+                } else {
+                    LOGI("input", "%s: PCM again", name(fallback_from_));
+                }
                 fallback_from_ = Input::RCA;
+            } else if (fallback_from_ != Input::RCA && other != Input::RCA && ++probe_ticks_ >= 3) {
+                // (the receiver needs a moment to lock: the next read is a second or more after the turn)
+                probe_ticks_ = 0;
+                probe_sel_ = probe_sel_ == other ? fallback_from_ : other;
+                ctl_.set_enum("CS8422 Rxn Input Sel", probe_sel_ == Input::OPTICAL ? "RX0" : "RX1");
             }
             want = fallback_from_ != Input::RCA ? Input::RCA : trying_other_ ? other : digital;
             break;

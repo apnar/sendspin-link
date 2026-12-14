@@ -307,35 +307,41 @@ ntp_start() {
 # it would hold the lock for as long as it runs, and every later change would wait for ever
 locked_up() { ( flock 9; up ) 9> $LOCK; }
 
-# The network check (watch, every 30 s): the gateway answers ARP on the interface in use.  On 2026-12-14 the Link's
+# The network check (watch, every 30 s): the interface in use still hears anything.  On 2026-12-14 the Link's
 # Ethernet went silent with its link up and the player running (the switch aged it out 11 min later) and stayed so
-# for two hours, unnoticed.  Four failed checks in a row (2 min): the kernel's log and the interface's state saved
-# to userdata (/run is lost at the power cycle that would otherwise follow), the interface restarted (Ethernet down
-# and up: the driver's rings reset) and its address taken again.  Still silent 5 min later: a reboot (kexec), at most
-# one in 6 h; otherwise the interface restarted again every 10 min.  Not during a trial, without a carrier (the
-# watcher's own business), without a gateway (a static address with none), or in the first 2 min after boot.
+# for two hours, unnoticed.  The measure is the interface's received-packet count: a live LAN always carries
+# broadcasts (ARP, mDNS), and each check also asks the gateway by ARP so its answer counts too.  The gateway alone
+# would not do: a router that restarts (or a LAN with none) would make a healthy Link look dead.
+#   Four checks in a row with nothing received (2 min): the kernel's log and the interface's state saved to userdata
+# (/run is lost at the power cycle that would otherwise follow), the interface restarted (Ethernet down and up: the
+# driver's rings reset) and set up again.  Still silent 5 min later: a reboot (kexec), at most one in 6 h; otherwise
+# the interface restarted again every 10 min.  Not during a trial, without a carrier (the watcher's own business), or
+# in the first 2 min after boot.
 EVIDENCE=$R/data/local/sendspin-link
-NETCHECK=$R/run/link-net.netcheck    # failed checks in a row
+NETCHECK=$R/run/link-net.netcheck    # "<failed checks in a row> <received-packet count at the last check>"
 netcheck() {
     ifc=$1
     [ -n "$ifc" ] && [ ! -e $PENDING ] && [ "$(uptime_s)" -ge 120 ] || return 0
     [ "$(cat $R/sys/class/net/$ifc/carrier 2>/dev/null)" = 1 ] || { rm -f $NETCHECK; return 0; }
     gw=$(ip route show default dev $ifc 2>/dev/null | sed -n 's/.*via \([0-9.]*\).*/\1/p' | head -1)
-    [ -n "$gw" ] || return 0
-    fails=$(cat $NETCHECK 2>/dev/null || echo 0)
+    [ -n "$gw" ] && arping -q -c 1 -w 1 -I $ifc $gw > /dev/null 2>&1
+    rx=$(cat $R/sys/class/net/$ifc/statistics/rx_packets 2>/dev/null)
+    case "$rx" in *[!0-9]*|"") return 0 ;; esac
+    fails=0 rx_was=""
+    [ -f $NETCHECK ] && read -r fails rx_was < $NETCHECK
     case "$fails" in *[!0-9]*|"") fails=0 ;; esac
-    if arping -q -f -c 3 -w 3 -I $ifc $gw > /dev/null 2>&1; then
-        [ "$fails" -ge 4 ] && echo "link-net: the gateway $gw answers again on $ifc"
-        rm -f $NETCHECK
+    if [ "$rx" != "$rx_was" ]; then
+        [ "$fails" -ge 4 ] && echo "link-net: $ifc hears the network again"
+        echo "0 $rx" > $NETCHECK
         return 0
     fi
     fails=$((fails + 1))
-    echo $fails > $NETCHECK
+    echo "$fails $rx" > $NETCHECK
     if [ $fails = 4 ]; then
         f=$EVIDENCE/netloss-$(date +%Y%m%d-%H%M%S).txt
         mkdir -p $EVIDENCE
         {
-            echo "netloss: $ifc, gateway $gw silent for 2 min; $(date); uptime $(cat $R/proc/uptime)"
+            echo "netloss: $ifc received nothing for 2 min (gateway ${gw:-none}); $(date); uptime $(cat $R/proc/uptime)"
             for x in carrier operstate carrier_changes; do echo "$x=$(cat $R/sys/class/net/$ifc/$x 2>/dev/null)"; done
             ip -s link show $ifc; ip addr; ip route; ip neigh
             grep -i -E "eth|emac|mmc" $R/proc/interrupts
@@ -346,19 +352,21 @@ netcheck() {
         # the newest three kept
         # shellcheck disable=SC2012  # (the names are ours: netloss- and a date)
         ls -t $EVIDENCE/netloss-*.txt 2>/dev/null | tail -n +4 | while read -r old; do rm -f "$old"; done
-        echo "link-net: the gateway $gw silent on $ifc for 2 min (state saved: ${f#"$R"}): $ifc restarted"
+        echo "link-net: $ifc received nothing for 2 min (state saved: ${f#"$R"}): $ifc restarted"
     fi
+    again=""
     if [ $fails -ge 14 ] && [ $((fails % 20)) = 14 ]; then
-        last=$EVIDENCE/netloss-reboot
-        if [ ! -e $last ] || [ -n "$(find $last -mmin +360 2>/dev/null)" ]; then
-            touch $last && sync
-            echo "link-net: the gateway $gw still silent on $ifc after a restart: rebooting"
+        marker=$EVIDENCE/netloss-reboot
+        if [ ! -e $marker ] || [ -n "$(find $marker -mmin +360 2>/dev/null)" ]; then
+            touch $marker && sync
+            echo "link-net: $ifc still silent after a restart: rebooting"
             reboot
             return 0
         fi
-        echo "link-net: the gateway $gw still silent on $ifc (rebooted for this within 6 h): $ifc restarted again"
+        echo "link-net: $ifc still silent (rebooted for this within 6 h): $ifc restarted again"
+        again=1
     fi
-    if [ $fails = 4 ] || { [ $fails -ge 14 ] && [ $((fails % 20)) = 14 ]; }; then
+    if [ $fails = 4 ] || [ -n "$again" ]; then
         if [ $ifc = eth0 ]; then ip link set eth0 down; sleep 1; ip link set eth0 up; fi
         locked_up
     fi

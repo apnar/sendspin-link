@@ -26,6 +26,7 @@ AlsaOutput::AlsaOutput(int64_t latency_us, PlayedFn played, PcmFactory pcm, Cloc
 AlsaOutput::~AlsaOutput() { close(); }
 
 bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
+    std::lock_guard<std::mutex> g(cfg_mu_);
     if ((bits != 16 && bits != 24 && bits != 32) || channels < 1 || channels > 2 || rate < 8000 || rate > 192000) {
         LOGW("output", "%u Hz %u ch %u-bit audio not handled", rate, channels, bits);
         return false;
@@ -37,7 +38,7 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
         std::unique_lock<std::mutex> l(mu_);
         room_.wait_for(l, std::chrono::seconds(1), [&] { return fill_ == 0; });
     }
-    close();
+    close_locked();
     rate_ = rate;
     channels_ = channels;
     bits_ = bits;
@@ -233,6 +234,11 @@ void AlsaOutput::clear() {
 }
 
 void AlsaOutput::close() {
+    std::lock_guard<std::mutex> g(cfg_mu_);
+    close_locked();
+}
+
+void AlsaOutput::close_locked() {
     clear();
     run_.store(false);
     room_.notify_all();

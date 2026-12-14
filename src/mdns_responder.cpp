@@ -149,6 +149,9 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
     put16(b, 0);
     put16(b, static_cast<uint16_t>(additional.size()));
     b.insert(b.end(), question.begin(), question.end());   // (at offset 12 as in the query: its pointers still hold)
+    // the unique records' class: IN with the cache-flush bit, but plain IN in a legacy unicast reply (RFC 6762 6.7: a
+    // plain DNS resolver would read 0x8001 as another class)
+    const uint16_t cls = question.empty() ? 0x8001 : 1;
     auto rec = [&](const Rec& r) {
         const Service* sv = r.svc >= 0 && r.svc < static_cast<int>(services_.size()) ? &services_[r.svc] : nullptr;
         std::string type = sv ? sv->type + ".local" : "";
@@ -162,12 +165,12 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
                 { std::vector<uint8_t> d; put_inst(d, sv->instance, type); put16(b, static_cast<uint16_t>(d.size())); b.insert(b.end(), d.begin(), d.end()); }
                 break;
             case K_SRV:
-                put_inst(b, sv->instance, type); put16(b, T_SRV); put16(b, 0x8001); put32(b, ttl);
+                put_inst(b, sv->instance, type); put16(b, T_SRV); put16(b, cls); put32(b, ttl);
                 { std::vector<uint8_t> d; put16(d, 0); put16(d, 0); put16(d, sv->port); put_name(d, host);
                   put16(b, static_cast<uint16_t>(d.size())); b.insert(b.end(), d.begin(), d.end()); }
                 break;
             case K_TXT: {
-                put_inst(b, sv->instance, type); put16(b, T_TXT); put16(b, 0x8001); put32(b, ttl);
+                put_inst(b, sv->instance, type); put16(b, T_TXT); put16(b, cls); put32(b, ttl);
                 std::vector<uint8_t> d;
                 for (auto& kv : sv->txt) {
                     size_t n = kv.size() > 255 ? 255 : kv.size();
@@ -180,11 +183,11 @@ std::vector<uint8_t> MdnsResponder::packet(const std::vector<Rec>& answers, cons
                 break;
             }
             case K_A:
-                put_name(b, host); put16(b, T_A); put16(b, 0x8001); put32(b, ttl);
+                put_name(b, host); put16(b, T_A); put16(b, cls); put32(b, ttl);
                 put16(b, 4); { const uint8_t* a = reinterpret_cast<const uint8_t*>(&addr_); b.insert(b.end(), a, a + 4); }
                 break;
             case K_NSEC: {   // RFC 6762 6.1: the host's only record is an A (bitmap window 0: type 1)
-                put_name(b, host); put16(b, T_NSEC); put16(b, 0x8001); put32(b, ttl);
+                put_name(b, host); put16(b, T_NSEC); put16(b, cls); put32(b, ttl);
                 std::vector<uint8_t> d;
                 put_name(d, host);
                 d.push_back(0); d.push_back(1); d.push_back(0x40);
@@ -373,8 +376,23 @@ std::vector<uint8_t> MdnsResponder::reply(const uint8_t* buf, size_t n, bool fro
     for (auto& r : extra) { bool dup = false; for (auto& a : answers) dup |= a == r; if (!dup) add.push_back(r); }
     uint16_t id = unicast ? static_cast<uint16_t>(buf[0] << 8 | buf[1]) : 0;
     if (unicast_out) *unicast_out = unicast;
-    // a legacy resolver (not from port 5353) gets its question back, and a short TTL (RFC 6762 6.7)
-    if (!from_mdns_port) return packet(answers, add, 10, id, std::vector<uint8_t>(buf + 12, buf + q_end), parsed);
+    // a legacy resolver (not from port 5353) gets its question back, and a short TTL (RFC 6762 6.7).  The question is
+    // copied as it came, at the same offset, so its name pointers hold as long as they point before its end (a pointer
+    // further on would land in our records: such a query is not answered)
+    if (!from_mdns_port) {
+        for (size_t at = 12, q = 0; q < parsed; q++) {
+            while (at < q_end && buf[at] && (buf[at] & 0xc0) != 0xc0) at += 1u + buf[at];
+            if (at >= q_end) return {};
+            if (buf[at]) {   // a pointer ends the name
+                if (at + 1 >= q_end || static_cast<size_t>((buf[at] & 0x3f) << 8 | buf[at + 1]) >= at) return {};
+                at += 2;
+            } else {
+                at += 1;
+            }
+            at += 4;   // type, class
+        }
+        return packet(answers, add, 10, id, std::vector<uint8_t>(buf + 12, buf + q_end), parsed);
+    }
     return packet(answers, add, TTL, id);
 }
 

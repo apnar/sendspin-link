@@ -159,15 +159,22 @@ private:
     std::string test_tone();
     void tone_run();
     void tone_join();
-    std::atomic<bool> tone_on_{false}, tone_abort_{false};
+    std::mutex tone_mu_;                             // test_tone() whole: the page and Home Assistant may ask at once
+    std::atomic<bool> tone_on_{false}, tone_abort_{false}, stopping_{false};
+    std::atomic<bool> group_playing_now_{false};     // group_playing() as the main loop last saw it, for other threads
+
+    // The output's one owner at a time: the stream from Music Assistant, the local monitor, the test tone.  Every
+    // configure, close, write and clear of out_ is made under out_mu_ by the owner; a new owner closes the output
+    // first, so the old owner's buffered frames are dropped (and not reported to the library as the stream's).  The
+    // main loop only ever try_locks it (a stream's write can hold it for its timeout)
+    enum class Owner : uint8_t { NONE, STREAM, MONITOR, TONE };
+    std::mutex out_mu_;
+    std::atomic<Owner> owner_{Owner::NONE};
 
     // The local monitor (app.cpp): the input straight to this Link's outputs, low latency, while the setting allows
-    // and no stream from Music Assistant plays here.  mon_on_ under mon_mu_; mon_flag_ its quick read
+    // and no stream from Music Assistant plays here
     void monitor_tick();
-    std::mutex mon_mu_;
-    bool mon_on_ = false;
-    std::atomic<bool> mon_flag_{false};
-    int64_t mon_idle_since_ms_ = -1;
+    int64_t mon_idle_since_ms_ = -1, mon_retry_ms_ = 0;
     std::string syslog_applied_ = "\x01";    // the remote syslog last set (main loop)
     std::thread tone_thread_;
 

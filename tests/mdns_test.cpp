@@ -38,7 +38,7 @@ bool skip_name(const std::vector<uint8_t>& p, size_t& off) {
     return false;
 }
 
-struct Answer { uint16_t id = 0, qd = 0; std::vector<uint16_t> types; bool ok = false; };
+struct Answer { uint16_t id = 0, qd = 0; std::vector<uint16_t> types, classes; bool ok = false; };
 
 Answer parse(const std::vector<uint8_t>& p) {
     Answer a;
@@ -51,6 +51,7 @@ Answer parse(const std::vector<uint8_t>& p) {
     for (unsigned i = 0; i < rr; i++) {
         if (!skip_name(p, off) || off + 10 > p.size()) return a;
         a.types.push_back(static_cast<uint16_t>(p[off] << 8 | p[off + 1]));
+        a.classes.push_back(static_cast<uint16_t>(p[off + 2] << 8 | p[off + 3]));
         off += 10u + static_cast<unsigned>(p[off + 8] << 8 | p[off + 9]);
     }
     a.ok = off == p.size();
@@ -58,6 +59,7 @@ Answer parse(const std::vector<uint8_t>& p) {
 }
 
 bool has(const Answer& a, uint16_t t) { for (auto x : a.types) if (x == t) return true; return false; }
+bool any_flush(const Answer& a) { for (auto c : a.classes) if (c & 0x8000) return true; return false; }
 
 }  // namespace
 
@@ -91,6 +93,15 @@ int main() {
     q = query("echo-link.local", 1, false, 0xbeef);
     a = parse(m.reply(q.data(), q.size(), false, &uni));
     CHECK(a.ok && uni && a.id == 0xbeef && a.qd == 1 && has(a, 1), "legacy resolver: unicast, its id and its question back");
+    CHECK(!any_flush(a) && !a.classes.empty(), "legacy resolver: no cache-flush bit (class IN)");
+    q = query("echo-link.local", 1);
+    a = parse(m.reply(q.data(), q.size(), true, &uni));
+    CHECK(any_flush(a), "from port 5353: the cache-flush bit on the A record");
+    // a legacy query whose question points forward (into what would be our records): not answered
+    q = query("echo-link.local", 1, false, 0xbeef);
+    q.resize(12);
+    q.insert(q.end(), {0xc0, 0x40, 0, 1, 0, 1});
+    CHECK(m.reply(q.data(), q.size(), false, &uni).empty(), "legacy question with a forward pointer: no answer");
 
     q = query("other.local", 1);
     CHECK(m.reply(q.data(), q.size(), true, &uni).empty(), "someone else's name: no answer");

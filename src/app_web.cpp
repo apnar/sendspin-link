@@ -187,7 +187,7 @@ std::string App::status_json() {
     {
         std::lock_guard<std::mutex> l(client_events_.mu);
         sl::Json p;
-        p.add("paired", client_->is_paired()).add("window", client_events_.window_wanted.load());
+        p.add("paired", client_->is_paired()).add("window", client_events_.window_wanted());
         if (!client_events_.code.empty()) p.add("code", client_events_.code);
         if (!client_events_.last.empty()) p.add("last", client_events_.last);
         j.raw("pairing", p.str());
@@ -260,7 +260,11 @@ std::string App::diagnostics() {
     struct utsname un {};
     uname(&un);
     out += "kernel " + std::string(un.release) + " " + un.version + "\n";
-    out += "\n== status\n" + status_json() + "\n";
+    // (the status without a pairing code shown at the moment: a file for a bug report is not the device's display)
+    std::string st = status_json();
+    if (size_t c = st.find("\"code\":\""); c != std::string::npos)
+        if (size_t e = st.find('"', c + 8); e != std::string::npos) st.replace(c + 8, e - c - 8, "(hidden)");
+    out += "\n== status\n" + st + "\n";
     out += "\n== settings (no passwords)\n" + backup_file(false);
     if (updater_ && updater_->enabled()) {
         out += "\n== updates\n" + sl::proc::capture({"/usr/local/bin/link-update", "status"}, 10);
@@ -395,7 +399,7 @@ void App::press_tick() {
         }
         waiting = press_ != nullptr;
     }
-    hw_.leds_confirm(waiting || client_events_.window_wanted.load());   // (a server waits to pair: the same)
+    hw_.leds_confirm(waiting || client_events_.window_wanted());   // (a server waits to pair: the same)
 }
 
 void App::press_status(sl::Json& j) {

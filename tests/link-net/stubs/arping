@@ -1,5 +1,10 @@
 #!/bin/sh
-# stub: records the call (tests/link-net/run.sh); no answer while $LINK_NET_ROOT/stub/arping-fail exists
+# stub: records the call (tests/link-net/run.sh).  The gateway answers (one packet received on the -I interface)
+# unless $LINK_NET_ROOT/stub/arping-fail exists
 echo "arping $*" >> "$LINK_NET_ROOT/calls"
 [ -e "$LINK_NET_ROOT/stub/arping-fail" ] && exit 1
+ifc=""
+while [ $# -gt 0 ]; do [ "$1" = -I ] && ifc=$2; shift; done
+f="$LINK_NET_ROOT/sys/class/net/$ifc/statistics/rx_packets"
+[ -n "$ifc" ] && [ -f "$f" ] && echo $(($(cat "$f") + 1)) > "$f"
 exit 0

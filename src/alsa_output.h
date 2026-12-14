@@ -71,8 +71,11 @@ private:
     PcmFactory make_pcm_;
     ClockFn now_;
 
-    // Set by configure() (the caller's thread) while no output thread runs; frame_bytes_ also read by write() and
-    // clear(), so it changes under mu_
+    // configure() and close() one at a time (cfg_mu_; App also gives the output one owner at a time, app.h owner_):
+    // these are set by configure() while no output thread runs; frame_bytes_ also read by write() and clear(), so it
+    // changes under mu_
+    std::mutex cfg_mu_;
+    void close_locked();
     std::unique_ptr<PcmIo> pcm_;
     uint32_t rate_ = 0, period_ = 0;
     uint8_t channels_ = 0, bits_ = 0;

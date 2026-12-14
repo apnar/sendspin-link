@@ -133,12 +133,17 @@ public:
             const double pad = std::pow(10.0, -std::max({0, t.bass_db, t.treble_db}) / 20.0);
             tone_gl_t_ = pad * (t.balance > 0 ? (100.0 - t.balance) / 100.0 : 1.0);
             tone_gr_t_ = pad * (t.balance < 0 ? (100.0 + t.balance) / 100.0 : 1.0);
+            // the new shelves act at once: a deeper pad too (gliding down to it, a new boost could clip for those
+            // few ms); a shallower one glides up
+            tone_gl_ = std::min(tone_gl_, tone_gl_t_);
+            tone_gr_ = std::min(tone_gr_, tone_gr_t_);
             mono_t_ = t.mono ? 1.0 : 0.0;
             tone_t_ = t.flat() ? 0.0 : 1.0;
             tone_applied_ = tp;
         }
         if (p == applied_ && rate == rate_ && trim == trim_applied_) return;
         const BassConfig c = unpack(p);
+        const bool fresh = applied_ == 0 || rate != rate_;   // the first settings, or a new rate: nothing to crossfade
         if (rate != rate_ || c.crossover_hz != cfg_.crossover_hz || applied_ == 0) {
             sub_lp_.lowpass(c.crossover_hz, rate);
             main_hp_[0].highpass(c.crossover_hz, rate);
@@ -156,7 +161,16 @@ public:
         sub_t_ = c.sub == BassConfig::OFF ? 0.0 : pad_ * std::pow(10.0, trim / 40.0) * (c.invert ? -1.0 : 1.0);
         lp_t_ = c.sub == BassConfig::FULL ? 0.0 : 1.0;
         hp_t_ = c.highpass_on() ? 1.0 : 0.0;
-        delay_n_ = std::min<uint32_t>(static_cast<uint32_t>(c.delay_ms) * rate / 1000, DELAY_MAX - 1);
+        const uint32_t n = std::min<uint32_t>(static_cast<uint32_t>(c.delay_ms) * rate / 1000, DELAY_MAX - 1);
+        if (fresh) {
+            delay_n_ = n;
+            xfade_ = 0;
+        } else if (n != delay_n_) {   // a new delay: crossfaded from the old tap over 10 ms (a step would click)
+            delay_old_n_ = delay_n_;
+            xfade_ = 1.0;
+            xstep_ = 1.0 / (0.01 * rate);
+            delay_n_ = n;
+        }
     }
     // One frame, 24-bit samples in an int32: the mains (RCA) pair in place, and the sub's sample
     void run(int32_t& l, int32_t& r, int32_t& sub) {
@@ -166,11 +180,15 @@ public:
         lp_m_ = glide(lp_m_, lp_t_);
         hp_m_ = glide(hp_m_, hp_t_);
         sub = sub_g_ == 0.0 ? 0 : clamp(sub_g_ * (lp_m_ * lp + (1.0 - lp_m_) * m));
-        if (delay_n_) {   // (the line keeps running at 0 ms too: no old samples come back when a delay is set again)
-            delay_[pos_] = sub;
+        // (the line keeps running at 0 ms too: no old samples come back when a delay is set again)
+        delay_[pos_] = sub;
+        if (xfade_ > 0.0) {
+            const double now = delay_[(pos_ + DELAY_MAX - delay_n_) % DELAY_MAX];
+            const double was = delay_[(pos_ + DELAY_MAX - delay_old_n_) % DELAY_MAX];
+            sub = clamp(xfade_ * was + (1.0 - xfade_) * now);
+            xfade_ = std::max(0.0, xfade_ - xstep_);
+        } else if (delay_n_) {
             sub = delay_[(pos_ + DELAY_MAX - delay_n_) % DELAY_MAX];
-        } else {
-            delay_[pos_] = sub;
         }
         pos_ = (pos_ + 1) % DELAY_MAX;
         if (hp_m_ != 0.0) {
@@ -244,5 +262,6 @@ private:
     LR4 sub_lp_, main_hp_[2];
     static constexpr uint32_t DELAY_MAX = 2048;           // 10 ms at up to 192 kHz
     int32_t delay_[DELAY_MAX] = {};
-    uint32_t pos_ = 0, delay_n_ = 0;
+    uint32_t pos_ = 0, delay_n_ = 0, delay_old_n_ = 0;
+    double xfade_ = 0, xstep_ = 0;                          // the old tap's weight while a delay change crossfades
 };

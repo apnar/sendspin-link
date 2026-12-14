@@ -71,8 +71,11 @@
   },
   "settings": [
    "auto_priority",
+   "balance",
+   "bass",
    "button",
    "digital_out",
+   "hp_mutes_rca",
    "improv",
    "input",
    "knob_step",
@@ -86,8 +89,10 @@
    "line_out_level",
    "mains_highpass",
    "max_volume",
+   "monitor",
    "name",
    "password_set",
+   "rca_mono",
    "signal_hold",
    "signal_threshold",
    "startup_volume",
@@ -97,7 +102,10 @@
    "sub_level",
    "sub_out",
    "sub_polarity",
-   "time_source"
+   "syslog",
+   "time_source",
+   "treble",
+   "visualizer"
   ],
   "network": [
    "address",

@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "sendspin/client.h"
 #include "sendspin/controller_role.h"
@@ -17,8 +18,11 @@
 #include "util/clock.h"
 #include "util/log.h"
 
-// The output as the player listener drives it, whichever backend it is
+// The output as the player listener drives it, whichever backend it is.  The output has one owner at a time (the
+// stream, the local monitor, the test tone: App); configure takes it for the stream from whoever has it, and write
+// answers NOT_OURS once another owner took it meanwhile (the stream then takes it back)
 struct OutputFns {
+    static constexpr size_t NOT_OURS = SIZE_MAX;
     std::function<bool(uint32_t, uint8_t, uint8_t)> configure;
     std::function<size_t(const uint8_t*, size_t, uint32_t)> write;
     std::function<void()> clear;
@@ -35,28 +39,31 @@ struct Player : sendspin::PlayerRoleListener {
     std::atomic<uint8_t> vol{100};
     std::atomic<bool> muted{false};
     std::atomic<bool> shown{false};                 // a change to show on the LEDs (main loop)
-    std::atomic<bool> reopen{false};                // the output was used meanwhile (a test tone): configure it again
-    std::function<bool()> take_output;              // the local monitor gives the output up (true: it had it)
     int64_t retry_ms = 0;                           // a failed open of this format is tried again from then
 
     size_t on_audio_output(std::span<const uint8_t> pcm, const sendspin::AudioFormat& format, uint32_t timeout_ms) override {
-        if (reopen.exchange(false)) open = false;
-        if (take_output && take_output()) open = false;
-        if (!open || format != fmt) {
-            // the same format that just failed: dropped until it is time to try again (not reopened, and logged,
-            // with every chunk)
-            if (!open && format == fmt && sl::mono_ms() < retry_ms) return pcm.size();
-            open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
-            fmt = format;
-            rate.store(format.sample_rate);
-            bits.store(format.bits_per_sample);
-            if (!open) {   // unplayable: drop rather than stall the sync task
-                retry_ms = sl::mono_ms() + 2000;
-                return pcm.size();
-            }
-        }
+        // first: playing() holds from the first chunk on, also while the output is handed over (the monitor and the
+        // test tone look at it before they take the output)
         if (!pcm.empty()) last_audio_ms.store(sl::mono_ms());
-        return out.write(pcm.data(), pcm.size(), timeout_ms);
+        for (int tries = 0; tries < 2; tries++) {
+            if (!open || format != fmt) {
+                // the same format that just failed: dropped until it is time to try again (not reopened, and logged,
+                // with every chunk)
+                if (!open && format == fmt && sl::mono_ms() < retry_ms) return pcm.size();
+                open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
+                fmt = format;
+                rate.store(format.sample_rate);
+                bits.store(format.bits_per_sample);
+                if (!open) {   // unplayable: drop rather than stall the sync task
+                    retry_ms = sl::mono_ms() + 2000;
+                    return pcm.size();
+                }
+            }
+            const size_t n = out.write(pcm.data(), pcm.size(), timeout_ms);
+            if (n != OutputFns::NOT_OURS) return n;
+            open = false;   // the monitor or the test tone had it meanwhile: taken back
+        }
+        return 0;
     }
     void on_stream_end() override { out.clear(); }
     void on_volume_changed(uint8_t v) override { vol.store(v); volume(v, muted.load()); shown.store(true); }
@@ -97,7 +104,17 @@ struct ClientEvents : sendspin::SendspinClientListener {
     std::mutex mu;
     std::string code;                    // "123-456" while one is shown
     std::string last;                    // how the last attempt ended
-    std::atomic<bool> window_wanted{false};   // an attempt waits for the button
+    // An attempt waits for the button: since when (0: none).  The press admits whichever server asks, so the wait
+    // ends after a minute, at most three are taken in 10 minutes (a host that keeps asking cannot keep the ring
+    // blinking until someone presses for another reason), and while music plays here the press stays play/pause
+    // (app.cpp)
+    std::atomic<int64_t> window_since_ms{0};
+    std::vector<int64_t> asks;                 // the waits taken of the last 10 minutes (main loop)
+    static constexpr int64_t WINDOW_MS = 60000;
+    bool window_wanted() const {
+        const int64_t t = window_since_ms.load();
+        return t && sl::mono_ms() - t < WINDOW_MS;
+    }
     void on_pairing_attempt(std::string_view) override {
         std::lock_guard<std::mutex> l(mu);
         last = "pairing with a server";
@@ -127,10 +144,17 @@ struct ClientEvents : sendspin::SendspinClientListener {
         code.clear();
     }
     void on_open_pairing_window() override {
-        window_wanted.store(true);
-        LOGI("pairing", "waiting for a press of the action button to allow pairing");
+        const int64_t now = sl::mono_ms();
+        std::erase_if(asks, [now](int64_t t) { return now - t > 600000; });
+        if (asks.size() >= 3) {
+            LOGW("pairing", "a server asks again: more than three asks in 10 minutes, not offered to the button");
+            return;
+        }
+        asks.push_back(now);
+        window_since_ms.store(now);
+        LOGI("pairing", "waiting a minute for a press of the action button to allow pairing (not while music plays here)");
     }
-    void on_close_pairing_window() override { window_wanted.store(false); }
+    void on_close_pairing_window() override { window_since_ms.store(0); }
 };
 
 // The visualizer's data (loudness, beats), delivered by the library at each frame's display time on its drain thread;

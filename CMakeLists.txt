@@ -15,9 +15,11 @@ include(FetchContent)
 FetchContent_Declare(ArduinoJson GIT_REPOSITORY https://github.com/bblanchon/ArduinoJson.git
                      GIT_TAG 32520135092970120a5ac165cf45f48e658c421d)          # v7.4.1
 FetchContent_Declare(micro_flac GIT_REPOSITORY https://github.com/esphome-libs/micro-flac.git
-                     GIT_TAG d0cadb9ded5779d2de8f957530c77845c42770bd)          # v0.3.1
+                     GIT_TAG d0cadb9ded5779d2de8f957530c77845c42770bd           # v0.3.1
+                     GIT_SUBMODULES "lib/micro-ogg-demuxer")                    # (the library's own list)
 FetchContent_Declare(micro_opus GIT_REPOSITORY https://github.com/esphome-libs/micro-opus.git
-                     GIT_TAG 3e9ce44c56ab8007261d68c511f0162599542aa2)          # v0.3.5
+                     GIT_TAG 3e9ce44c56ab8007261d68c511f0162599542aa2           # v0.3.5
+                     GIT_SUBMODULES "lib/opus" "lib/micro-ogg-demuxer")
 FetchContent_Declare(IXWebSocket GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
                      GIT_TAG 3d9c87b546f2eb9ac42f4f5d213ea0f191181fe7)          # v13.0.0
 FetchContent_Declare(noise_c GIT_REPOSITORY https://github.com/esphome-libs/noise-c.git

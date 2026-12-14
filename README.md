@@ -190,7 +190,7 @@ something.
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
 | **The settings page waits for the button** (only while the page has no password) | |
-| The whole ring and the button (purple) blink together, twice a second, for up to 30 s | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key) and waits for a press to confirm it: press only if **you** asked for it on the page. Two green flashes take the press |
+| The whole ring and the button (purple) blink together, twice a second | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key: up to 30 s), or a Sendspin server asks to pair by code (up to a minute), and a press confirms it: press only if **you** asked for it. Two green flashes take the press |
 
 Not from this project:
 
