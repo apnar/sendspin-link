@@ -222,7 +222,7 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
 - **R17: fixed.** `git describe --tags`; `compare()` calls only `<tag>-N-g<hash>[-dirty]` and `<tag>-dirty` ahead.
 - **R18: fixed but one.** Redirection order; the watcher also reads the kernel's carrier-change count (a cable moved
   within 3 s); the log is emptied even when `log.1` cannot be written; the restore page limit lowered to 5000 bytes.
-  **Open:** automatic input tries RCA, not the other digital input (a feature, with the PCM detection of both).
+  The other digital input is tried first since 2026-12-14 (not yet tried with real signals).
 - **R19: partly.** Tests added: link-update's states and fetch, the backup round trip through `settings_apply`, the
   unit header, the open network, no spin, report-once after `close()`. **Open:** route-level tests of the web server
   (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself.

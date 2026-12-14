@@ -126,6 +126,7 @@ private:
     int no_pcm_s_ = 0;                  // seconds the selected digital input has carried no PCM
     bool no_pcm_muted_ = false;         // SDOUT1 muted for it
     Input fallback_from_ = Input::RCA;  // automatic mode on the RCA jacks for want of PCM on this input (RCA: none)
+    bool trying_other_ = false;         // the first digital input has no PCM: the other plugged one tried first
     int read_pcm() const;               // 1 PCM, 0 none, -1 unknown
 
     LinkLeds leds_;

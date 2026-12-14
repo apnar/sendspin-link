@@ -34,7 +34,9 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   signal threshold, shown next to the live level; how long the input must stay quiet before the signal counts as
   gone (raise it for records: the gap between tracks, turning the record over). A digital input that carries no
   linear PCM (its source off, or sending Dolby/DTS, which would be noise) is muted after 2 s, and the status says
-  so; in automatic mode, after 5 s of it, the RCA jacks are used until the receiver hears PCM there again. The RCA
+  so; in automatic mode, after 5 s of it, the other digital input (when it is plugged too) is tried for 5 s, then the
+  RCA jacks are used until the receiver hears PCM on the first again (the receiver hears one input at a time, so the
+  other is not watched meanwhile). The RCA
   input is line level: a turntable needs a phono preamp (or one built into it) before it.
 - **Play the input here** (the local monitor): the Link plays its own input straight to its outputs, about 60 ms
   behind, as a preamp would, while the input has signal: only while no Music Assistant is connected (the network or

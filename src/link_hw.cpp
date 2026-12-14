@@ -172,6 +172,7 @@ bool LinkHw::poll_input() {
     else no_pcm_s_ = 0;
 
     Input want = Input::RCA;
+    if (mode_ != InputMode::AUTO) trying_other_ = false;
     switch (mode_) {
         case InputMode::RCA: want = Input::RCA; break;
         case InputMode::OPTICAL: want = Input::OPTICAL; break;
@@ -185,17 +186,32 @@ bool LinkHw::poll_input() {
             if (opt && coax) digital = coax_first_ ? Input::COAX : Input::OPTICAL;
             else if (opt) digital = Input::OPTICAL;
             else if (coax) digital = Input::COAX;
-            // Plugged but silent (a player that is off, or sending Dolby): the RCA jacks after FALLBACK_S, until the
-            // receiver, still tuned to it, hears PCM again
+            // Plugged but silent (a player that is off, or sending Dolby): the other plugged digital input is tried
+            // for FALLBACK_S, then the RCA jacks, until the receiver, tuned back to the first, hears PCM again (the
+            // other one is not watched meanwhile: the receiver hears one input at a time)
+            const Input other = digital == Input::OPTICAL && coax ? Input::COAX
+                              : digital == Input::COAX && opt   ? Input::OPTICAL : Input::RCA;
             if (digital != fallback_from_) fallback_from_ = Input::RCA;
-            if (digital != Input::RCA && input_ == digital && no_pcm_s_ >= FALLBACK_S) {
+            if (digital == Input::RCA || (trying_other_ && other == Input::RCA)) trying_other_ = false;
+            if (digital != Input::RCA && !trying_other_ && fallback_from_ == Input::RCA && input_ == digital &&
+                no_pcm_s_ >= FALLBACK_S) {
+                if (other != Input::RCA) {
+                    trying_other_ = true;
+                    LOGI("input", "%s: no PCM for %d s, trying %s", name(digital), FALLBACK_S, name(other));
+                } else {
+                    fallback_from_ = digital;
+                    LOGI("input", "%s: no PCM for %d s, the RCA jacks meanwhile", name(digital), FALLBACK_S);
+                }
+            } else if (trying_other_ && input_ == other && no_pcm_s_ >= FALLBACK_S) {
+                trying_other_ = false;
                 fallback_from_ = digital;
-                LOGI("input", "%s: no PCM for %d s, the RCA jacks meanwhile", name(digital), FALLBACK_S);
+                ctl_.set_enum("CS8422 Rxn Input Sel", digital == Input::OPTICAL ? "RX0" : "RX1");   // listen there again
+                LOGI("input", "no PCM on either digital input: the RCA jacks meanwhile");
             } else if (fallback_from_ != Input::RCA && pcm == 1) {
                 LOGI("input", "%s: PCM again", name(fallback_from_));
                 fallback_from_ = Input::RCA;
             }
-            want = fallback_from_ != Input::RCA ? Input::RCA : digital;
+            want = fallback_from_ != Input::RCA ? Input::RCA : trying_other_ ? other : digital;
             break;
         }
     }
