@@ -96,7 +96,8 @@ wifi_files() {
         dev=$(grep -l "^PARTNAME=system_$s\$" $R/sys/class/block/*/uevent 2>/dev/null | head -1 | xargs -r dirname | xargs -r basename)
         [ -n "$dev" ] || continue
         mkdir -p $R/run/fireos-system
-        mount -t ext4 -o ro,noatime /dev/$dev $R/run/fireos-system 2>/dev/null || continue
+        # (noload: the partition has a journal, and a read-only mount would still replay a pending one, a write)
+        mount -t ext4 -o ro,noload,noatime /dev/$dev $R/run/fireos-system 2>/dev/null || continue
         rm -rf $W.tmp && mkdir -p $W.tmp/firmware
         cp $R/run/fireos-system/system/vendor/firmware/*7668* $R/run/fireos-system/system/vendor/firmware/*76x8* \
            $R/run/fireos-system/system/vendor/firmware/wifi.cfg $W.tmp/firmware/ 2>/dev/null
@@ -222,6 +223,9 @@ wpa_net() {
     echo "network={"
     echo "    ssid=$1"
     echo "    scan_ssid=1"
+    # roaming between access points of the same network: a scan every 30 s while the signal is under -70 dBm, else
+    # every hour (wpa_supplicant's simple background scan; power save is already off in the driver)
+    echo '    bgscan="simple:30:-70:3600"'
     if [ -n "$2" ] && [ "$2" != - ]; then
         if [ -n "$3" ] && [ "$3" != - ]; then
             # WPA2 or WPA3, whichever the network offers (both: SAE); PMF where the network has it (WPA3 needs it)

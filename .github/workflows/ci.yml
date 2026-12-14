@@ -60,6 +60,10 @@ jobs:
           cmake --build build-fuzz -j"$(nproc)"
       - name: unit tests
         run: ctest --test-dir build-fuzz --output-on-failure
+      - name: mDNS replies read by python-zeroconf
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install zeroconf
+          "$RUNNER_TEMP/venv/bin/python" tests/mdns_interop_test.py build-fuzz/tests/mdns_tool
       - name: fuzz, a minute each
         run: for t in http esphome mdns settings gatt; do fuzz/run.sh $t 60 2; done
 
@@ -74,6 +78,17 @@ jobs:
               -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-tsan -j"$(nproc)"
           TSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-tsan --output-on-failure
+      - name: the whole player under ThreadSanitizer (the route and API tests drive it)
+        run: |
+          cmake -S . -B build-dtsan -DSL_TARGET=host -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_FLAGS="-fsanitize=thread -g" \
+              -DCMAKE_CXX_FLAGS="-fsanitize=thread -g" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+          cmake --build build-dtsan -j"$(nproc)" --target sendspin-link
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aioesphomeapi
+          export TSAN_OPTIONS="halt_on_error=0 log_path=$RUNNER_TEMP/tsan"
+          python3 -I tests/web_api_test.py build-dtsan/sendspin-link
+          "$RUNNER_TEMP/venv/bin/python" tests/esphome_api_test.py build-dtsan/sendspin-link
+          if ls "$RUNNER_TEMP"/tsan* > /dev/null 2>&1; then cat "$RUNNER_TEMP"/tsan*; exit 1; fi
 
   lint:
     runs-on: ubuntu-24.04

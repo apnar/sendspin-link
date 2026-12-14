@@ -19,7 +19,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
-APK_STATIC=apk-tools-static-3.0.11-r0.apk
+APK_STATIC=apk-tools-static-3.0.12-r0.apk
 # ssl_client and ca-certificates-bundle: busybox wget's HTTPS with the certificate checked (link-update's downloads)
 PACKAGES="dropbear dropbear-scp alsa-utils wpa_supplicant iw wireless-regdb ssl_client ca-certificates-bundle"
 D="$H"/dl R="$H"/rootfs O="$H"/out
@@ -27,7 +27,15 @@ mkdir -p "$D" "$O"
 [ -f "$D"/"$MINI" ] || curl -fsSL -o "$D"/"$MINI" https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/releases/armv7/"$MINI"
 echo "$MINI_SHA  $D/$MINI" | sha256sum -c -
 if [ ! -x "$D"/apk-static/sbin/apk.static ]; then
-    curl -fsSL -o "$D"/"$APK_STATIC" https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64/"$APK_STATIC"
+    U=https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64
+    # Alpine replaces a package file when it rebuilds it (-r1, -r2...), so the pinned name can vanish: then the
+    # branch's current apk-tools-static is taken.  Either way its signature is checked against Alpine's key below
+    if ! curl -fsSL -o "$D"/"$APK_STATIC" "$U"/"$APK_STATIC"; then
+        cur=$(curl -fsSL "$U"/ | grep -o 'apk-tools-static-[0-9][^"<>]*\.apk' | sort -uV | tail -1)
+        [ -n "$cur" ] || { echo "build-rootfs: $APK_STATIC gone, and no apk-tools-static in $U" >&2; exit 1; }
+        echo "build-rootfs: $APK_STATIC gone from the mirror: $cur instead (update APK_STATIC)" >&2
+        curl -fsSL -o "$D"/"$APK_STATIC" "$U"/"$cur"
+    fi
     mkdir -p "$D"/apk-static && tar -xzf "$D"/"$APK_STATIC" -C "$D"/apk-static 2>/dev/null
 fi
 rm -rf "$R" && mkdir -p "$R" && tar -xzf "$D"/"$MINI" -C "$R"
