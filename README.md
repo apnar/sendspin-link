@@ -9,20 +9,24 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
 
 - a **Sendspin player**: Music Assistant streams to it in sync with your other speakers; it plays **at the
   stream's own sample rate, straight to the DAC, bit for bit** (a CD-quality library arrives as 44.1 kHz/24-bit
-  FLAC and plays at 44.1 kHz; 48 kHz streams at 48 kHz), with the **codec's own hardware volume**;
+  FLAC and plays at 44.1 kHz; 48 kHz streams at 48 kHz, hi-res tracks at 88.2 or 96 kHz), with the **codec's own
+  hardware volume**;
 - a **Sendspin source**: whatever is plugged into its inputs (a turntable, a radio, a TV) becomes a **Live Input**
-  in Music Assistant that you can play on any speaker or group in the house;
+  in Music Assistant that you can play on any speaker or group in the house (24-bit, with an input gain), and, as a
+  plain preamp, the Link can play its own input straight to its outputs while Music Assistant is away;
 - a proper device again: the **knob** sets the volume (shown on its ring of LEDs), the **action button** plays and
   pauses, the **lights** say what it is doing ([The lights](#the-lights)), and it announces itself on the network;
-- a **sub out** that works: the Link's own crossover feeds its SUB OUT jack (mono, low-passed), with an optional
-  matching high-pass on the RCA outputs;
+- a **sub out** that works: the Link's own crossover feeds its SUB OUT jack (mono, low-passed, with level, polarity
+  and a delay), with an optional matching high-pass on the RCA outputs; and **tone** on the RCA pair (bass, treble,
+  balance, mono);
 - part of **Home Assistant**: it shows up as an ESPHome device, its settings and status are entities, and Music
   Assistant **pairs with it by itself**, nothing to copy;
 - configurable from a **settings page** in the browser: inputs and their priority, RCA outputs fixed or
-  volume-controlled, the sub out, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi, WPA2 or
-  WPA3);
+  volume-controlled, the sub out and tone, volume limits, knob, button and lights, the network (Ethernet or Wi-Fi,
+  WPA2 or WPA3, IPv4 and IPv6), updates of the player and a settings backup;
 - set up **from a phone** when it has no network: it offers Improv Wi-Fi over Bluetooth, and the Home Assistant
-  app puts it on your Wi-Fi; or, from any phone, a Wi-Fi network of its own whose page joins yours.
+  app puts it on your Wi-Fi; or, from any phone or laptop, an open setup Wi-Fi network of its own whose page
+  (a captive portal) joins yours.
 
 It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
 knob, Wi-Fi and Bluetooth: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only
@@ -42,23 +46,24 @@ written down in [`docs/`](docs/).
 |---|---|
 | Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
 | Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, Wi-Fi, Bluetooth LE, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
-| Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static, IPv6 by SLAAC beside IPv4), SSH, mDNS, logging, a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise |
+| Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static; IPv6 by SLAAC beside IPv4, a setting), SSH, mDNS (A and AAAA records), logging (optionally also to a syslog server), a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise; a network watchdog: an interface that has received nothing for 2 min with its link up is restarted (the kernel's log saved first), and the Link reboots if that did not help (at most once in 6 h); a hung player is restarted |
 | Reboots | **work**: a software reboot restarts through kexec into the image in `swdl` (with that image's kernel arguments), back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
-| Playback from Music Assistant | **works**: FLAC 44.1/48 kHz, 16/24-bit, sync-timed by the driver |
-| Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level) |
+| Playback from Music Assistant | **works**: FLAC 44.1, 48, 88.2 and 96 kHz, 16/24-bit, sync-timed by the driver |
+| Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level); bass and treble shelves, balance and mono on the RCA pair (flat is an exact bypass); headphones plugged in can silence the RCA outputs and the sub (a setting) |
 | Optical/coax outputs | **work** (verified by loopback): as the stream is, or volume-controlled (a setting); muted with the player |
-| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity) or full range, and an optional matching high-pass on the RCA outputs; 3 dB of headroom for the filters, made up on the DAC. Checked by ear on the Link (2026-12-13): low-pass, full range, crossover, level, polarity and the RCA high-pass; at a positive sub level near full volume, loud bass clips (as the settings help says) |
-| RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker) |
+| Sub out | **works** (found by test tones; AOUT3's left channel): the Link's own crossover (mono 4th-order Linkwitz-Riley low-pass, 40-200 Hz, level, polarity, a 0-10 ms delay) or full range, and an optional matching high-pass on the RCA outputs; a test tone (left, right, sub) from the page or Home Assistant; 3 dB of headroom for the filters, made up on the DAC. Checked by ear on the Link (2026-12-13): low-pass, full range, crossover, level, polarity and the RCA high-pass; at a positive sub level near full volume, loud bass clips (as the settings help says) |
+| RCA line input → Music Assistant Live Input | **works** (a radio on it played cleanly on another speaker): 24-bit, an input gain setting, its peak on the page and a clipping sensor in Home Assistant |
+| Local monitor | **works** (a setting, off by default; checked on the Link with a radio): the input plays on the Link's own outputs, about 60 ms behind, while no Music Assistant is connected or whenever nothing else plays |
 | Optical/coax inputs | **work** (verified by loopback), with plug detection for automatic selection; a digital input with no PCM (off, or Dolby/DTS) is muted, and automatic tries the other digital input, then falls back to RCA meanwhile |
 | Volume knob, action button, LED ring | **work**: volume (this player's or the group's), play/pause (or mute), two presses for the next track and three for the previous, a 10 s hold to reset the network, lights for start-up, volume, muted, no network, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
-| Settings page (`http://<link>/`) | **works**: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs, RCA fixed/variable, sub out, volume limits, knob/button/LEDs, network with automatic revert, Wi-Fi scan, test and country, the phone setup on or off, optional password; CPU, temperature and throttling readings; audio glitch counts; why the player last restarted; a diagnostics download |
+| Settings page (`http://<link>/`) | **works**: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
 | Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, on trial for its first minute and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s), or by hand, every step safe against a power cut; without a page password, an install, a rollback or a factory reset waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
-| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. the improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried |
+| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 192.168.73.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); a phone's captive-portal sign-in not yet tried |
 | Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
@@ -135,11 +140,14 @@ Day to day, once installed:
   BROM step. The action button pulses blue while the kernel starts, then the knob ring shows "ready" (it fills,
   flashes and fades), then two pulses when Music Assistant connects ([The lights](#the-lights)). Reboots (from SSH
   or the settings page) need none of this.
-- **No Ethernet?** A Link with no network offers its setup over Bluetooth: in the Home Assistant app, Settings,
-  Devices & services, Add device ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). A new Link is open to
-  any phone after 20 s without a network; one that has been set up (adopted by Home Assistant, given a password, or
-  ever on a network) waits 10 minutes, then takes a new network only after a press of its action button while the
-  app asks for it and the ring shows that it waits. Bluetooth is off at all other times.
+- **No Ethernet?** A Link with no network offers its setup two ways
+  ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)): over Bluetooth, in the Home Assistant app (Settings,
+  Devices & services, Add device); and as an open Wi-Fi network, "Echo Link Setup *xxxx*": join it from any phone
+  or laptop, and its page (the phone's "Sign in to the network", or `http://192.168.73.1/`) scans for your network
+  and joins it. A new Link offers both after 20 s without a network; one that has been set up (adopted by Home
+  Assistant, given a password, or ever on a network) waits 10 minutes, then takes a new network only after a press
+  of its action button while the ring shows that it waits. Both are off at all other times; the setup network sends
+  your Wi-Fi password unencrypted, so use it where nobody you don't trust is in range.
 - **In Home Assistant** add the discovered "Echo Link" (Settings, Devices & services). Music Assistant then pairs
   with the player by itself, and the Link's settings and status are entities. See
   [docs/home-assistant.md](docs/home-assistant.md).
@@ -152,11 +160,12 @@ Day to day, once installed:
   and automatic and clears the settings page's password: the way back for a Link its network settings stranded (a
   network change on trial at that moment is dropped).
 - **Settings**: `http://echo-link-xxxxxx.local/` (`xxxxxx`: the last six digits of the Link's Ethernet MAC; your
-  router's client list shows the name too), or its address: status, inputs, RCA outputs fixed or volume-controlled,
-  the sub out (crossover, level, polarity, RCA high-pass), maximum and start-up volume, knob, button and lights,
-  the network (Ethernet or Wi-Fi, with a scan and a test join; changes revert unless confirmed), the phone setup on
-  or off, a password; updates of the player, a settings backup, a factory reset. The same settings are entities
-  in Home Assistant.
+  router's client list shows the name too), or its address: status, inputs (input gain, local monitor), RCA
+  outputs fixed or volume-controlled, the sub out (crossover, level, polarity, delay, RCA high-pass), tone and
+  balance, a test tone, maximum and start-up volume, knob, button and lights, the network (Ethernet or Wi-Fi, with a
+  scan and a test join, IPv6; changes revert unless confirmed), the phone setup on or off, remote syslog, a
+  password; updates of the player, a settings backup, a factory reset. The same settings are entities in Home
+  Assistant.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
 - **SSH**: `ssh root@echo-link-xxxxxx.local` with the key you built in. `killall sendspin-link` restarts the daemon,
@@ -231,6 +240,7 @@ sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 # downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
 cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
+# (DEBUG=0 ./mkfull.sh leaves out the bring-up aids: the root shell on the USB serial port, logs into swdl)
 
 # the boot pieces, from your Link's backup
 python3 boot/patch_preloader.py boot0.bin lk_a.bin,lk_b.bin preloader-patched.bin   # needs keystone-engine
@@ -248,22 +258,29 @@ pip install aioesphomeapi && python3 tests/esphome_api_test.py build-host/sendsp
 cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build-fuzz
 ctest --test-dir build-fuzz && fuzz/run.sh gatt 300 4
-tests/host-snapshots.sh && tests/link-net/run.sh
+tests/host-snapshots.sh && python3 -I tests/web_api_test.py build-host/sendspin-link
+tests/link-net/run.sh && tests/link-update/run.sh
 ```
 
 The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, the
 Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover
-Improv's rules, the sub out's crossover, the DAC's volumes, the LED animations, the WPA2 key derivation and the
-settings page against the settings' table. Snapshot tests hold what Home Assistant and the settings page see.
-`link-net` runs its trial logic against stub tools. clang-tidy, shellcheck and ruff are clean, and CI runs all of
-it on every push: [docs/daemon.md](docs/daemon.md#checks).
+Improv's rules, the sub out's crossover and the tone controls, the DAC's volumes, the LED animations, the WPA2 key
+derivation, mDNS, the clock and timezone, backups and the settings page against the settings' table. Snapshot tests
+hold what Home Assistant and the settings page see; a route test drives the page's API (the Host check, the
+password and its lockout, the limits), and python-zeroconf reads the mDNS replies. `link-net` (the network's trial
+logic, the setup access point, the watchdog) and `link-update` (updates and rollback) run against stub tools.
+clang-tidy, shellcheck and ruff are clean, and CI runs all of it on every push, the player and its tests also under
+ThreadSanitizer: [docs/daemon.md](docs/daemon.md#checks). The sources are pinned (dependencies by commit, the kernel
+and tools by sha256, Alpine's packages against `linux/packages.lock`), and a weekly workflow builds the kernel and
+the root from scratch to show any drift.
 
 ## Repository layout
 
 ```
 src/                    sendspin-link: app (the parts and the main loop), settings + settings_schema (each
                         setting once), ha_bridge (Home Assistant's entities), net_control (link-net),
-                        clock_sync, alsa_output + crossover.h (the sub out), alsa_capture, link_hw + link_leds +
+                        clock_sync, alsa_output + crossover.h (the sub out, tone), alsa_capture, updater + backup,
+                        link_hw + link_leds +
                         led_frames + link_controls (the Link's hardware), web_ui + web_page.h (the settings
                         page), esphome_api, mdns_responder, improv + gatt_server + ble_peripheral (the setup
                         from a phone), util/ (shared helpers), host_audio.h (PC stand-ins):
@@ -272,21 +289,25 @@ sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
                         mkboot.py (the swdl image), dev/ (porting tools: kexec-into.sh, register tools)
-linux/build-rootfs.sh   builds the Alpine root
-linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert), link-bt (the
-                        Bluetooth driver), link-alive (restarts a hung daemon), link-kexec-load, the reboot
-                        wrapper, the daemon's run script
+linux/build-rootfs.sh   builds the Alpine root (linux/packages.lock: the packages it should install)
+linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert, the setup access
+                        point, the watchdog), link-bt (the Bluetooth driver), link-alive (restarts a hung daemon),
+                        link-update (the player's staged updates), link-kexec-load, the reboot wrapper, the
+                        daemon's run script
 boot/patch_preloader.py the preloader hook and lk patches
 boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
-tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), the C++ unit tests (ctest),
-                        snapshots/ + snapshot.py (what Home Assistant and the page see), link-net/ (link-net
-                        against stub tools)
+tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), web_api_test.py (the
+                        page's routes), mdns_interop_test.py (python-zeroconf), the C++ unit tests (ctest),
+                        snapshots/ + snapshot.py (what Home Assistant and the page see), link-net/ and
+                        link-update/ (the scripts against stub tools)
 fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, Bluetooth GATT), seeds,
                         run.sh
-.github/workflows/      CI: the Link and PC builds, the tests, a minute of each fuzzer, clang-tidy, shellcheck, ruff
+.github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
+                        clang-tidy, shellcheck, ruff), release (the player for a tag, for the page's updates),
+                        system (weekly: the kernel and the root from scratch)
 docs/                   everything found
 ```
 
