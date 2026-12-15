@@ -42,7 +42,7 @@ void usage(const char* p) {
             "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
             "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n"
-            "  -V            print the version and exit\n",
+            "  -V            print the version and the Linux root level it needs (needs-root=N), then exit\n",
             p, sendspin::SendspinClientConfig::DEFAULT_SERVER_PORT, DEFAULT_WEB_PORT);
 }
 

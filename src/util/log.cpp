@@ -162,7 +162,7 @@ void emit(Level l, const char* tag, timespec ts, timespec mono, const char* msg)
 // The deferred lines of real-time threads: a fixed ring, taken under a lock held only to copy
 struct Deferred {
     Level l;
-    const char* tag;   // (a string literal at every call)
+    char tag[24];      // (copied: a caller's tag may be a string that is gone by the flush)
     timespec real, mono;
     char text[240];
 };
@@ -171,6 +171,7 @@ std::mutex g_defer_mu;
 Deferred g_defer[DEFER_N];
 size_t g_defer_head = 0, g_defer_count = 0;
 unsigned g_defer_dropped = 0;
+std::atomic<unsigned> g_defer_missed{0};   // lines not even buffered: the flusher held the lock
 std::atomic<bool> g_defer_any{false};
 thread_local bool t_deferred = false;
 
@@ -189,7 +190,7 @@ void flush_deferred() {
         for (size_t i = 0; i < n; i++) out[i] = g_defer[(g_defer_head + i) % DEFER_N];
         g_defer_head = (g_defer_head + n) % DEFER_N;
         g_defer_count = 0;
-        dropped = g_defer_dropped;
+        dropped = g_defer_dropped + g_defer_missed.exchange(0);
         g_defer_dropped = 0;
         g_defer_any.store(false);
     }
@@ -212,17 +213,20 @@ void write(Level l, const char* tag, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     if (t_deferred) {
-        std::lock_guard<std::mutex> g(g_defer_mu);
-        if (g_defer_count < DEFER_N) {
+        // (never waits: when the flusher holds the lock, the line counts as dropped)
+        std::unique_lock<std::mutex> g(g_defer_mu, std::try_to_lock);
+        if (g.owns_lock() && g_defer_count < DEFER_N) {
             Deferred& d = g_defer[(g_defer_head + g_defer_count) % DEFER_N];
             d.l = l;
-            d.tag = tag;
+            std::snprintf(d.tag, sizeof d.tag, "%s", tag);
             d.real = real;
             d.mono = mono;
             std::vsnprintf(d.text, sizeof d.text, fmt, ap);   // NOLINT(clang-analyzer-valist.Uninitialized)
             g_defer_count++;
-        } else {
+        } else if (g.owns_lock()) {
             g_defer_dropped++;
+        } else {
+            g_defer_missed.fetch_add(1);
         }
         g_defer_any.store(true);
         va_end(ap);

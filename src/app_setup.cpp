@@ -115,7 +115,7 @@ void App::ap_tick() {
     }
     // a minute after a network is back (the phone that joined reads the answer first); at once when that network
     // is in the access point's own 10.94.173.0/28 (two routes to it), or the setting went off
-    const bool clash = online && (ntohl(sl::net::lan_ipv4()) & sl::net::SETUP_AP_MASK) == sl::net::SETUP_AP_NET;
+    const bool clash = online && sl::net::lan_overlaps_setup_ap();
     if (!allowed || clash || (online && now - ap_online_since_ms_ >= 60000 && !ap_joining_.load())) {
         net_.ap(false);
         ap_stop_sent_ms_ = now;

@@ -126,8 +126,8 @@ needs no newer Linux root than this Link's (the `needs-root=` line of `-V` again
 player that calls a script the root does not have yet is refused, and the page shows both levels). It is
 staged in `/data/sendspin-linux/update/`, and the player restarts. At the start, `sendspin-link-run` has
 `link-update boot` put it in place, keeping the one it replaces as `sendspin-link.prev`, and the new one runs on
-trial: once it has run for a minute with its parts up (this page, Home Assistant's API, and the sound card: the
-line-in's capture opened), it is kept. If it crashes three times within its first minute, the fourth start puts the
+trial: once it has run for a minute with its parts up (this page, Home Assistant's API, and the sound card: its
+output device there; not the line-in, which may be off), it is kept. If it crashes three times within its first minute, the fourth start puts the
 previous binary back by itself; an orderly stop (a restart for new settings, a reboot) is not counted. One that runs
 but whose parts are still not up after 5 minutes reports itself failed (`link-update failed`) and ends: the next start
 puts the previous binary back. *Go back* stages the previous binary again (the two swap). The update folder's `log` has
@@ -343,7 +343,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/status` | live state |
 | `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`, `caps.update`, `caps.version`), the update state (`update`) |
 | `GET /api/log` | the daemon's log, last 64 kB |
-| `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}` |
+| `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}`. A first `web_password` (the page has none) waits for the button, as below |
 | `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `ipv6` (`on`/`off`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
 | `POST /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
 | `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
@@ -355,15 +355,17 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/diagnostics` | the diagnostics file (with the header `X-Sendspin-Link: 1`); no passwords in it |
 | `POST /api/test-tone` | while nothing plays: 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz for the sub, at the player's volume; `{"ok", "seconds"}` or why not |
 | `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
-| `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "network", "note"}` |
-| `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`) |
+| `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "password_skipped", "network", "note"}` (`password_skipped`: the file's page password, not taken onto a page without one) |
+| `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`). Like the scan and the test, on a thread of its own: two such at once, a third gets 503 |
 | `POST /api/update/install` | downloads, checks and stages the latest release; the player restarts into it: `{"ok", "version"}` |
 | `POST /api/update/rollback` | stages the previous version; the player restarts into it |
 | `POST /api/update/upload` | the body is a player binary (`Content-Type: application/octet-stream`, up to 32 MB): checked, staged, restarted into |
 
-Without a page password, forget, install, rollback, upload and factory reset answer `{"ok": true, "press": true,
-"within": 30, "id", "what"}` and wait for the button. `GET /api/status` then has `"press": {"id", "what", "left"}`
-while it waits, `"press_busy": id` while the confirmed action runs, and `"press_done": {"id", "result"}` with the
-action's own answer once it is done; a refusal (another request, the limit, busy) is `{"ok": false, "errors"}`.
+Without a page password, a first password, forget, install, rollback, upload and factory reset answer `{"ok": true,
+"press": true, "within": 30, "id", "what"}` and wait for the button. `GET /api/status` then has `"press": {"id",
+"what", "left"}` while it waits, `"press_busy": id` while the confirmed action runs, and `"press_done": {"id",
+"result"}` with the action's own answer once it is done; a refusal (another request, the limit, busy) is `{"ok":
+false, "errors"}`. With a password, forget, install, rollback, upload and factory reset need no press but still run in
+the background: they answer `{"ok": true, "job": id}`, and the answer comes as `"press_done"` with that id.
 
 The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

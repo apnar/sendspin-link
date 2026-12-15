@@ -25,9 +25,10 @@ std::mutex& zone_mutex();
 void set_remote(const std::string& target, const std::string& host);
 
 // A real-time thread (the audio output and capture) must not wait on the log file: on one marked so, a line is only
-// formatted into a small fixed buffer (no allocation, no I/O), stamped with its time, and written later by the next
-// ordinary line from another thread or by flush_deferred (the main loop calls it).  A full buffer drops lines and
-// says how many
+// formatted into a small fixed buffer (no I/O, no allocation here, no waiting for a lock: a line that would wait is
+// counted as dropped), stamped with its time, and written later by the next ordinary line from another thread or by
+// flush_deferred (the main loop calls it).  A full buffer drops lines and says how many.  (Arguments the caller
+// builds, sl::log::err(), still allocate: the rare error lines only)
 void defer_this_thread();
 void flush_deferred();
 

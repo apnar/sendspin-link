@@ -168,6 +168,17 @@ void App::start_web() {
         };
         wh.update_upload_path = u->upload_path();
     }
+    // (tests: a PC build under SL_TEST_GATES has stand-ins for the Link's guarded actions, which do nothing but
+    // answer, so the route tests see their gate: a press without a password, a job with one)
+    if (!ON_LINK && gates_) {
+        auto stand_in = [](const char* what) { return sl::Json().add("ok", true).add("stand_in", what).str(); };
+        wh.update_rollback = [this, stand_in] { return with_press("go back (a test stand-in)", [stand_in] { return stand_in("rollback"); }); };
+        wh.factory_reset = [this, stand_in](const std::map<std::string, std::string>& form) {
+            auto it = form.find("confirm");
+            if (it == form.end() || it->second != "erase") return sl::json_fail("confirm=erase is needed");
+            return with_press("a factory reset (a test stand-in)", [stand_in] { return stand_in("factory-reset"); });
+        };
+    }
     wh.reboot = [this]() -> std::string {
         if (!net_.enabled()) return sl::json_ok(false);
         LOGI("reboot", "asked from the settings page");
@@ -397,7 +408,7 @@ std::string App::with_press(const std::string& what, std::function<std::string()
     if (!gates_) return run();
     // the password vouches: no press, but still off the web server's thread (a download takes minutes): a job whose
     // answer the page reads from the status, as after a press
-    if (has_password && !always) return start_job(what, std::move(run));
+    if (has_password && !always) return start_job(what, std::move(run), dropped);
     const int64_t now = sl::mono_ms();
     std::lock_guard<std::mutex> l(press_mu_);
     if (press_busy_) {
@@ -452,10 +463,16 @@ void App::launch(std::unique_ptr<PressWait> p) {
     });
 }
 
-std::string App::start_job(const std::string& what, std::function<std::string()> run) {
-    if (stopping_.load()) return sl::json_fail("the player is stopping");
+std::string App::start_job(const std::string& what, std::function<std::string()> run, const std::function<void()>& dropped) {
+    if (stopping_.load()) {
+        if (dropped) dropped();
+        return sl::json_fail("the player is stopping");
+    }
     std::lock_guard<std::mutex> l(press_mu_);
-    if (press_busy_ || press_) return sl::json_fail("the Link is busy with another request: try again in a moment");
+    if (press_busy_ || press_) {
+        if (dropped) dropped();   // (an upload's file: not left on userdata)
+        return sl::json_fail("the Link is busy with another request: try again in a moment");
+    }
     auto p = std::make_unique<PressWait>(PressWait{what, std::move(run), {}, 0, ++press_ids_});
     const auto id = static_cast<int>(p->id);
     LOGI("page", "%s", what.c_str());
@@ -494,8 +511,9 @@ void App::press_join() {
         press_.reset();
     }
     // an action still running (a download, the access point's join: minutes) is not waited out: its scripts are
-    // killed, so it ends at once (link-update and link-net leave nothing half done: staged files are checked by their
-    // sums, a network on trial goes back by itself)
+    // killed, so it ends at once.  link-update leaves nothing half done (staged files are checked by their sums);
+    // link-net's apply, confirm and revert are shielded (NetControl::join), so a stop during the join's wait
+    // reverts its trial.  A killed Wi-Fi test may leave its wpa_supplicant until the next network change
     press_cancel_.cancel();
     if (press_worker_.joinable()) press_worker_.join();
 }

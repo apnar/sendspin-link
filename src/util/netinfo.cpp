@@ -38,7 +38,7 @@ std::string active_iface() {
     return {};
 }
 
-uint32_t lan_ipv4(unsigned* ifindex, std::string* name) {
+uint32_t lan_ipv4(unsigned* ifindex, std::string* name, uint32_t* netmask) {
     std::string want = active_iface();
     ifaddrs* ifs = nullptr;
     if (getifaddrs(&ifs)) return 0;
@@ -60,9 +60,21 @@ uint32_t lan_ipv4(unsigned* ifindex, std::string* name) {
         a = reinterpret_cast<const sockaddr_in*>(best->ifa_addr)->sin_addr.s_addr;
         if (ifindex) *ifindex = if_nametoindex(best->ifa_name);
         if (name) *name = best->ifa_name;
+        if (netmask)
+            *netmask = best->ifa_netmask ? reinterpret_cast<const sockaddr_in*>(best->ifa_netmask)->sin_addr.s_addr : 0xffffffffu;
     }
     freeifaddrs(ifs);
     return a;
+}
+
+bool lan_overlaps_setup_ap() {
+    uint32_t mask_n = 0;
+    const uint32_t a_n = lan_ipv4(nullptr, nullptr, &mask_n);
+    if (!a_n) return false;
+    const uint32_t a = ntohl(a_n), mask = ntohl(mask_n);
+    // two networks overlap when each one's prefix, under the shorter of the two masks, is the same
+    const uint32_t m = mask & SETUP_AP_MASK;
+    return (a & m) == (SETUP_AP_NET & m);
 }
 
 std::string lan_ipv4_str() {
@@ -189,6 +201,7 @@ bool from_setup_ap(const sockaddr_storage& peer) {
     // the network that counts as the access point's: its own, or the test's stand-in (read once)
     static const std::pair<uint32_t, uint32_t> net = [] {
         std::pair<uint32_t, uint32_t> n{SETUP_AP_NET, SETUP_AP_MASK};
+#ifndef SL_LINK_HW   // (the PC build's tests only: never on the Link)
         if (const char* t = std::getenv("SL_TEST_SETUP_AP_NET"); t && *t) {   // NOLINT(concurrency-mt-unsafe): once
             std::string s = t;
             int bits = 32;
@@ -202,8 +215,16 @@ bool from_setup_ap(const sockaddr_storage& peer) {
                 n.first = ntohl(a.s_addr) & n.second;
             }
         }
+#endif
         return n;
     }();
+#ifdef SL_LINK_HW
+    // with ap0 down (the access point off) no client is on it
+    {
+        const std::string f = fs::read_word(std::string("/sys/class/net/") + SETUP_AP_IFACE + "/flags");   // "0x1003"
+        if (f.empty() || !(std::strtoul(f.c_str(), nullptr, 16) & IFF_UP)) return false;
+    }
+#endif
     uint32_t v4 = 0;
     if (peer.ss_family == AF_INET) {
         v4 = ntohl(reinterpret_cast<const sockaddr_in*>(&peer)->sin_addr.s_addr);

@@ -26,15 +26,19 @@ inline constexpr const char* USB_ADDR = "10.217.46.2";
 
 // Whether a client is on the setup access point, judged by where its connection came from, never by which of the
 // Link's addresses it reached: Linux takes a packet for any of its addresses on any interface, so a phone on the
-// access point can also open the USB gadget's address, or a static one left on an unplugged cable.  On it: an IPv4
-// address in its network, or an IPv6 address with ap0's scope (link-net turns IPv6 off there; this holds anyway).
-// (tests: SL_TEST_SETUP_AP_NET, an IPv4 network as a.b.c.d/n, stands for the access point's network)
+// access point can also open the USB gadget's address, or a static one left on an unplugged cable.  On it: while ap0
+// is up, an IPv4 address in its network, or an IPv6 address with ap0's scope (link-net turns IPv6 off there; this
+// holds anyway).  With ap0 down no client is on it (a LAN that holds those addresses is a LAN).
+// (tests, the PC build only: SL_TEST_SETUP_AP_NET, an IPv4 network as a.b.c.d/n, stands for the access point's)
 bool from_setup_ap(const sockaddr_storage& peer);
 
 // The LAN address to announce and show (network order, 0 for none): the one on the active interface, else the first
 // that is not the USB gadget.  The gadget (usb0, 10.217.46.2) has an address from the initramfs on and must never be
 // announced: on Wi-Fi it sorts before wlan0, which is created later.  *ifindex and *name are set when found
-uint32_t lan_ipv4(unsigned* ifindex = nullptr, std::string* name = nullptr);
+uint32_t lan_ipv4(unsigned* ifindex = nullptr, std::string* name = nullptr, uint32_t* netmask = nullptr);
+// Whether the LAN's network (the address above and its netmask) overlaps the setup access point's: two routes to the
+// same addresses, so the access point must not run then
+bool lan_overlaps_setup_ap();
 std::string lan_ipv4_str();
 
 // An interface's IPv6 addresses to announce and show: global scope (public and ULA), not temporary (privacy),

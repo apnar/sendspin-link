@@ -141,6 +141,18 @@ def main(state):
     check(r.get("ok") and r.get("password_skipped"), "restore: the backup's password skipped (%s)" % t[:120])
     check(req("GET", "/api/status")[0] == 200, "restore: still no password")
 
+    # a guarded action (the PC build's stand-ins): without a password it waits for the button, and runs on the press
+    s, t, _ = req("POST", "/api/update/rollback", "", X)
+    r = json.loads(t)
+    check(s == 200 and r.get("press"), "rollback without a password: a press asked for")
+    open(os.path.join(state, "test-press"), "w").write("1")
+    done = lambda i: (json.loads(req("GET", "/api/status")[1]).get("press_done") or {}).get("id") == i
+    check(wait(lambda: done(r["id"]), 5), "rollback: done on the press")
+    s, t, _ = req("POST", "/api/factory-reset", "confirm=erase", X)
+    check(s == 200 and json.loads(t).get("press"), "factory reset without a password: a press asked for")
+    s, t, _ = req("POST", "/api/update/rollback", "", X)
+    check(s == 200 and "cancelled" in json.loads(t).get("errors", ""), "a second request while one waits: both cancelled")
+
     # the first password waits for the button (gates as on the Link); nothing is set without the press
     s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", X)
     r = json.loads(t)
@@ -171,6 +183,12 @@ def main(state):
           "changing a password (with it): no press needed")
     s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", {**X, **auth("other-pw")})
     check(s == 200 and json.loads(t).get("ok"), "and back")
+    # with a password a guarded action needs no press: a background job, its answer in the status
+    s, t, _ = req("POST", "/api/update/rollback", "", {**X, **auth("s3cret-pw")})
+    r = json.loads(t)
+    check(s == 200 and r.get("job") and not r.get("press"), "rollback with the password: a job, no press")
+    st = lambda: json.loads(req("GET", "/api/status", headers=auth("s3cret-pw"))[1])
+    check(wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5), "the job's answer in the status")
     for _ in range(3):
         req("GET", "/api/status")   # browsers asking: not counted
     for _ in range(6):   # a tab still on an old password: the same wrong one again and again counts once

@@ -74,7 +74,17 @@ private:
     const std::string netconf_;
     std::string mdns_host_;
     const unsigned web_port_;
+    std::string busy() const { return change_by_.load(); }
     std::mutex change_mu_;
+    // who holds change_mu_, for the refusal's text: a phone's setup, a Wi-Fi test, the page's change
+    std::atomic<const char*> change_by_{"another network change runs"};
+    struct Holding {   // change_by_ named while the lock is held
+        Holding(std::atomic<const char*>& by, const char* what) : by_(by) { by_.store(what); }
+        ~Holding() { by_.store("another network change runs"); }
+        Holding(const Holding&) = delete;
+        Holding& operator=(const Holding&) = delete;
+        std::atomic<const char*>& by_;
+    };
     int64_t last_apply_ms_ = -100000;   // when the page last started a trial (link-net apply)
     std::string iface_;
     mutable std::mutex wifi_mu_;   // wifi_signal_, wifi_security_ (the reader writes them)

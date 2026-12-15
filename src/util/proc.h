@@ -27,6 +27,17 @@ public:
         Scope(const Scope&) = delete;
         Scope& operator=(const Scope&) = delete;
     };
+    // within a Scope: commands that must not be cut half way (link-net apply, confirm, revert: short, and they change
+    // the network's state) run as if no Cancel were set, also after a cancel
+    struct Shield {
+        Shield();
+        ~Shield();
+        Shield(const Shield&) = delete;
+        Shield& operator=(const Shield&) = delete;
+
+    private:
+        Cancel* saved_;
+    };
     bool add(int pid);       // (proc.cpp) false: already cancelled, the child is killed at once
     void remove(int pid);
 

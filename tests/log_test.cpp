@@ -52,6 +52,15 @@ int main() {
 
     std::thread([] {
         sl::log::defer_this_thread();
+        auto* tag = new std::string("capture-reopen");   // (a tag that is gone before the flush: KernelPcm's)
+        LOGW(tag->c_str(), "open failed");
+        delete tag;
+    }).join();
+    sl::log::flush_deferred();
+    check(text().find("W capture-reopen: open failed") != std::string::npos, "a tag freed before the flush: copied");
+
+    std::thread([] {
+        sl::log::defer_this_thread();
         for (unsigned i = 0; i < 40; i++) LOGW("output", "burst %u", i);
     }).join();
     sl::log::flush_deferred();

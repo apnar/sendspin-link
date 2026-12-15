@@ -56,17 +56,25 @@ void unnote(pid_t pid) {
 
 Cancel::Scope::Scope(Cancel* c) { t_cancel = c; }
 Cancel::Scope::~Scope() { t_cancel = nullptr; }
+Cancel::Shield::Shield() : saved_(t_cancel) { t_cancel = nullptr; }
+Cancel::Shield::~Shield() { t_cancel = saved_; }
 
 void Cancel::cancel() {
     std::lock_guard<std::mutex> l(mu_);
     cancelled_.store(true);
-    for (int pid : pids_) kill(-pid, SIGKILL);   // (the child leads a session of its own: it and what it started)
+    // the child leads a session of its own once it has called setsid: it and what it started.  Just after the fork
+    // it may not have yet: the child itself too
+    for (int pid : pids_) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+    }
 }
 
 bool Cancel::add(int pid) {
     std::lock_guard<std::mutex> l(mu_);
     if (cancelled_.load()) {
         kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
         return false;
     }
     pids_.insert(pid);

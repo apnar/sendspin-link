@@ -151,7 +151,8 @@ private:
     bool take_press();                       // the main loop: a press for the waiting action (true: taken)
     // An action run at once on press_worker_ (no press needed), followed like a confirmed one: {"ok", "job": id};
     // the page waits for press_done with that id
-    std::string start_job(const std::string& what, std::function<std::string()> run);
+    std::string start_job(const std::string& what, std::function<std::string()> run,
+                          const std::function<void()>& dropped = {});   // dropped: refused (an upload's file removed)
     void launch(std::unique_ptr<PressWait> p);   // under press_mu_: press_worker_ runs it
     void press_tick();                       // the main loop: a wait that ran out, and the light
     void press_status(sl::Json& j);          // status_json: "press" while waiting, "press_busy", "press_done"
@@ -212,13 +213,16 @@ private:
     Hw hw_;
     std::unique_ptr<Output> out_;
     std::unique_ptr<AlsaCapture> cap_;
-    bool capture_up_ = false;                // the line-in's PCM opened at start (the sound card is there)
+    bool capture_up_ = false;                // the line-in's PCM opened at start
+    bool playback_up_ = false;               // the output's PCM there at start (playback_present)
     bool trial_failed_ = false;              // an update on trial gave up (Updater::confirm_if_due)
-    // the parts an update must bring up to be kept: the settings page, Home Assistant's API and, on the Link with the
-    // line-in on, the sound card (the capture opened)
+    // the parts an update must bring up to be kept: the settings page, Home Assistant's API and, on the Link, the
+    // sound card's output (the device opens, or is busy).  Not the line-in: it may be off, and a capture that fails
+    // for a reason the previous version shares must not make every update look broken
     bool parts_up() const {
-        return (!opt_.web_port || web_) && (!opt_.esphome_port || api_) && (!ON_LINK || !cap_ || capture_up_);
+        return (!opt_.web_port || web_) && (!opt_.esphome_port || api_) && (!ON_LINK || playback_up_);
     }
+    static bool playback_present();
     std::unique_ptr<sendspin::SendspinClient> client_;
     sendspin::PlayerRole* player_ = nullptr;
     sendspin::ControllerRole* controller_ = nullptr;

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <csignal>
 #include <thread>
@@ -266,6 +267,7 @@ int App::run() {
 
     next_host_check_ms_ = mono_ms() + 5000;
     if (!opt_.server.empty()) client_->connect_to(opt_.server);
+    playback_up_ = playback_present();
     capture_up_ = cap_ && cap_->start();
     if (cap_ && !capture_up_) LOGI("capture", "not available, the source role reports no signal");
     last_level_log_ms_ = mono_ms();
@@ -276,6 +278,16 @@ int App::run() {
     // (an update on trial: this start ended in order, not in a crash; unless the trial itself failed)
     if (updater_ && !trial_failed_) updater_->stopped();
     return 0;
+}
+
+// The output's PCM device answers: it opens (closed again at once), or is busy (our own output has it)
+bool App::playback_present() {
+    const int fd = ::open("/dev/snd/pcmC0D0p", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        ::close(fd);
+        return true;
+    }
+    return errno == EBUSY;
 }
 
 bool App::loop_once() {
@@ -842,7 +854,7 @@ std::string App::change_settings(const std::map<std::string, std::string>& form,
 void App::stop() {
     LOGI("main", "stopping");
     stopping_.store(true);          // no new test tone from here (the web server and Home Assistant still answer)
-    press_join();                   // an action confirmed with the button finishes first (it may use the parts below)
+    press_join();                   // an action still running ends first: its scripts are cancelled (press_join)
     {
         std::lock_guard<std::mutex> l(tone_mu_);
         tone_join();

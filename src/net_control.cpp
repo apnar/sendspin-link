@@ -81,7 +81,8 @@ std::vector<NetControl::ScanLine> NetControl::scan() {
 std::string NetControl::save(const std::map<std::string, std::string>& form) {
     if (!enabled_) return sl::json_fail("no network settings in this build");
     std::unique_lock<std::mutex> nl(change_mu_, std::try_to_lock);
-    if (!nl.owns_lock()) return sl::json_fail(PHONE_BUSY);
+    if (!nl.owns_lock()) return sl::json_fail(busy());
+    Holding h(change_by_, "the settings page is changing the network: try again in a moment");
     NetworkSettings n = load(), before = n;
     std::string err;
     if (!network_apply(n, form, &err)) return sl::json_fail(err);
@@ -127,7 +128,8 @@ std::string NetControl::test_json(const std::map<std::string, std::string>& form
     if (!network_apply(n, f, &err)) return answer(false, err);
     if (n.wifi_ssid.empty()) return answer(false, "no network named");
     std::unique_lock<std::mutex> nl(change_mu_, std::try_to_lock);
-    if (!nl.owns_lock()) return answer(false, PHONE_BUSY);
+    if (!nl.owns_lock()) return answer(false, busy());
+    Holding h(change_by_, "a Wi-Fi test is running: try again when it has finished (up to two minutes)");
     std::string out = test_run(n);
     bool ok = out.rfind("ok ", 0) == 0;
     sl::log::write(ok ? sl::log::INFO : sl::log::WARN, "wifi", "test of a network: %s", out.empty() ? "no answer" : out.c_str());
@@ -163,7 +165,8 @@ std::vector<std::string> NetControl::host_names() const {
 // alone tells.  DHCP: a static address belongs to the old network and could strand the Link
 bool NetControl::join(const std::string& ssid, const std::string& pass, std::string* url, std::string* why) {
     std::unique_lock<std::mutex> nl(change_mu_, std::try_to_lock);
-    if (!nl.owns_lock()) { *why = "the settings page is changing the network"; return false; }
+    if (!nl.owns_lock()) { *why = busy(); return false; }
+    Holding h(change_by_, PHONE_BUSY);
     NetworkSettings n = load();
     std::map<std::string, std::string> f{{"wifi_ssid", ssid}};
     if (pass.empty()) f["wifi_open"] = "on";
@@ -197,12 +200,20 @@ bool NetControl::join(const std::string& ssid, const std::string& pass, std::str
         return false;
     }
     LOGI("network", "trying the Wi-Fi network a phone sent");
-    if (sl::proc::run({LINK_NET, "apply", tmp}) != 0) {
+    // apply, confirm and revert are short and change the network's state: never cut half way by a stop (a trial
+    // marker left without its timer would refuse every later change).  The wait between them may be
+    int applied;
+    {
+        sl::proc::Cancel::Shield whole;
+        applied = sl::proc::run({LINK_NET, "apply", tmp});
+    }
+    if (applied != 0) {
         unlink(tmp.c_str());
         *why = "a network change is on trial";
         return false;
     }
     std::string out = sl::proc::last_line(sl::proc::capture({LINK_NET, "online", "60"}, 75));
+    sl::proc::Cancel::Shield whole;   // (the confirm or the revert below: whole, also at a stop)
     sl::log::write(out.rfind("ok ", 0) == 0 ? sl::log::INFO : sl::log::WARN, "network", "the phone's network: %s",
                    out.empty() ? "no answer" : out.c_str());
     if (out.rfind("ok ", 0) != 0 || sl::proc::run({LINK_NET, "confirm"}) != 0) {
