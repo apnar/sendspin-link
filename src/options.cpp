@@ -74,8 +74,9 @@ bool parse_options(int argc, char** argv, Options* o, int* exit_code) {
             case 'H': o->mdns_host = optarg; break;
             case 'L': o->probe = true; break;
             case 'v': o->verbose++; break;
-            case 'V':   // the version, and that this binary runs here (link-update checks a new one with it)
-                std::printf("%s\n", SENDSPIN_LINK_VERSION);
+            case 'V':   // the version, and that this binary runs here (link-update checks a new one with it), then
+                        // the Linux root it needs (options.h ROOT_NEEDED)
+                std::printf("%s\nneeds-root=%d\n", SENDSPIN_LINK_VERSION, ROOT_NEEDED);
                 *exit_code = 0;
                 return false;
             default:

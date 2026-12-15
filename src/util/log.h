@@ -24,6 +24,13 @@ std::mutex& zone_mutex();
 // there once it is found.  Lines written before are not sent
 void set_remote(const std::string& target, const std::string& host);
 
+// A real-time thread (the audio output and capture) must not wait on the log file: on one marked so, a line is only
+// formatted into a small fixed buffer (no allocation, no I/O), stamped with its time, and written later by the next
+// ordinary line from another thread or by flush_deferred (the main loop calls it).  A full buffer drops lines and
+// says how many
+void defer_this_thread();
+void flush_deferred();
+
 // errno's text, thread-safe (strerror is not)
 std::string err(int e);
 std::string err();             // errno's

@@ -23,7 +23,7 @@
 #                            interface and say whether it worked (the file: key and passphrase on two lines, removed)
 #                            ("ok signal=.. freq=.. ip=.." or "fail <why>"), without switching to it
 #   link-net ap start NAME   the setup access point: an open network NAME on ap0 (the driver's own AP interface,
-#   link-net ap stop         beside wlan0), the Link at 192.168.73.1, DHCP and every DNS name answered with that
+#   link-net ap stop         beside wlan0), the Link at 10.94.173.1/28, DHCP and every DNS name answered with that
 #                            address by dnsmasq (a phone then opens the settings page as a captive portal)
 #
 # network.conf (all optional; the settings page writes it, mode 0600: it holds the Wi-Fi key):
@@ -400,8 +400,20 @@ netcheck() {
     fi
 }
 
-# The setup access point (ap start / ap stop)
-AP_IP=192.168.73.1
+# /run/link-net.log (tmpfs) is appended to by the watcher, each trial and each access point start or stop: past
+# 256 kB it is cut to its last 64 kB, in place (every writer appends, O_APPEND, so none is disturbed)
+trim_log() {
+    f=$R/run/link-net.log
+    [ -f $f ] && [ "$(wc -c < $f)" -gt ${LINK_NET_LOG_MAX:-262144} ] || return 0
+    tail -c 65536 $f > $f.cut && cat $f.cut > $f
+    rm -f $f.cut
+}
+
+# The setup access point (ap start / ap stop): a small network of its own, 10.94.173.0/28 (the Link .1, phones
+# .2-.14), far from the 192.168.x.x a home LAN usually is.  The player (net_control, netinfo.h) knows the same values
+AP_IP=10.94.173.1
+AP_PREFIX=28
+AP_POOL=10.94.173.2,10.94.173.14,255.255.255.240
 ap_stop() {
     # (a pid file is only believed while its process is the program that wrote it: one left by a crash may name
     # another process by now)
@@ -470,6 +482,7 @@ watch)
         have=$(cat $IFACE 2>/dev/null)
         tick=$((tick + 1))
         [ $((tick % ${LINK_NET_CHECK_TICKS:-10})) = 0 ] && netcheck "$have"
+        [ $((tick % ${LINK_NET_TRIM_TICKS:-100})) = 0 ] && trim_log
         # The cable back on Ethernet with DHCP: the lease renewed now (the Link may be on another network, or the
         # router restarted), not at its half-life.  The kernel's count of carrier changes also catches a cable moved
         # within the 3 s between two looks
@@ -701,8 +714,13 @@ ap)
             fi
             [ -e $R/sys/class/net/ap0 ] || { echo "link-net: no ap0 (no Wi-Fi driver)" >&2; exit 1; }
             ap_stop
+            # IPv4 only, and only from its own network: no IPv6 on ap0 (a phone's link-local address would reach the
+            # Link's other services without the access point's limits), and a packet that claims another network's
+            # source address is dropped (strict reverse-path check)
+            [ -w $R/proc/sys/net/ipv6/conf/ap0/disable_ipv6 ] && echo 1 > $R/proc/sys/net/ipv6/conf/ap0/disable_ipv6
+            [ -w $R/proc/sys/net/ipv4/conf/ap0/rp_filter ] && echo 1 > $R/proc/sys/net/ipv4/conf/ap0/rp_filter
             ip link set ap0 up
-            ip addr add $AP_IP/24 dev ap0
+            ip addr add $AP_IP/$AP_PREFIX dev ap0
             # (ap_scan=2: no scan before the start.  The driver answers an AP interface's scan with "busy", for good
             # once it has; the access point then never started: seen on the Link)
             ( umask 077; printf 'ctrl_interface=%s\nap_scan=2\nnetwork={\n    ssid="%s"\n    mode=2\n    frequency=2437\n    key_mgmt=NONE\n}\n' \
@@ -715,7 +733,7 @@ ap)
             grep -q '^dnsmasq:' $R/etc/passwd 2>/dev/null || U=root
             dnsmasq --conf-file=/dev/null --user=$U --group=$U --interface=ap0 --except-interface=lo --bind-interfaces \
                 --listen-address=$AP_IP --no-resolv --no-hosts --dhcp-option=114,http://$AP_IP/ \
-                --dhcp-range=192.168.73.10,192.168.73.100,255.255.255.0,10m --dhcp-option=option:router,$AP_IP \
+                --dhcp-range=$AP_POOL,10m --dhcp-option=option:router,$AP_IP \
                 --dhcp-option=option:dns-server,$AP_IP --address=/#/$AP_IP --dhcp-leasefile=$R/run/dnsmasq-ap.leases \
                 --pid-file=$R/run/dnsmasq-ap.pid 8>&- 9>&- ||
                 { echo "link-net: dnsmasq did not start" >&2; ap_stop; exit 1; }

@@ -89,11 +89,11 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
-| Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, on trial for its first minute and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s), or by hand, every step safe against a power cut; without a page password, an install, a rollback or a factory reset waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
+| Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, kept once it has run a minute with its parts up (the page, Home Assistant's API, the sound card) and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s) or never gets its parts up in 5 minutes, or by hand, every step safe against a power cut; a player that needs a newer Linux root than the Link's is refused; without a page password, an install, a rollback, a factory reset or a first page password waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
-| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 192.168.73.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); a phone's captive-portal sign-in not yet tried |
+| Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 10.94.173.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); a phone's captive-portal sign-in not yet tried |
 | Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
@@ -173,7 +173,7 @@ Day to day, once installed:
 - **No Ethernet?** A Link with no network offers its setup two ways
   ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)): over Bluetooth, in the Home Assistant app (Settings,
   Devices & services, Add device); and as an open Wi-Fi network, "Echo Link Setup *xxxx*": join it from any phone
-  or laptop, and its page (the phone's "Sign in to the network", or `http://192.168.73.1/`) scans for your network
+  or laptop, and its page (the phone's "Sign in to the network", or `http://10.94.173.1/`) scans for your network
   and joins it. A new Link offers both after 20 s without a network; one that has been set up (adopted by Home
   Assistant, given a password, or ever on a network) waits 10 minutes, then takes a new network only after a press
   of its action button while the ring shows that it waits. Both are off at all other times; the setup network sends
@@ -292,17 +292,21 @@ tests/host-snapshots.sh && python3 -I tests/web_api_test.py build-host/sendspin-
 tests/link-net/run.sh && tests/link-update/run.sh
 ```
 
-The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, the
-Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover
+The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, a
+backup to restore, the Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover
 Improv's rules, the sub out's crossover and the tone controls, the DAC's volumes, the LED animations, the WPA2 key
-derivation, mDNS, the clock and timezone, backups and the settings page against the settings' table. Snapshot tests
+derivation, mDNS, the clock and timezone, backups, the audio threads' deferred log and the settings page against the
+settings' table. Snapshot tests
 hold what Home Assistant and the settings page see; a route test drives the page's API (the Host check, the
-password and its lockout, the limits), and python-zeroconf reads the mDNS replies. `link-net` (the network's trial
+password and its lockout, the limits, the action button's gate, the setup access point's rules), and
+python-zeroconf reads the mDNS replies. `link-net` (the network's trial
 logic, the setup access point, the watchdog) and `link-update` (updates and rollback) run against stub tools.
 clang-tidy, shellcheck and ruff are clean, and CI runs all of it on every push, the player and its tests also under
-ThreadSanitizer: [docs/daemon.md](docs/daemon.md#checks). The sources are pinned (dependencies by commit, the kernel
-and tools by sha256, Alpine's packages against `linux/packages.lock`), and a weekly workflow builds the kernel and
-the root from scratch to show any drift.
+ThreadSanitizer, and the Link's binary once under qemu; a release is made only when all of it passes:
+[docs/daemon.md](docs/daemon.md#checks). The sources are pinned (dependencies by commit, the kernel and tools by
+sha256, Alpine's packages against `linux/packages.lock`, the workflows' actions by commit), and a weekly workflow
+builds the kernel and the root from scratch to show any drift, and runs every fuzzer for 15 minutes from the corpora
+CI keeps.
 
 ## Repository layout
 
@@ -333,7 +337,7 @@ tests/                  esphome_api_test.py (the ESPHome API against aioesphomea
                         page's routes), mdns_interop_test.py (python-zeroconf), the C++ unit tests (ctest),
                         snapshots/ + snapshot.py (what Home Assistant and the page see), link-net/ and
                         link-update/ (the scripts against stub tools)
-fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, Bluetooth GATT), seeds,
+fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, backups, Bluetooth GATT), seeds,
                         run.sh
 .github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
                         clang-tidy, shellcheck, ruff), release (the player for a tag, for the page's updates),

@@ -36,6 +36,7 @@
 #include "mdns_responder.h"
 #include "net_control.h"
 #include "options.h"
+#include "util/proc.h"
 #include "player_glue.h"
 #include "settings.h"
 #include "status.h"
@@ -85,7 +86,7 @@ private:
     bool is_set_up();
     void mark_online();
     // The setup access point (app_setup.cpp): an open Wi-Fi network the Link offers while it has none, its settings
-    // page at 192.168.73.1 (a phone opens it as a captive portal), with a form that joins a Wi-Fi network
+    // page at 10.94.173.1 (a phone opens it as a captive portal), with a form that joins a Wi-Fi network
     void ap_tick();
     std::string setup_join(const std::map<std::string, std::string>& form);   // POST /api/setup/join
     bool ap_on_ = false;                         // (main loop; ap_flag_ its read for other threads)
@@ -139,6 +140,11 @@ private:
         int64_t until = 0;
         uint32_t id = 0;
     };
+    // Where the press gate applies: on the Link, and on a PC build under test (SL_TEST_GATES=1, whose press is the
+    // file <state>/test-press, as /run/sendspin-link.press is the Link's), so the route tests can hold it to account
+    const bool gates_ = ON_LINK || test_gates();
+    static bool test_gates();
+    std::string press_file() const;
     // always: the press even with a page password (the setup access point's join: its page needs none)
     std::string with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped = {},
                            bool always = false);
@@ -156,6 +162,7 @@ private:
     std::string press_done_;                 // the last confirmed action's answer
     std::vector<int64_t> press_asked_;       // when actions were asked for, for the limit
     std::thread press_worker_;
+    sl::proc::Cancel press_cancel_;          // the running action's scripts, killed at the stop (press_join)
     std::string settings_json();                                      // app_web.cpp
 
     Options opt_;
@@ -205,6 +212,13 @@ private:
     Hw hw_;
     std::unique_ptr<Output> out_;
     std::unique_ptr<AlsaCapture> cap_;
+    bool capture_up_ = false;                // the line-in's PCM opened at start (the sound card is there)
+    bool trial_failed_ = false;              // an update on trial gave up (Updater::confirm_if_due)
+    // the parts an update must bring up to be kept: the settings page, Home Assistant's API and, on the Link with the
+    // line-in on, the sound card (the capture opened)
+    bool parts_up() const {
+        return (!opt_.web_port || web_) && (!opt_.esphome_port || api_) && (!ON_LINK || !cap_ || capture_up_);
+    }
     std::unique_ptr<sendspin::SendspinClient> client_;
     sendspin::PlayerRole* player_ = nullptr;
     sendspin::ControllerRole* controller_ = nullptr;

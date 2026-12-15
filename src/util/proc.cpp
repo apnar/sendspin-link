@@ -44,10 +44,43 @@ int wait_status(pid_t pid) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
+thread_local Cancel* t_cancel = nullptr;
+
+// a forked child noted in the thread's Cancel (if any); false: cancelled, killed already
+bool note(pid_t pid) { return t_cancel == nullptr || t_cancel->add(pid); }
+void unnote(pid_t pid) {
+    if (t_cancel) t_cancel->remove(pid);
+}
+
 }  // namespace
+
+Cancel::Scope::Scope(Cancel* c) { t_cancel = c; }
+Cancel::Scope::~Scope() { t_cancel = nullptr; }
+
+void Cancel::cancel() {
+    std::lock_guard<std::mutex> l(mu_);
+    cancelled_.store(true);
+    for (int pid : pids_) kill(-pid, SIGKILL);   // (the child leads a session of its own: it and what it started)
+}
+
+bool Cancel::add(int pid) {
+    std::lock_guard<std::mutex> l(mu_);
+    if (cancelled_.load()) {
+        kill(-pid, SIGKILL);
+        return false;
+    }
+    pids_.insert(pid);
+    return true;
+}
+
+void Cancel::remove(int pid) {
+    std::lock_guard<std::mutex> l(mu_);
+    pids_.erase(pid);
+}
 
 int run(const std::vector<std::string>& args, bool wait) {
     if (args.empty()) return -1;
+    if (wait && t_cancel && t_cancel->cancelled()) return -1;
     std::vector<char*> av = argv_of(args);
     pid_t pid = fork();
     if (pid < 0) return -1;
@@ -55,12 +88,15 @@ int run(const std::vector<std::string>& args, bool wait) {
         if (!wait && fork() != 0) _exit(0);
         exec_child(av.data());
     }
+    if (wait) note(pid);
     int st = wait_status(pid);
+    if (wait) unnote(pid);
     return wait ? st : 0;
 }
 
 std::string capture(const std::vector<std::string>& args, int secs, size_t max) {
     if (args.empty()) return "";
+    if (t_cancel && t_cancel->cancelled()) return "";
     std::vector<char*> av = argv_of(args);
     int fd[2];
     if (pipe2(fd, O_CLOEXEC)) return "";
@@ -77,6 +113,7 @@ std::string capture(const std::vector<std::string>& args, int secs, size_t max) 
         exec_child(av.data());
     }
     close(fd[1]);
+    note(pid);
     std::string out;
     const int64_t end = mono_ms() + secs * 1000LL;
     char buf[4096];
@@ -101,6 +138,7 @@ std::string capture(const std::vector<std::string>& args, int secs, size_t max) 
     // could outlast the time); after its end of output, it is waited for as it exits
     if (!eof) kill(-pid, SIGKILL);
     wait_status(pid);
+    unnote(pid);
     if (out.size() > max) out.resize(max);
     return out;
 }

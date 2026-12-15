@@ -81,26 +81,88 @@ void respond(int fd, int code, const char* type, const std::string& body, const 
                      : code == 429 ? "Too Many Requests"
                      : code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large"
                      : code == 421 ? "Misdirected Request" : code == 500 ? "Internal Server Error"
-                     : code == 302 ? "Found" : "Error";
-    char head[512];
+                     : code == 302 ? "Found" : code == 503 ? "Service Unavailable" : "Error";
+    // (the page is one file with its script and style inline: nothing from elsewhere, no framing, no other target)
+    static const char CSP[] = "Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline'; "
+                              "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                              "frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n";
+    char head[1024];
     int n = std::snprintf(head, sizeof head,
                           "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
-                          "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n%sConnection: close\r\n\r\n",
-                          code, text, type, body.size(), extra);
+                          "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
+                          "%s%sConnection: close\r\n\r\n",
+                          code, text, type, body.size(), CSP, extra);
+    if (n < 0 || n >= static_cast<int>(sizeof head)) return;
     if (send_all(fd, head, static_cast<size_t>(n))) send_all(fd, body.data(), body.size());
 }
 
 }  // namespace
+
+static ssize_t recv_by(int fd, char* buf, size_t n, std::chrono::steady_clock::time_point deadline);
 
 WebUi::~WebUi() {
     run_.store(false);
     wake_.wake();
     if (thread_.joinable()) thread_.join();
     if (listen_fd_ >= 0) ::close(listen_fd_);
+    // slow requests still running: their scripts killed, their threads (which then answer at once) joined
+    cancel_.cancel();
+    std::lock_guard<std::mutex> l(slow_mu_);
+    for (auto& s : slow_)
+        if (s.t.joinable()) s.t.join();
+}
+
+void WebUi::finish(int fd) {
+    // a request refused before its body was read (405, 413, 401 during an upload): closing with that body unread
+    // sends a reset, which can destroy the answer before the client reads it.  The answer is sent, our side shut,
+    // and what is left read and dropped (64 kB, 200 ms at most) before the close
+    ::shutdown(fd, SHUT_WR);
+    char sink[4096];
+    const auto drain_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    for (size_t got = 0; got < 65536;) {
+        ssize_t r = recv_by(fd, sink, sizeof sink, drain_end);
+        if (r <= 0) break;
+        got += static_cast<size_t>(r);
+    }
+    ::close(fd);
+}
+
+bool WebUi::slow(int fd, std::function<std::string()> f, bool allow_slow) {
+    if (!allow_slow) {
+        respond(fd, 200, "application/json", f());
+        return false;
+    }
+    std::lock_guard<std::mutex> l(slow_mu_);
+    std::erase_if(slow_, [](Slow& s) {   // (finished ones joined)
+        if (!s.done->load()) return false;
+        if (s.t.joinable()) s.t.join();
+        return true;
+    });
+    if (static_cast<int>(slow_.size()) >= SLOW_MAX) {
+        respond(fd, 503, "text/plain", "the Link is busy with other requests: try again in a moment\n");
+        return false;
+    }
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    slow_.push_back(Slow{std::thread([this, fd, f = std::move(f), done] {
+                             std::string r;
+                             {
+                                 sl::proc::Cancel::Scope scope(&cancel_);
+                                 try {
+                                     r = f();
+                                 } catch (const std::exception& e) {
+                                     LOGW("web", "a request failed: %s", e.what());
+                                     r = sl::json_fail("internal error");
+                                 }
+                             }
+                             respond(fd, 200, "application/json", r);
+                             finish(fd);
+                             done->store(true);
+                         }),
+                         done});
+    return true;
 }
 
 bool WebUi::start() {
-    if (const char* t = std::getenv("SL_TEST_SETUP_AP"); t && *t) setup_ap_ = t;   // NOLINT(concurrency-mt-unsafe): at start
     listen_fd_ = sl::net::listen_tcp(port_, 8);   // (IPv6 and IPv4)
     if (listen_fd_ < 0) {
         LOGW("web", "port %u: %s", port_, sl::log::err().c_str());
@@ -130,30 +192,18 @@ void WebUi::run() {
         int fd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&sa), &sl, SOCK_CLOEXEC);
         if (fd < 0) continue;
         const std::string peer = sl::net::peer_str(sa);
-        sockaddr_storage la{};
-        socklen_t ll = sizeof la;
-        const std::string local = ::getsockname(fd, reinterpret_cast<sockaddr*>(&la), &ll) == 0 ? sl::net::peer_str(la) : "";
+        const bool on_ap = sl::net::from_setup_ap(sa);   // (by where it came from: netinfo.h)
         timeval tv{5, 0};   // sending; receiving has a deadline for the whole request (recv_by)
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
         // a handler's exception (a bug) answers 500 and is logged, instead of ending the whole player
+        bool handed = false;
         try {
-            serve(fd, peer, local);
+            handed = serve(fd, peer, on_ap, true);
         } catch (const std::exception& e) {
             LOGW("web", "a request failed: %s", e.what());
             respond(fd, 500, "text/plain", "internal error\n");
         }
-        // a request refused before its body was read (405, 413, 401 during an upload): closing with that body unread
-        // sends a reset, which can destroy the answer before the client reads it.  The answer is sent, our side
-        // shut, and what is left read and dropped (64 kB, 200 ms at most) before the close
-        ::shutdown(fd, SHUT_WR);
-        char sink[4096];
-        const auto drain_end = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-        for (size_t got = 0; got < 65536;) {
-            ssize_t r = recv_by(fd, sink, sizeof sink, drain_end);
-            if (r <= 0) break;
-            got += static_cast<size_t>(r);
-        }
-        ::close(fd);
+        if (!handed) finish(fd);
     }
 }
 
@@ -176,15 +226,15 @@ bool WebUi::host_ok(const std::string& host_hdr) const {
     return false;
 }
 
-void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
+bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     std::string req;
     char buf[2048];
     size_t head_end;
     while ((head_end = req.find("\r\n\r\n")) == std::string::npos) {
-        if (req.size() > MAX_HEADER) { respond(fd, 413, "text/plain", "headers too large\n"); return; }
+        if (req.size() > MAX_HEADER) { respond(fd, 413, "text/plain", "headers too large\n"); return false; }
         ssize_t n = recv_by(fd, buf, sizeof buf, deadline);
-        if (n <= 0) return;
+        if (n <= 0) return false;
         req.append(buf, static_cast<size_t>(n));
     }
     std::string head = req.substr(0, head_end), body = req.substr(head_end + 4);
@@ -193,7 +243,7 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
     if (eol == std::string::npos) eol = head.size();   // a request line and no headers (eol + 2 must not wrap)
     std::string line = head.substr(0, eol);
     size_t sp1 = line.find(' '), sp2 = line.find(' ', sp1 + 1);
-    if (sp1 == std::string::npos || sp2 == std::string::npos) { respond(fd, 400, "text/plain", "bad request\n"); return; }
+    if (sp1 == std::string::npos || sp2 == std::string::npos) { respond(fd, 400, "text/plain", "bad request\n"); return false; }
     std::string method = line.substr(0, sp1), path = line.substr(sp1 + 1, sp2 - sp1 - 1), query;
     if (size_t q = path.find('?'); q != std::string::npos) {
         query = path.substr(q + 1);
@@ -217,26 +267,26 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
         // on the setup access point every name leads here (its DNS answers all of them with this address): a phone's
         // connectivity check is sent to the page, which it then opens as a captive portal.  Elsewhere a foreign name
         // is refused (DNS rebinding)
-        if (local == setup_ap_) {
-            respond(fd, 302, "text/plain", "the setup page\n", ("Location: http://" + setup_ap_ + "/\r\n").c_str());
-            return;
+        if (on_ap) {
+            respond(fd, 302, "text/plain", "the setup page\n",
+                    (std::string("Location: http://") + sl::net::SETUP_AP_ADDR + "/\r\n").c_str());
+            return false;
         }
         respond(fd, 421, "text/plain", "wrong host name\n");
-        return;
+        return false;
     }
 
-    // The setup access point is an open network, reachable by anyone in range: there, without the page's password,
-    // only the setup is served (the page, its status, the scan and the join, whose button press is then the only
-    // gate), and the settings while the page has no password (they hold nothing secret then).  Everything else
-    // answers 403 there, or asks for the password where the page has one
+    // The setup access point is an open network, reachable by anyone in range: there only the setup is served (the
+    // page, its status, the scan and the join, whose button press is then the gate), and the settings while the page
+    // has no password (they hold nothing secret then).  Everything else answers 403 there, with a password or
+    // without: a password typed there would cross an open network in clear, and the owner has the LAN for the rest
     const std::string pw = h_.password();
-    const bool on_ap = local == setup_ap_;
     const bool setup_route = (method == "GET" && (path == "/" || path == "/index.html" || path == "/api/status" ||
                                                   path == "/favicon.ico" || (path == "/api/settings" && pw.empty()))) ||
                              (method == "POST" && (path == "/api/wifi/scan" || path == "/api/setup/join"));
-    if (on_ap && !setup_route && pw.empty()) {
+    if (on_ap && !setup_route) {
         respond(fd, 403, "text/plain", "only the setup is open on the Link's setup network\n");
-        return;
+        return false;
     }
     if (!pw.empty() && !(on_ap && setup_route)) {
         std::string auth = hdr["authorization"], got;
@@ -266,7 +316,7 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
         if (!guards_.count(key) && guards_.size() >= 64) key = "*";
         if (auto g = guards_.find(key); g != guards_.end() && now < g->second.locked_until) {
             respond(fd, 429, "text/plain", "too many wrong passwords: try again in a minute\n");
-            return;
+            return false;
         }
         if (!same(got, pw)) {
             if (!auth.empty()) {
@@ -281,7 +331,7 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
                 }
             }
             respond(fd, 401, "text/plain", "password needed\n", "WWW-Authenticate: Basic realm=\"sendspin-link\"\r\n");
-            return;
+            return false;
         }
     }
 
@@ -301,21 +351,21 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
                     "Content-Disposition: attachment; filename=\"sendspin-link-backup.txt\"\r\n");
         else if (path == "/favicon.ico") respond(fd, 204, "text/plain", "");
         else respond(fd, 404, "text/plain", "not found\n");
-        return;
+        return false;
     }
-    if (method != "POST") { respond(fd, 405, "text/plain", "GET or POST\n"); return; }
-    if (hdr["x-sendspin-link"] != "1") { respond(fd, 403, "text/plain", "missing X-Sendspin-Link header\n"); return; }
+    if (method != "POST") { respond(fd, 405, "text/plain", "GET or POST\n"); return false; }
+    if (hdr["x-sendspin-link"] != "1") { respond(fd, 403, "text/plain", "missing X-Sendspin-Link header\n"); return false; }
 
     size_t len = 0;
     if (auto it = hdr.find("content-length"); it != hdr.end()) len = std::strtoul(it->second.c_str(), nullptr, 10);
     if (path == "/api/update/upload" && h_.update_stage && !h_.update_upload_path.empty()) {
         upload(fd, len, body);
-        return;
+        return false;
     }
-    if (len > MAX_BODY) { respond(fd, 413, "text/plain", "body too large\n"); return; }
+    if (len > MAX_BODY) { respond(fd, 413, "text/plain", "body too large\n"); return false; }
     while (body.size() < len) {
         ssize_t n = recv_by(fd, buf, sizeof buf, deadline);
-        if (n <= 0) return;
+        if (n <= 0) return false;
         body.append(buf, static_cast<size_t>(n));
     }
     body.resize(len);
@@ -329,15 +379,16 @@ void WebUi::serve(int fd, const std::string& peer, const std::string& local) {
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
     else if (path == "/api/control" && h_.control) respond(fd, 200, "application/json", h_.control(form));
     else if (path == "/api/test-tone" && h_.test_tone) respond(fd, 200, "application/json", h_.test_tone());
-    else if (path == "/api/wifi/scan" && h_.wifi_scan) respond(fd, 200, "application/json", h_.wifi_scan());
-    else if (path == "/api/wifi/test" && h_.wifi_test) respond(fd, 200, "application/json", h_.wifi_test(form));
+    else if (path == "/api/wifi/scan" && h_.wifi_scan) return slow(fd, h_.wifi_scan, allow_slow);
+    else if (path == "/api/wifi/test" && h_.wifi_test) return slow(fd, [this, form] { return h_.wifi_test(form); }, allow_slow);
     else if (path == "/api/setup/join" && h_.setup_join) respond(fd, 200, "application/json", h_.setup_join(form));
     else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));
     else if (path == "/api/factory-reset" && h_.factory_reset) respond(fd, 200, "application/json", h_.factory_reset(form));
-    else if (path == "/api/update/check" && h_.update_check) respond(fd, 200, "application/json", h_.update_check());
+    else if (path == "/api/update/check" && h_.update_check) return slow(fd, h_.update_check, allow_slow);
     else if (path == "/api/update/install" && h_.update_install) respond(fd, 200, "application/json", h_.update_install());
     else if (path == "/api/update/rollback" && h_.update_rollback) respond(fd, 200, "application/json", h_.update_rollback());
     else respond(fd, 404, "text/plain", "not found\n");
+    return false;
 }
 
 // A new player binary as the body: straight into a file (not held in memory), 2 minutes for it all, then staged

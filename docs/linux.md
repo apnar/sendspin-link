@@ -26,7 +26,7 @@ Fire OS ignores all of these; a stock boot is unaffected.
 ## The boot image's initramfs
 
 [`kernel/initramfs/init`](../kernel/initramfs/init), busybox: a shell on the USB gadget's serial port (ttyGS0; only
-in a bring-up image, below) and 192.168.7.2 on its network interface for the tether host; Ethernet's MAC from the bootloader's command line;
+in a bring-up image, below) and 10.217.46.2/30 on its network interface for the tether host (at .1); Ethernet's MAC from the bootloader's command line;
 userdata found by its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to
 10 minutes) and mounted; kexec and the Wi-Fi module refreshed on userdata; its log saved into `swdl`'s spare space
 at 24 MiB; then `switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
@@ -54,7 +54,8 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
   difference is shown; `LOCK=strict` fails on it, `LOCK=update` rewrites the lock). Alpine keeps only the latest
   version of a package in a stable branch, so the lock records what a build had rather than forcing it;
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
-  `link-net`, `link-bt`, `link-alive`, `link-update`, `link-kexec-load` and the `reboot` wrapper;
+  `link-net`, `link-bt`, `link-alive`, `link-update`, `link-kexec-load`, the `reboot` wrapper and
+  `/etc/sendspin-link/root` (the root's level, which a player update must not need more than);
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - your SSH public key as root's `authorized_keys` (there is no password: root's is locked).
 
@@ -99,7 +100,8 @@ was lost with the power cycle.
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
 `link-down` stops the daemon, darkens the LEDs, loads the boot image from `swdl` (`link-kexec-load`: the kernel and
-initramfs and the image's own command-line arguments in place of the running image's, which `link-boot` keeps
+initramfs and the image's own command-line arguments in place of the running image's, loaded with kexec_file_load
+so the new kernel gets a fresh KASLR seed (kexec_load as the fallback), which `link-boot` keeps
 in `/run/link-image-args`, with lk's from the running command line, on the running device tree: an argument a
 new image drops is gone after a software reboot too), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
 hardware reset would boot stock Fire OS (the tether is needed only after a power cut). `reboot -f` takes the kexec
@@ -120,16 +122,17 @@ through the page reverts after 90 s unless confirmed from the new address.
 ## Access and updates
 
 - `ssh root@<link>`; Dropbear has no SFTP server, so `scp -O` (the legacy protocol, `dropbear-scp`).
-- The USB gadget (on the tether host's micro-USB): SSH at 192.168.7.2, and a root shell on its serial port in a
+- The USB gadget (on the tether host's micro-USB): SSH at 10.217.46.2, and a root shell on its serial port in a
   bring-up image.
 - **The daemon**: from the settings page (a GitHub release or an uploaded build, through `link-update`: staged,
-  installed at the next start, on trial for its first minute and rolled back by itself if it keeps failing;
-  [settings.md](settings.md#updates)), or by hand: copy a new build to `/usr/local/bin/sendspin-link`, then
+  installed at the next start, kept once it has run a minute with its parts up, rolled back by itself if it keeps
+  crashing or never gets its parts up; refused when it needs a newer root than this one: `/etc/sendspin-link/root`
+  holds the root's level, `sendspin-link -V` the level a player needs; [settings.md](settings.md#updates)), or by hand: copy a new build to `/usr/local/bin/sendspin-link`, then
   `killall sendspin-link` (init starts it again).
 - **The rootfs**: rebuild, copy `rootfs.tar` over, extract into `/data/sendspin-linux/root`.
 - **The kernel**: see [install.md](install.md#updating).
 - Logs: `/data/local/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
-  `/run/link-net.log`, `dmesg`.
+  `/run/link-net.log` (cut to its last 64 kB by the watcher past 256 kB), `dmesg`.
 
 ## Bluetooth
 
@@ -167,5 +170,5 @@ The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](k
   aside: its retries starve Bluetooth, which shares the radio), and `link-net revert` ends a trial at once.
 - **The setup access point** (`link-net ap start` / `ap stop`, [setup-from-a-phone.md](setup-from-a-phone.md#the-setup-access-point)):
   the chip's own AP interface `ap0` beside `wlan0`, a second `wpa_supplicant` in AP mode (open, channel 6, started
-  without a scan: `ap_scan=2`) and `dnsmasq` (DHCP on 192.168.73.0/24, every name answered with 192.168.73.1), as
+  without a scan: `ap_scan=2`) and `dnsmasq` (DHCP on 10.94.173.0/28, every name answered with 10.94.173.1; IPv6 off on `ap0` and a strict reverse-path check there), as
   its own user. `wpa_stop` stops only `wlan0`'s supplicant, so a test join leaves the access point running.

@@ -16,8 +16,23 @@ std::string active_iface();
 // link-net's report alone ("" where link-net does not run: the PC build)
 std::string linknet_iface();
 
+// The setup access point (link-net ap start): the Link's address on it, its network (a /28: the Link .1, phones
+// .2-.14) and its interface.  10.x, far from the 192.168.x.x a home LAN usually is.  link-net holds the same values
+inline constexpr const char* SETUP_AP_ADDR = "10.94.173.1";
+inline constexpr uint32_t SETUP_AP_NET = 0x0a5ead00, SETUP_AP_MASK = 0xfffffff0;   // 10.94.173.0/28 (host order)
+inline constexpr const char* SETUP_AP_IFACE = "ap0";
+// The USB gadget's network (the initramfs): a /30, the tether host 10.217.46.1, the Link 10.217.46.2
+inline constexpr const char* USB_ADDR = "10.217.46.2";
+
+// Whether a client is on the setup access point, judged by where its connection came from, never by which of the
+// Link's addresses it reached: Linux takes a packet for any of its addresses on any interface, so a phone on the
+// access point can also open the USB gadget's address, or a static one left on an unplugged cable.  On it: an IPv4
+// address in its network, or an IPv6 address with ap0's scope (link-net turns IPv6 off there; this holds anyway).
+// (tests: SL_TEST_SETUP_AP_NET, an IPv4 network as a.b.c.d/n, stands for the access point's network)
+bool from_setup_ap(const sockaddr_storage& peer);
+
 // The LAN address to announce and show (network order, 0 for none): the one on the active interface, else the first
-// that is not the USB gadget.  The gadget (usb0, 192.168.7.2) has an address from the initramfs on and must never be
+// that is not the USB gadget.  The gadget (usb0, 10.217.46.2) has an address from the initramfs on and must never be
 // announced: on Wi-Fi it sorts before wlan0, which is created later.  *ifindex and *name are set when found
 uint32_t lan_ipv4(unsigned* ifindex = nullptr, std::string* name = nullptr);
 std::string lan_ipv4_str();

@@ -1,4 +1,5 @@
 // sendspin-link: setting the Link up from a phone over Bluetooth (improv.h; docs/setup-from-a-phone.md)
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -109,12 +110,12 @@ void App::ap_tick() {
         ap_on_ = true;
         ap_flag_.store(true);
         ap_started_ms_ = now;
-        LOGI("setup", "no network: the setup access point \"%s\" (its page at http://192.168.73.1/)", ap_name_.c_str());
+        LOGI("setup", "no network: the setup access point \"%s\" (its page at http://%s/)", ap_name_.c_str(), sl::net::SETUP_AP_ADDR);
         return;
     }
     // a minute after a network is back (the phone that joined reads the answer first); at once when that network
-    // is the access point's own 192.168.73.0/24 (two routes to it), or the setting went off
-    const bool clash = online && sl::net::lan_ipv4_str().rfind("192.168.73.", 0) == 0;
+    // is in the access point's own 10.94.173.0/28 (two routes to it), or the setting went off
+    const bool clash = online && (ntohl(sl::net::lan_ipv4()) & sl::net::SETUP_AP_MASK) == sl::net::SETUP_AP_NET;
     if (!allowed || clash || (online && now - ap_online_since_ms_ >= 60000 && !ap_joining_.load())) {
         net_.ap(false);
         ap_stop_sent_ms_ = now;

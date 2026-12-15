@@ -345,9 +345,9 @@ a { color:var(--accent); }
       <div><select id="setup_ap" name="setup_ap"><option value="on">When there is no network</option>
         <option value="off">Never</option></select>
       <div class="help">Without a network (20 s for a new Link, 10 minutes for one that was set up) the Link also
-      offers an open Wi-Fi network, "&lt;its name&gt; Setup &lt;id&gt;", whose page (http://192.168.73.1/, which a phone
-      opens by itself) joins your Wi-Fi. A set-up Link without a page password takes it only with its action
-      button.</div></div></div>
+      offers an open Wi-Fi network, "&lt;its name&gt; Setup &lt;id&gt;", whose page (http://10.94.173.1/, which a phone
+      opens by itself) joins your Wi-Fi. A Link that was set up takes it only with a press of its action button.
+      Only the setup is served there, and nothing asks for this page's password.</div></div></div>
     <div class="row"><label for="improv">Offer the setup</label>
       <div><select id="improv" name="improv"><option value="on">When there is no network</option>
         <option value="off">Never (Bluetooth stays off)</option></select>
@@ -398,10 +398,13 @@ a { color:var(--accent); }
 <section id="update-sec" class="hidden">
   <h2>Updates</h2>
   <p class="note">Updates of the player itself (the kernel and the Linux root are updated by hand). A new version runs
-  on trial: if it stops three times within its first minute, the previous one comes back by itself.</p>
+  on trial: if it stops three times within its first minute, or its parts (this page, Home Assistant's connection, the
+  sound card) are not up after 5 minutes, the previous one comes back by itself. A version that needs a newer Linux
+  root than this Link's is refused.</p>
   <div class="grid">
     <div class="stat"><div class="k">This version</div><div class="v" id="upd-version">?</div></div>
     <div class="stat"><div class="k">Last change</div><div class="v" id="upd-last">-</div></div>
+    <div class="stat"><div class="k">Linux root</div><div class="v" id="upd-root">-</div></div>
   </div>
   <div class="actions">
     <button class="plain" id="upd-check">Check for an update</button>
@@ -474,6 +477,19 @@ function msg(el, text, kind) { el.textContent = text; el.className = "msg " + (k
 // factory reset, forgetting Home Assistant's key): wait for it, then the action's own answer.  r: the first answer
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 async function viaButton(r, m) {
+  if (r.job && !r.press) {   // (with a password: running already, its answer comes in the status)
+    msg(m, "Working\u2026", "warn");
+    const end = Date.now() + 240000;
+    let lost = 0;
+    while (Date.now() < end) {
+      await sleep(700);
+      let d;
+      try { d = await (await fetch("/api/status")).json(); lost = 0; }
+      catch (e) { if (++lost > 2) return { ok: true, restarting: true }; continue; }   // (restarting into it)
+      if (d.press_done && d.press_done.id === r.job) return d.press_done.result;
+    }
+    return { ok: false, errors: "No answer in time: reload the page." };
+  }
   if (!r.press) return r;
   msg(m, `This page has no password: press the Link's action button (it blinks purple) within ${r.within} s to ${r.what}.`, "warn");
   const end = Date.now() + (r.within + 5) * 1000;
@@ -526,6 +542,8 @@ async function loadSettings() {
   if (caps.update && d.update) {
     $("#upd-version").textContent = caps.version;
     $("#upd-last").textContent = d.update.last || "-";
+    $("#upd-root").textContent = "level " + d.update.root + (d.update.root < d.update.root_needed ?
+      " (this player needs " + d.update.root_needed + ": update the root)" : "");
     const back = $("#upd-back");
     back.classList.toggle("hidden", !d.update.prev);
     back.textContent = "Go back to " + (d.update.prev_version || "the previous version");
@@ -635,7 +653,8 @@ $$("form").forEach(f => f.addEventListener("submit", async ev => {
   if (f.id === "net-form" && data.mode === "dhcp") { delete data.address; delete data.gateway; delete data.dns; }
   msg(m, "Saving…");
   try {
-    const r = await post(f.dataset.api, data);
+    let r = await post(f.dataset.api, data);
+    if (r.press) r = await viaButton(r, m);   // (the first page password waits for the Link's button)
     if (!r.ok) { msg(m, r.errors || "Not saved", "err"); return; }
     if (f.id === "net-form") { netApplied(m, r); return; }
     if (r.restart) { msg(m, "Saved. The player restarts…", "warn"); waitBack(m); }
@@ -801,7 +820,8 @@ $("#restore-btn").addEventListener("click", async () => {
     const r = await post("/api/restore", { backup: await f.text(), network: $("#restore-net").checked ? "on" : "off" });
     if (!r.ok) { msg(m, r.errors || "Not restored", "err"); return; }
     let t = "Restored." + (r.skipped ? " Left out (not in this version): " + r.skipped + "." : "") + (r.note ? " " + r.note : "") +
-      (r.kept ? " The backup is from another Link, so this one kept its own " + r.kept + "." : "");
+      (r.kept ? " The backup is from another Link, so this one kept its own " + r.kept + "." : "") +
+      (r.password_skipped ? " The backup's page password was not taken: give the page a password under Password (the Link's button confirms it)." : "");
     if (r.network && !r.network.ok) t += " The network settings were not applied: " + (r.network.errors || "?");
     msg(m, t, r.network && !r.network.ok ? "warn" : "ok");
     if (r.network && r.network.ok && !r.network.unchanged) netApplied($("#restore-msg"), r.network);

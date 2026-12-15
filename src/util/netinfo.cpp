@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "util/fs.h"
 #include "util/text.h"
@@ -182,6 +183,44 @@ int listen_tcp(uint16_t port, int backlog) {
     ::close(fd);
     errno = e;
     return -1;
+}
+
+bool from_setup_ap(const sockaddr_storage& peer) {
+    // the network that counts as the access point's: its own, or the test's stand-in (read once)
+    static const std::pair<uint32_t, uint32_t> net = [] {
+        std::pair<uint32_t, uint32_t> n{SETUP_AP_NET, SETUP_AP_MASK};
+        if (const char* t = std::getenv("SL_TEST_SETUP_AP_NET"); t && *t) {   // NOLINT(concurrency-mt-unsafe): once
+            std::string s = t;
+            int bits = 32;
+            if (size_t sl = s.find('/'); sl != std::string::npos) {
+                bits = std::atoi(s.c_str() + sl + 1);   // NOLINT(cert-err34-c): a test's own value
+                s.resize(sl);
+            }
+            in_addr a{};
+            if (inet_pton(AF_INET, s.c_str(), &a) == 1 && bits >= 0 && bits <= 32) {
+                n.second = bits == 0 ? 0 : 0xffffffffu << (32 - bits);
+                n.first = ntohl(a.s_addr) & n.second;
+            }
+        }
+        return n;
+    }();
+    uint32_t v4 = 0;
+    if (peer.ss_family == AF_INET) {
+        v4 = ntohl(reinterpret_cast<const sockaddr_in*>(&peer)->sin_addr.s_addr);
+    } else if (peer.ss_family == AF_INET6) {
+        const auto* s6 = reinterpret_cast<const sockaddr_in6*>(&peer);
+        if (IN6_IS_ADDR_V4MAPPED(&s6->sin6_addr)) {
+            std::memcpy(&v4, s6->sin6_addr.s6_addr + 12, 4);
+            v4 = ntohl(v4);
+        } else {
+            // an IPv6 client on ap0's link (link-local, so its scope names the interface it came in on)
+            const unsigned ap = if_nametoindex(SETUP_AP_IFACE);
+            return ap != 0 && s6->sin6_scope_id == ap;
+        }
+    } else {
+        return false;
+    }
+    return (v4 & net.second) == net.first;
 }
 
 std::string peer_str(const sockaddr_storage& sa) {

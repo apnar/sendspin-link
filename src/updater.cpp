@@ -1,5 +1,6 @@
 // sendspin-link: updates through link-update (updater.h)
 #include "updater.h"
+#include "options.h"
 
 #include <unistd.h>
 
@@ -60,6 +61,8 @@ std::string Updater::status_json() const {
         .add("prev_version", r["prev_version"])
         .add("trial", !r["trial"].empty())
         .add("last", r["last"])
+        .add("root", static_cast<int>(sl::to_long(r["root"], 0)))
+        .add("root_needed", ROOT_NEEDED)
         .str();
 }
 
@@ -111,12 +114,25 @@ std::string Updater::stage_json(const std::string& file, bool* restart) const {
     return sl::Json().add("ok", true).add("version", r["version"]).str();
 }
 
-void Updater::confirm_if_due(int64_t running_ms, bool healthy) {
-    if (!enabled_ || confirmed_ || running_ms < 60000 || !healthy) return;
-    confirmed_ = true;
-    if (!sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) return;
-    LOGI("update", "%s has run for a minute: kept", version_.c_str());
-    sl::proc::run({LINK_UPDATE, "confirm", version_});
+bool Updater::confirm_if_due(int64_t running_ms, bool healthy) {
+    if (!enabled_ || confirmed_ || failed_ || running_ms < 60000) return false;
+    if (!sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) {
+        confirmed_ = true;   // (no trial: nothing to decide)
+        return false;
+    }
+    if (healthy) {
+        confirmed_ = true;
+        LOGI("update", "%s has run for a minute with its parts up: kept", version_.c_str());
+        sl::proc::run({LINK_UPDATE, "confirm", version_});
+        return false;
+    }
+    if (running_ms < FAIL_AFTER_MS) return false;
+    // runs, but does not work (its page, Home Assistant's API or the sound card never came up): not kept
+    failed_ = true;
+    LOGW("update", "%s is still not working after %lld minutes: going back to the previous version", version_.c_str(),
+         static_cast<long long>(FAIL_AFTER_MS / 60000));
+    sl::proc::run({LINK_UPDATE, "failed"});
+    return true;
 }
 
 void Updater::stopped() const {

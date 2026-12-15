@@ -266,16 +266,20 @@ int App::run() {
 
     next_host_check_ms_ = mono_ms() + 5000;
     if (!opt_.server.empty()) client_->connect_to(opt_.server);
-    if (cap_ && !cap_->start()) LOGI("capture", "not available, the source role reports no signal");
+    capture_up_ = cap_ && cap_->start();
+    if (cap_ && !capture_up_) LOGI("capture", "not available, the source role reports no signal");
     last_level_log_ms_ = mono_ms();
     while (!g_quit.load() && loop_once()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     stop();
+    sl::log::flush_deferred();
     if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.stop-reason", std::string(stop_reason_.load()) + "\n", 0644);
-    if (updater_) updater_->stopped();   // (an update on trial: this start ended in order, not in a crash)
+    // (an update on trial: this start ended in order, not in a crash; unless the trial itself failed)
+    if (updater_ && !trial_failed_) updater_->stopped();
     return 0;
 }
 
 bool App::loop_once() {
+    sl::log::flush_deferred();   // (the audio threads' lines: util/log.h)
     client_->loop();
     group_playing_now_.store(group_playing());
     if (int64_t at = restart_at_.load(); at && mono_ms() >= at) {
@@ -296,7 +300,13 @@ bool App::loop_once() {
         return false;
     }
     controls();
-    if (updater_) updater_->confirm_if_due(mono_ms() - started_ms_, !opt_.web_port || web_ != nullptr);
+    // the trial of an update: kept once its parts are up; one that never gets there ends, unreported as orderly, and
+    // the previous version comes back at the next start
+    if (updater_ && updater_->confirm_if_due(mono_ms() - started_ms_, parts_up())) {
+        trial_failed_ = true;
+        stop_reason_.store("the update on trial did not work");
+        return false;
+    }
     rotate_log();
     announce_cycle();
     persist_volume();
@@ -462,10 +472,11 @@ void App::controls() {
     }
     const int64_t now = mono_ms();
     int pressed = hw_.take_presses();
-    // (tests: /run/sendspin-link.press holds a number of presses in a row; only root can make it)
-    if (ON_LINK && sl::fs::exists("/run/sendspin-link.press")) {
-        pressed += static_cast<int>(std::clamp(sl::fs::read_long("/run/sendspin-link.press", 1), 1L, 5L));
-        unlink("/run/sendspin-link.press");
+    // (tests: /run/sendspin-link.press, on a PC build under test <state>/test-press, holds a number of presses in a
+    // row; only root can make the Link's)
+    if (const std::string pf = press_file(); !pf.empty() && sl::fs::exists(pf)) {
+        pressed += static_cast<int>(std::clamp(sl::fs::read_long(pf, 1), 1L, 5L));
+        unlink(pf.c_str());
     }
     for (int n = pressed; n > 0; n--) {
         // a phone that waits for the button (setting up a Link that lost its network) takes the press

@@ -269,10 +269,14 @@ check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 0)" "IPv6 on 
 # The setup access point: wpa_supplicant in AP mode on ap0 and dnsmasq; stopped again; a bad name refused; and
 # wlan0's wpa_supplicant is stopped by its own pattern, not every wpa_supplicant (the access point's survives a change)
 fresh
-mkdir -p "$R/sys/class/net/ap0"
+mkdir -p "$R/sys/class/net/ap0" "$R/proc/sys/net/ipv6/conf/ap0" "$R/proc/sys/net/ipv4/conf/ap0"
+echo 0 > "$R/proc/sys/net/ipv6/conf/ap0/disable_ipv6"; echo 0 > "$R/proc/sys/net/ipv4/conf/ap0/rp_filter"
 "$LN" ap start "Echo Link Setup a1b2c3" > "$R/out" 2>&1
-check "$(grep -q 'ip addr add 192.168.73.1/24 dev ap0' "$R/calls" && grep -q 'wpa_supplicant -B -i ap0' "$R/calls" &&
-    grep -q 'dnsmasq .*--interface=ap0' "$R/calls" && grep -q 'address=/#/192.168.73.1' "$R/calls"; echo $?)" "ap start: AP mode on ap0, DHCP and DNS"
+check "$(grep -q 'ip addr add 10.94.173.1/28 dev ap0' "$R/calls" && grep -q 'wpa_supplicant -B -i ap0' "$R/calls" &&
+    grep -q 'dnsmasq .*--interface=ap0' "$R/calls" && grep -q 'address=/#/10.94.173.1' "$R/calls" &&
+    grep -q 'dhcp-range=10.94.173.2,10.94.173.14,255.255.255.240' "$R/calls"; echo $?)" "ap start: AP mode on ap0, 10.94.173.0/28, DHCP and DNS"
+check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/ap0/disable_ipv6")$(cat "$R/proc/sys/net/ipv4/conf/ap0/rp_filter")" 11)" \
+    "ap start: no IPv6 on ap0, strict reverse-path check"
 check "$(grep -q 'ssid="Echo Link Setup a1b2c3"' "$R/run/wpa_ap.conf" && grep -q 'mode=2' "$R/run/wpa_ap.conf" &&
     grep -q 'ap_scan=2' "$R/run/wpa_ap.conf"; echo $?)" "ap start: the network open, named, started without a scan"
 "$LN" ap stop > /dev/null 2>&1
@@ -283,6 +287,14 @@ check "$(is $rc 2)" "ap start: a name with a quote refused"
 fresh
 "$LN" up > /dev/null 2>&1
 check "$(grep -q "pkill -f wpa_supplicant .\*-i wlan0 " "$R/calls" && ! grep -q 'pkill -x wpa_supplicant' "$R/calls"; echo $?)" "up: only wlan0's wpa_supplicant stopped"
+
+# /run/link-net.log trimmed by the watcher past its limit, to its last 64 kB
+fresh
+head -c 300000 /dev/zero | tr '\0' 'x' > "$R/run/link-net.log"
+LINK_NET_TICK=0.2 LINK_NET_TRIM_TICKS=1 "$LN" watch > /dev/null 2>&1 &
+W=$!
+sleep 1.5; kill $W 2> /dev/null; wait $W 2> /dev/null
+check "$(is "$(wc -c < "$R/run/link-net.log" | tr -d ' ')" 65536)" "watch: link-net.log cut to its last 64 kB past 256 kB"
 
 # The default host name: echo-link- and the MAC's last three bytes
 fresh

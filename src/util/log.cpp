@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <ctime>
 #include <system_error>
+#include <mutex>
 #include <thread>
 
 namespace sl::log {
@@ -119,11 +120,10 @@ void set_level(Level l) { g_level.store(l); }
 bool enabled(Level l) { return l <= g_level.load(); }
 
 namespace {
-void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
+// One line out: its time (real, else since boot), the level, the part, the text
+void emit(Level l, const char* tag, timespec ts, timespec mono, const char* msg) {
     char line[1024];
     size_t n = 0;
-    timespec ts{};
-    clock_gettime(CLOCK_REALTIME, &ts);
     tm t{};
     // a wall clock before 2025 is the one the Link starts with, not the time: seconds since boot instead
     bool local;
@@ -135,16 +135,14 @@ void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
         n = strftime(line, sizeof line, "%m-%d %H:%M:%S", &t);
         n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, ".%03ld ", ts.tv_nsec / 1000000));
     } else {
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        n = static_cast<size_t>(std::snprintf(line, sizeof line, "+%lld.%03ld ", static_cast<long long>(ts.tv_sec),
-                                              ts.tv_nsec / 1000000));
+        n = static_cast<size_t>(std::snprintf(line, sizeof line, "+%lld.%03ld ", static_cast<long long>(mono.tv_sec),
+                                              mono.tv_nsec / 1000000));
     }
     static const char L[] = "EWID";
     const size_t level_at = n;   // where the level starts: the remote copy begins there (the server stamps the time)
     n += static_cast<size_t>(std::snprintf(line + n, sizeof line - n, "%c %s: ", L[l & 3], tag));
     if (n > sizeof line - 1) n = sizeof line - 1;   // (a prefix that filled the line: room for the end)
-    // (clang-tidy 18's analyzer takes a va_list parameter for uninitialized; write() starts it.  Not so from 21 on)
-    const int m = std::vsnprintf(line + n, sizeof line - n, fmt, ap);   // NOLINT(clang-analyzer-valist.Uninitialized)
+    const int m = std::snprintf(line + n, sizeof line - n, "%s", msg);
     if (m > 0) n += static_cast<size_t>(m);
     if (n > sizeof line - 2) n = sizeof line - 2;   // cut long lines, keep the newline
     line[n++] = '\n';
@@ -161,14 +159,80 @@ void vwrite(Level l, const char* tag, const char* fmt, va_list ap) {
     }
 }
 
+// The deferred lines of real-time threads: a fixed ring, taken under a lock held only to copy
+struct Deferred {
+    Level l;
+    const char* tag;   // (a string literal at every call)
+    timespec real, mono;
+    char text[240];
+};
+constexpr size_t DEFER_N = 32;
+std::mutex g_defer_mu;
+Deferred g_defer[DEFER_N];
+size_t g_defer_head = 0, g_defer_count = 0;
+unsigned g_defer_dropped = 0;
+std::atomic<bool> g_defer_any{false};
+thread_local bool t_deferred = false;
+
 }  // namespace
+
+void defer_this_thread() { t_deferred = true; }
+
+void flush_deferred() {
+    if (!g_defer_any.load(std::memory_order_relaxed)) return;
+    Deferred out[DEFER_N];
+    size_t n;
+    unsigned dropped;
+    {
+        std::lock_guard<std::mutex> g(g_defer_mu);
+        n = g_defer_count;
+        for (size_t i = 0; i < n; i++) out[i] = g_defer[(g_defer_head + i) % DEFER_N];
+        g_defer_head = (g_defer_head + n) % DEFER_N;
+        g_defer_count = 0;
+        dropped = g_defer_dropped;
+        g_defer_dropped = 0;
+        g_defer_any.store(false);
+    }
+    for (size_t i = 0; i < n; i++) emit(out[i].l, out[i].tag, out[i].real, out[i].mono, out[i].text);
+    if (dropped) {
+        timespec r{}, m{};
+        clock_gettime(CLOCK_REALTIME, &r);
+        clock_gettime(CLOCK_MONOTONIC, &m);
+        char t[96];
+        std::snprintf(t, sizeof t, "%u lines of the audio threads dropped (too many at once)", dropped);
+        emit(WARN, "log", r, m, t);
+    }
+}
 
 void write(Level l, const char* tag, const char* fmt, ...) {
     if (!enabled(l)) return;
+    timespec real{}, mono{};
+    clock_gettime(CLOCK_REALTIME, &real);
+    clock_gettime(CLOCK_MONOTONIC, &mono);
     va_list ap;
     va_start(ap, fmt);
-    vwrite(l, tag, fmt, ap);
+    if (t_deferred) {
+        std::lock_guard<std::mutex> g(g_defer_mu);
+        if (g_defer_count < DEFER_N) {
+            Deferred& d = g_defer[(g_defer_head + g_defer_count) % DEFER_N];
+            d.l = l;
+            d.tag = tag;
+            d.real = real;
+            d.mono = mono;
+            std::vsnprintf(d.text, sizeof d.text, fmt, ap);   // NOLINT(clang-analyzer-valist.Uninitialized)
+            g_defer_count++;
+        } else {
+            g_defer_dropped++;
+        }
+        g_defer_any.store(true);
+        va_end(ap);
+        return;
+    }
+    char msg[1024];
+    std::vsnprintf(msg, sizeof msg, fmt, ap);   // NOLINT(clang-analyzer-valist.Uninitialized)
     va_end(ap);
+    flush_deferred();   // (the audio threads' lines first: they came before this one)
+    emit(l, tag, real, mono, msg);
 }
 
 std::mutex& zone_mutex() {

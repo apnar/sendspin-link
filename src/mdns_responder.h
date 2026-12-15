@@ -7,7 +7,7 @@
 // or unicast to the asker for a QU question or one from another port than 5353), announces at start, whenever the
 // address changes and when a TXT record changes, says goodbye (TTL 0) at the end.  No probing: the names are the
 // owner's to keep unique (the host name's default carries the MAC's last three bytes); another device's answer that
-// claims one of them is noted (conflict()), for the page.  One thread; IPv4 only.
+// claims one of them is noted (conflict()), for the page.  One thread; IPv4 transport (AAAA records answered).
 #pragma once
 
 #include "util/waker.h"

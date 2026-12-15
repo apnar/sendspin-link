@@ -121,12 +121,16 @@ Everything except the name and line-in on/off applies at once, without interrupt
 
 `link-update` (in the Linux root) does the work; the page only asks it. A new player binary, downloaded from a
 release (its sha256 from the same release must match; HTTPS with the certificate checked) or uploaded, is first
-checked: an ELF for 32-bit ARM, under 32 MB, that runs here and prints its version (`sendspin-link -V`). It is
+checked: an ELF for 32-bit ARM, under 32 MB, that runs here and prints its version (`sendspin-link -V`), and that
+needs no newer Linux root than this Link's (the `needs-root=` line of `-V` against `/etc/sendspin-link/root`: a
+player that calls a script the root does not have yet is refused, and the page shows both levels). It is
 staged in `/data/sendspin-linux/update/`, and the player restarts. At the start, `sendspin-link-run` has
 `link-update boot` put it in place, keeping the one it replaces as `sendspin-link.prev`, and the new one runs on
-trial: once it has run for a minute with its settings page up, it is kept. If it crashes three times within its
-first minute, the fourth start puts the previous binary back by itself; an orderly stop (a restart for new settings,
-a reboot) is not counted. *Go back* stages the previous binary again (the two swap). The update folder's `log` has
+trial: once it has run for a minute with its parts up (this page, Home Assistant's API, and the sound card: the
+line-in's capture opened), it is kept. If it crashes three times within its first minute, the fourth start puts the
+previous binary back by itself; an orderly stop (a restart for new settings, a reboot) is not counted. One that runs
+but whose parts are still not up after 5 minutes reports itself failed (`link-update failed`) and ends: the next start
+puts the previous binary back. *Go back* stages the previous binary again (the two swap). The update folder's `log` has
 what happened.
 
 A power cut at any point leaves the player whole: every binary is put in place by a copy checked against its sha256
@@ -137,7 +141,8 @@ second update during a trial still falls back to the last version that was kept,
 
 Releases are checked against the sha256 published with them, which catches a damaged download; their authenticity
 rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package
-list). Signed releases are on the roadmap.
+list). Signed releases are on the roadmap. The check needs the Link's clock (HTTPS certificates have dates; the
+Link has no clock of its own): before Home Assistant or the time servers have set it, the check says so.
 
 This covers the player only: the kernel (`swdl`) and the Alpine root are updated by hand
 ([install.md](install.md#updating)).
@@ -152,7 +157,8 @@ the device's identity (the Sendspin pairing, Home Assistant's key), so restoring
 it a twin. For the same reason a backup from another unit (or one whose header names none) restores everything but
 the player name, the host name and the address, which stay this Link's own (the answer says so).
 
-*Restore* applies `[settings]` as if saved on the page: checked as a whole, nothing changed if any value is refused;
+*Restore* applies `[settings]` as if saved on the page (a page password in the file is taken only when the page
+has one already: a first password is given on the page, with the action button): checked as a whole, nothing changed if any value is refused;
 settings this version does not know (a newer version's backup) are left out and named. `[network]` only when asked
 (*also the network settings*), as a network change on trial like the network form's. Without a Wi-Fi password in the
 backup, the Link keeps the key it has when the backup names the same network, and otherwise leaves the Wi-Fi as it is.
@@ -304,7 +310,7 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **With a password set**, every request needs HTTP Basic authentication (any user name). Five different wrong passwords within 5 minutes from one address lock the page for that address for a minute (429); a request with none at all (a browser asking) does not count, and the same wrong one again (a tab still on an old password) counts once. Another address is not locked out. The password is never
   sent back by the page's API; it is stored in `settings.conf` (0600, root only).
 - **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
-  forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client
+  giving the page its first password (it then vouches for everything below), forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client
   gets the Music Assistant pairing token, as with any unkeyed ESPHome device), installing an update or an uploaded
   binary (it runs as root), going back to the previous version, and the factory reset. While it waits the button
   blinks purple and the page says what the press will do; the action then runs and the page shows its answer.
@@ -313,12 +319,20 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
   binary waits under a name of its own, so another upload cannot take its place. With a password set, the password
   vouches for the request and they run at once. The page shows a banner while it has no password (it can be hidden in
   that browser). Settings, network changes and a restore stay open to anyone on the LAN until a password is set (a
-  restore changes no more than the settings and network forms can): set one if the LAN is not yours alone. On the
-  setup access point (an open network) only the setup is served, whatever the password ([setup-from-a-phone.md](setup-from-a-phone.md)).
+  restore changes no more than the settings and network forms can, and never sets the first password): set one if
+  the LAN is not yours alone.
+- **The setup access point** (an open network) serves only the setup, password or not: the page, its status, the
+  scan and the join (and the settings, read-only, while there is no password); everything else answers 403, and
+  nothing there asks for the page's password (it would cross an open network in clear). A client counts as on the
+  access point by its own address (10.94.173.0/28, or an IPv6 address of `ap0`), whichever of the Link's addresses it
+  opens: a phone there that opens the USB gadget's address, or a static one left on an unplugged cable, is held to
+  the same rules. Home Assistant's API refuses such clients altogether ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **The backup** is fetched by the page with the header above, so another site cannot have a browser download it.
 - The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
-  headers, 16 kB of body). A Wi-Fi scan or test holds it for their length (up to 90 s and 120 s), a release check up to 40 s, a
-  download up to 3 minutes, an upload up to 2 minutes.
+  headers, 16 kB of body). The slow requests, a Wi-Fi scan or test (up to 90 s and 120 s) and a release check (up to
+  40 s), run on threads of their own, two at most (a third gets 503), so the page stays served meanwhile; a stop
+  ends them at once (their scripts killed). A download (up to 3 minutes) runs in the background like a confirmed
+  action; an upload holds the server for up to 2 minutes.
 
 ## API
 

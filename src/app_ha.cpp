@@ -34,7 +34,7 @@ void App::start_api() {
     // (built once: the list does not change while the player runs, and publishing a state looks it up)
     auto list = std::make_shared<const std::vector<EsphomeApi::Entity>>(
         ha_entities(ON_LINK, ON_LINK && net_.enabled(), ON_LINK && !std::isnan(soc_temp())));
-    ah.entities = [list] { return *list; };
+    ah.entities = [list] { return list; };
     ah.state = [this](uint32_t key) { return ha_state(key); };
     ah.command = [this](uint32_t key, const EsphomeApi::State& v) { ha_command(key, v); };
     ah.sendspin_client_id = [this] { return client_id_; };

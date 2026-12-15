@@ -1,0 +1,10 @@
+# sendspin-link backup: v1, Echo Link, 2026-12-15; unit echo-link-a1b2c3
+[settings]
+input=auto
+knob_step=2
+web_password=x
+[network]
+HOSTNAME=echo-link
+CONNECTION=auto
+WIFI_SSID=686f6d65
+WIFI_PSK=

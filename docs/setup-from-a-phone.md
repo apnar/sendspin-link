@@ -111,23 +111,27 @@ digits*" (the end of its Ethernet MAC, so two Links nearby differ), on channel 6
 would: 20 s without a network for a new Link, 10 minutes for one that was set up (an outage is usually short). The
 ring and the button show the same slow blue breath.
 
-- **Join it** from a phone or a laptop. Its DNS answers every name with the Link's address there (192.168.73.1), and
+- **Join it** from a phone or a laptop. Its DNS answers every name with the Link's address there (10.94.173.1), and
   the Link's page sends any other site's request to its own page, so a phone opens it by itself as a captive portal
-  ("Sign in to the network"); else open `http://192.168.73.1/`.
+  ("Sign in to the network"); else open `http://10.94.173.1/`.
 - **The page** shows *Set up Wi-Fi* at the top: pick your network (*Scan*), give its password, *Join*. The Link tests
   the network, switches to it and confirms it once it has an address (the same steps as the Bluetooth setup), then
   shows its new address. On a set-up Link it waits for the action button first (the purple blink), with a page
   password or without: the access point is open to anyone in range. A press stays good for 10 minutes of tries, so
   a mistyped password needs no second one.
 - **Only the setup** is open there: the page, its status, the scan and the join (and the settings, read only,
-  while the page has no password). Everything else answers 403 on the access point, or asks for the page's password
-  where it has one; Home Assistant's API refuses connections there, and the Link announces nothing on it. What
+  while the page has no password). Everything else answers 403 on the access point, with a page password or
+  without (nothing there asks for it: it would cross an open network in clear); Home Assistant's API refuses
+  connections from it, and the Link announces nothing on it. A phone counts as on the access point by its own
+  address (10.94.173.0/28), whichever of the Link's addresses it opens: the USB gadget's 10.217.46.2, say, gets it
+  nothing more. The access point carries IPv4 only (IPv6 off on `ap0`), and a packet on it that claims an address of
+  another network is dropped (a strict reverse-path check). What
   stays reachable: the Sendspin player port (someone in range could play sound on a Link that is offline) and SSH
   (keys only).
 - **The password travels unencrypted**: the access point is an open network, and the page is plain HTTP. As with the
   Bluetooth setup, use it where nobody you don't trust is in range, or set the Link up over Ethernet.
 - **It goes away** a minute after the Link has a network again (Ethernet or Wi-Fi), at once when that network uses
-  the access point's own 192.168.73.0/24, or when the setting *Setup Wi-Fi network* (settings page, *Setup from a
+  the access point's own 10.94.173.0/28, or when the setting *Setup Wi-Fi network* (settings page, *Setup from a
   phone*) is off. The player checks that it really runs: one that failed to start (no Wi-Fi firmware, say) is tried
   again 5 minutes later, and one running without being wanted is stopped.
 

@@ -183,7 +183,8 @@ void AlsaOutput::run() {
                 if (std::fabs(dg - dt) < 1e-7) dg = dt;   // arrived: silence is exact zeros, unity bit-exact again
                 for (int c = 0; c < 2; c++) {
                     // TPDF dither, 1 LSB; digital silence stays exact zeros (receivers mute on it)
-                    const double v = s[c] == 0 ? 0.0 : s[c] * dg + (dg > 0 ? noise() - noise() : 0.0);
+                    // (noise() - noise(): two independent draws, the triangular distribution, not zero)
+                    const double v = s[c] == 0 ? 0.0 : s[c] * dg + (dg > 0 ? noise() - noise() : 0.0);   // NOLINT(misc-redundant-expression)
                     o[2 + c] = static_cast<int32_t>(std::clamp(std::lround(v), -8388608L, 8388607L));
                 }
             }

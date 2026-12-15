@@ -284,16 +284,14 @@ void EsphomeApi::accept_run() {
     while (run_.load()) {
         pollfd p[2] = {{listen_fd_, POLLIN, 0}, {wake_.fd(), POLLIN, 0}};
         if (poll(p, 2, wake_.timeout_ms()) <= 0 || !(p[0].revents & POLLIN)) continue;
-        int fd = ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
-        if (fd >= 0) {
-            // not over the setup access point (an open network: a Link without a key would be adopted by anyone in
-            // range); Home Assistant reaches the Link on its own network
-            sockaddr_storage la{};
-            socklen_t ll = sizeof la;
-            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&la), &ll) == 0 && sl::net::peer_str(la) == "192.168.73.1") {
-                ::close(fd);
-                continue;
-            }
+        sockaddr_storage pa{};
+        socklen_t pl = sizeof pa;
+        int fd = ::accept4(listen_fd_, reinterpret_cast<sockaddr*>(&pa), &pl, SOCK_CLOEXEC);
+        // not from the setup access point (an open network: a Link without a key would be adopted by anyone in
+        // range), whichever of the Link's addresses it dialled; Home Assistant reaches the Link on its own network
+        if (fd >= 0 && sl::net::from_setup_ap(pa)) {
+            ::close(fd);
+            continue;
         }
         if (fd < 0) continue;
         int one = 1;
@@ -470,8 +468,8 @@ std::string EsphomeApi::state_msg(const Entity& e, const State& s, unsigned* typ
 }
 
 void EsphomeApi::publish(uint32_t key) {
-    std::vector<Entity> list = h_.entities();
-    for (auto& e : list) {
+    const auto list = h_.entities();
+    for (const auto& e : *list) {
         if (e.key != key) continue;
         unsigned type = 0;
         std::string m = state_msg(e, h_.state(key), &type);
@@ -492,9 +490,9 @@ void EsphomeApi::ask_time_all() {
 }
 
 void EsphomeApi::publish_all() {
-    std::vector<Entity> list = h_.entities();
+    const auto list = h_.entities();
     std::vector<std::pair<unsigned, std::string>> msgs;
-    for (auto& e : list) {
+    for (const auto& e : *list) {
         unsigned type = 0;
         std::string m = state_msg(e, h_.state(e.key), &type);
         if (type) msgs.push_back({type, m});
@@ -609,7 +607,8 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
         }
         case LIST_ENTITIES_REQ: {
             std::vector<std::pair<unsigned, std::string>> msgs;
-            for (auto& e : h_.entities()) {
+            const auto table = h_.entities();   // (held: the loop must not outlive the table)
+            for (const auto& e : *table) {
                 Pb b;
                 b.str(1, e.object_id);
                 b.fixed32(2, e.key);
@@ -659,7 +658,8 @@ bool EsphomeApi::handle(Client& c, unsigned type, const uint8_t* p, size_t len) 
         case SUBSCRIBE_STATES: {
             { std::lock_guard<std::mutex> l(mu_); c.states = true; }
             std::vector<std::pair<unsigned, std::string>> msgs;
-            for (auto& e : h_.entities()) {
+            const auto table = h_.entities();   // (held: the loop must not outlive the table)
+            for (const auto& e : *table) {
                 unsigned t = 0;
                 std::string m = state_msg(e, h_.state(e.key), &t);
                 if (t) msgs.push_back({t, m});

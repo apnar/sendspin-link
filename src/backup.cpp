@@ -1,6 +1,7 @@
 // sendspin-link: settings backup and restore (backup.h)
 #include "backup.h"
 
+#include <algorithm>
 #include <sstream>
 #include <vector>
 
@@ -50,6 +51,15 @@ bool backup_parse(const std::string& text, std::map<std::string, std::string>* s
     while (std::getline(in, raw)) {
         no++;
         std::string l = sl::trim(raw);
+        // a backup is plain text, one KEY=value a line: a control character (a lone carriage return, say) is not
+        // ours, and is refused rather than passed on into a value
+        if (std::any_of(l.begin(), l.end(), [](char c) {
+                const auto u = static_cast<unsigned char>(c);
+                return (u < 0x20 && u != '\t') || u == 0x7f;
+            })) {
+            if (err) *err = "line " + std::to_string(no) + ": a control character";
+            return false;
+        }
         if (no == 1 && l.rfind("# sendspin-link backup", 0) == 0) {
             header = true;
             if (size_t u = l.rfind("; unit "); unit && u != std::string::npos) *unit = sl::trim(l.substr(u + 7));

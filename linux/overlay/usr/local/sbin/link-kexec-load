@@ -53,6 +53,13 @@ for t in $(cat /proc/cmdline); do
 done
 set +f
 echo "${keep# } $new" > $W/cmdline
-$KEXEC -c -l $W/Image --initrd=$W/initramfs.cpio.gz --command-line="$(cat $W/cmdline)" 2>&1 \
+# kexec_file_load (-s) first: the kernel loads the image and gives the new one a fresh KASLR seed in its device tree
+# (lk gives none, so a cold boot runs unrandomized; kexec_load, -c, only refreshes a seed that is already there).
+# kexec_load as the fallback
+$KEXEC -s -l $W/Image --initrd=$W/initramfs.cpio.gz --command-line="$(cat $W/cmdline)" 2>&1 \
     | grep -v -e kcore -e page_offset
+if [ "$(cat /sys/kernel/kexec_loaded)" != 1 ]; then
+    $KEXEC -c -l $W/Image --initrd=$W/initramfs.cpio.gz --command-line="$(cat $W/cmdline)" 2>&1 \
+        | grep -v -e kcore -e page_offset
+fi
 [ "$(cat /sys/kernel/kexec_loaded)" = 1 ]

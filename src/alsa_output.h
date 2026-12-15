@@ -2,7 +2,8 @@
 //
 // Card 0 PCM 0 ("Playback", the HDMI memory interface into the TDM output): 6 channels on three data lines, into
 // the CS42526's three stereo DACs (the second line also into the CS8406, the S/PDIF outputs):
-//   - at the stream's own rate (44.1 or 48 kHz: the card runs the codecs in single-speed mode), never resampled;
+//   - at the stream's own rate (44.1 or 48 kHz in the codecs' single-speed mode, 88.2 or 96 kHz in double speed:
+//     kernel patch 2002), never resampled;
 //     16 or 24 bits in, S24_LE out: AOUT1 (RCA) the pair, through the crossover's optional high-pass; AOUT2
 //     (headphones, S/PDIF) the pair as it is; AOUT3 left (the sub out) the crossover's sub, AOUT3 right nothing
 //     (no jack) -- crossover.h;

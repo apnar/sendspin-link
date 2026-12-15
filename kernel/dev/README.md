@@ -5,7 +5,7 @@ Used while porting the kernel to the Echo Link; nothing in the boot image or the
 | | |
 |---|---|
 | `kexec-into.sh [--dtb]` | starts a freshly built kernel on a running Link through kexec: no bootloader, no button (`LINK=root@<address>`, `SSH_KEY=...`) |
-| `watch-mainline.sh [DIR]` | on the tether host: captures the USB gadget's console and gives its network 192.168.7.1/24 (logs in `kernel/logs/`) |
+| `watch-mainline.sh [DIR]` | on the tether host: captures the USB gadget's console and gives its network 10.217.46.1/30 (logs in `kernel/logs/`) |
 | `tools/` | register, I2C and switch tools (each says its use in its first line). Build static for aarch64, e.g. `aarch64-linux-gnu-gcc -static -O2 -o memr memr.c` |
 
 `memr`, `memw`, `afereg`, `afepoke` and `pinmodes` read and write registers through `/dev/mem`, which the

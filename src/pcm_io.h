@@ -46,5 +46,6 @@ std::unique_ptr<PcmIo> kernel_pcm(std::string path, std::string tag);
 // the kernel's codec drivers say whether 88.2/96 kHz playback is there
 uint32_t pcm_max_rate(const std::string& path);
 
-// Audio threads: SCHED_FIFO at prio (logged once per thread on failure, e.g. on a PC without the right)
+// Audio threads: SCHED_FIFO at prio (logged once per thread on failure, e.g. on a PC without the right), and their
+// log lines deferred (written by the main loop, never waited on here)
 void set_realtime(const char* tag, int prio);

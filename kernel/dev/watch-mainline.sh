@@ -1,7 +1,7 @@
 #!/bin/bash
 # On the tether host: watch for the Echo Link's mainline kernel and capture what it says.
 #  - the USB gadget (Linux Foundation CDC composite, 0525:a4aa): its ACM port (the kernel console, console=ttyGS0)
-#    into $OUT/console.log, its ECM interface gets 192.168.7.1/24 (the Link is .2)
+#    into $OUT/console.log, its ECM interface gets 10.217.46.1/30 (the Link is .2)
 #  - the Link's address (LINK_IP, if given): pings into $OUT/events.log
 # Runs until stopped.  Nothing on the Link is touched.
 OUT=${1:-$(dirname "$0")/../logs/$(date +%Y%m%d-%H%M%S)}
@@ -18,8 +18,8 @@ while :; do
             [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = cdc_ether ] || continue
             i=${n##*/}
             [ "$(cat "$n/device/../idVendor" 2>/dev/null)" = 0525 ] || continue
-            if ! ip -4 addr show dev "$i" | grep -q 192.168.7.1; then
-                ip addr add 192.168.7.1/24 dev "$i" 2>/dev/null; ip link set "$i" up; ev "usb net: $i = 192.168.7.1"
+            if ! ip -4 addr show dev "$i" | grep -q 10.217.46.1; then
+                ip addr add 10.217.46.1/30 dev "$i" 2>/dev/null; ip link set "$i" up; ev "usb net: $i = 10.217.46.1"
             fi
         done
         # the ACM port: the ttyACM whose USB device is 0525:a4aa (by-id names it after the kernel version)

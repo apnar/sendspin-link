@@ -134,8 +134,11 @@ the keyed connection, and falls back to NTP when Home Assistant has been away fo
 - **Music Assistant after an unpair.** If you unpair the Link in Music Assistant, Music Assistant does not dial it again
   by itself (it blocks redialling a client after an `unpaired` goodbye, in memory), so the automatic pairing does not
   happen until Music Assistant restarts. A new Link, or one Music Assistant never unpaired, pairs at once.
-- **Two Links.** The node names differ (the MAC), but both default to the host name `echo-link`; give each its own on
-  the settings page so `<host>.local` stays unique.
+- **Two Links.** The node names and the default host names both end in the MAC's last three bytes
+  (`echo-link-xxxxxx`), so two Links need no renaming; a name set alike by hand shows as a conflict on the page.
+- **Not from the setup access point.** The API refuses connections from a client on the Link's setup Wi-Fi network
+  (an open network: a Link without a key would be adopted by anyone in range), whichever of the Link's addresses it
+  dials; Home Assistant reaches the Link on its own network.
 - The daemon's `-e PORT` moves the API (default 6053), `-e 0` turns it off.
 
 ## Testing

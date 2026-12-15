@@ -67,7 +67,8 @@ public:
     };
     struct Handlers {
         std::function<Device()> device;
-        std::function<std::vector<Entity>()> entities;
+        // the entity table, shared (made once by the caller: publishing a state looks it up, so it is never copied)
+        std::function<std::shared_ptr<const std::vector<Entity>>()> entities;
         std::function<State(uint32_t key)> state;
         std::function<void(uint32_t key, const State& value)> command;
         std::function<std::string()> sendspin_client_id;    // empty: no Sendspin pairing offered

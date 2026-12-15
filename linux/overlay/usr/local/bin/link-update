@@ -2,8 +2,9 @@
 # link-update: updates of the player itself (the sendspin-link binary; the kernel and the Alpine root are updated by
 # hand, docs/install.md).  A new binary is staged as update/sendspin-link.new; `boot` (sendspin-link-run, before
 # each start of the player) puts it in place, keeps the one it replaces as update/sendspin-link.prev, and starts a
-# trial: the player confirms it once it has run for a minute (`confirm`).  Three starts after a crash (not after an
-# orderly stop: `stopped`) and the previous binary comes back by itself.
+# trial: the player confirms it once it has run for a minute with its parts up (`confirm`).  Three starts after a
+# crash (not after an orderly stop: `stopped`), or one start that never got its parts up in 5 minutes (`failed`),
+# and the previous binary comes back by itself.
 #
 # Power cuts: every file is put in place by a copy, checked against its sha256 (kept beside it), flushed to disk and
 # renamed, so a cut leaves either the old file or the whole new one; a staged or kept file that does not match its
@@ -13,11 +14,16 @@
 #   link-update boot                sendspin-link-run, at each start
 #   link-update confirm VERSION     the player, a minute after its start, while a trial runs
 #   link-update stopped             the player, after an orderly stop while a trial runs (that start is not counted)
+#   link-update failed              the player, when its parts are still not up after 5 minutes of a trial: the
+#                                   previous binary is put back at the next start
 #   link-update check               the latest release on GitHub: tag=, url=, sum= lines
 #   link-update fetch URL SUM_URL   download a release's binary and its .sha256, check, stage
 #   link-update stage FILE          an uploaded binary: check, stage (the file is moved; a path, or a name here)
 #   link-update rollback            stage the previous binary again (when its copy is whole)
-#   link-update status              prev=, prev_version=, trial=, last= lines
+#   link-update status              prev=, prev_version=, trial=, last=, root= lines
+#
+# A new binary must run here (`-V`) and need no newer Linux root than this one (its `needs-root=` against
+# /etc/sendspin-link/root): a player that relies on a script the root does not have yet is not staged.
 #
 # Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
 # happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_UPDATE_MACHINE (the ELF machine a
@@ -78,8 +84,21 @@ check_bin() {
     m=$(od -An -tu2 -j18 -N2 "$1" | tr -d ' \n')
     [ "$m" = "$MACHINE" ] || fail "built for another processor (ELF machine $m)"
     chmod 755 "$1"
-    V=$(timeout 10 "$1" -V 2> /dev/null | head -n 1) || V=""
+    out=$(timeout 10 "$1" -V 2> /dev/null) || out=""
+    V=$(printf '%s\n' "$out" | head -n 1)
     [ -n "$V" ] || fail "does not run here"
+    # the Linux root it needs (an older player says nothing: 0) against this root's (/etc/sendspin-link/root)
+    need=$(printf '%s\n' "$out" | sed -n 's/^needs-root=\([0-9][0-9]*\)$/\1/p' | head -n 1)
+    have=$(root_level)
+    [ "${need:-0}" -le "$have" ] ||
+        fail "$V needs a newer Linux root (level ${need}; this Link's is ${have}): update the root first (docs/install.md)"
+}
+
+# This root's level (/etc/sendspin-link/root; none: 0, a root older than the file)
+root_level() {
+    l=$(cat "$R/etc/sendspin-link/root" 2> /dev/null)
+    case "$l" in '' | *[!0-9]*) l=0 ;; esac
+    echo "$l"
 }
 
 cmd_stage() {
@@ -141,8 +160,8 @@ cmd_boot() {
     if put "$U/sendspin-link.prev" "$(cat "$U/sendspin-link.prev.sha256")"; then
         rm -f "$U/trial"
         sync
-        log "rolled back to $prev: the new player stopped $TRIES times within its first minute"
-        last "rolled back to $prev: the new version stopped $TRIES times within its first minute"
+        log "rolled back to $prev: the new player stopped $TRIES times within its first minute, or never got its parts up"
+        last "rolled back to $prev: the new version did not work (it kept stopping, or never came up)"
     else
         echo "$n" > "$U/trial"
         log "could not roll back to $prev"
@@ -181,6 +200,14 @@ cmd_confirm() {
     last "updated to $1"
 }
 
+cmd_failed() {
+    [ -f "$U/trial" ] || return 0
+    rm -f "$U/stopped"
+    echo $((TRIES - 1)) > "$U/trial"   # (the next start is the last try: boot rolls back)
+    sync
+    log "the new player did not get its parts up within 5 minutes"
+}
+
 cmd_stopped() {
     [ -f "$U/trial" ] || return 0
     : > "$U/stopped"
@@ -188,6 +215,10 @@ cmd_stopped() {
 }
 
 cmd_check() {
+    # HTTPS needs the time: before NTP or Home Assistant has set it (the Link has no clock of its own) every
+    # certificate looks not yet valid.  A clock earlier than this script's own file (the root's build) is not set
+    [ "$(date +%s)" -ge "$(stat -c %Y "$0" 2> /dev/null || echo 0)" ] ||
+        fail "the Link's clock is not set yet (it comes from Home Assistant or the time servers): try again in a minute"
     j=$(wget -q -T 20 -O - --header "Accept: application/vnd.github+json" "$API/repos/$REPO/releases/latest") ||
         fail "GitHub could not be reached, or the project has no release yet"
     # one JSON member a line is enough for the three values (GitHub's strings carry no commas here)
@@ -243,6 +274,7 @@ cmd_status() {
     if whole "$U/sendspin-link.prev"; then echo "prev=1"; else echo "prev=0"; fi
     echo "prev_version=$(cat "$U/sendspin-link.prev.version" 2> /dev/null)"
     echo "trial=$(cat "$U/trial" 2> /dev/null)"
+    echo "root=$(root_level)"
     echo "last=$(cat "$U/last" 2> /dev/null)"
 }
 
@@ -250,10 +282,11 @@ case "${1:-}" in
     boot) cmd_boot ;;
     confirm) cmd_confirm "${2:-?}" ;;
     stopped) cmd_stopped ;;
+    failed) cmd_failed ;;
     check) cmd_check ;;
     fetch) [ $# = 3 ] || fail "fetch URL SUM_URL"; cmd_fetch "$2" "$3" ;;
     stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;
     rollback) cmd_rollback ;;
     status) cmd_status ;;
-    *) echo "usage: link-update boot|confirm VERSION|stopped|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
+    *) echo "usage: link-update boot|confirm VERSION|stopped|failed|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
 esac

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 #include "app.h"
@@ -45,15 +46,28 @@ void App::start_web() {
         return sl::fs::exists(log) ? sl::fs::read_tail(log, 65536) : "(no log at " + log + ")\n";
     };
     wh.save_settings = [this](const std::map<std::string, std::string>& form) {
-        bool restart = false;
-        std::string err;
-        {
+        auto save = [this, form] {
+            bool restart = false;
+            std::string err;
+            {
+                std::lock_guard<std::mutex> l(cfg_mu_);
+                err = change_settings(form, &restart);
+            }
+            if (!err.empty()) return sl::json_fail(err);
+            if (api_) api_->publish_all();     // Home Assistant follows the page (outside cfg_mu_: its states take it)
+            return sl::Json().add("ok", true).add("restart", restart).str();
+        };
+        // The first password waits for the button: once set it vouches for everything the button guards (updates, a
+        // factory reset, forgetting Home Assistant's key, the backup's secrets), so whoever sets it must be at the
+        // Link.  Changing or removing a password needs the password itself
+        auto pw = form.find("web_password");
+        bool first = false;
+        if (pw != form.end() && !pw->second.empty()) {
             std::lock_guard<std::mutex> l(cfg_mu_);
-            err = change_settings(form, &restart);
+            first = cfg_.web_password.empty();
         }
-        if (!err.empty()) return sl::json_fail(err);
-        if (api_) api_->publish_all();     // Home Assistant follows the page (outside cfg_mu_: its states take it)
-        return sl::Json().add("ok", true).add("restart", restart).str();
+        if (first && gates_) return with_press("give the settings page a password", save);
+        return save();
     };
     // Forgetting the key lets any Home Assistant adopt the Link: with a page password, the password vouches for it;
     // without one, a press of the action button does (with_press)
@@ -111,6 +125,13 @@ void App::start_web() {
     wh.restore = [this](const std::map<std::string, std::string>& form) { return restore_backup(form); };
     // Updates of the player itself, where link-update is installed (the Link's root)
     updater_ = std::make_unique<Updater>(ON_LINK && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
+    // a player put in place by hand onto an older root: said in the log (the page's Updates show it too)
+    if (ON_LINK) {
+        const long have = sl::fs::read_long(ROOT_LEVEL_FILE, 0);
+        if (have < ROOT_NEEDED)
+            LOGW("update", "this player needs Linux root level %d, this root is level %ld: update the root (docs/install.md)",
+                 ROOT_NEEDED, have);
+    }
     if (updater_->enabled()) {
         Updater* u = updater_.get();
         auto restarting = [this](bool r, std::string j) {
@@ -296,6 +317,14 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
     std::map<std::string, std::string> set, net;
     std::string err, unit;
     if (!backup_parse(it->second, &set, &net, &err, &unit)) return sl::json_fail(err);
+    // a page password from the file only where the page has one already (the restore then came with it): a first
+    // password is set on the page, with the button (save_settings)
+    bool had_password;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        had_password = !cfg_.web_password.empty();
+    }
+    const bool pw_dropped = !had_password && set.erase("web_password") > 0;
     // from another Link (or an older backup that names none): this one keeps its own name, host name and address,
     // so a second Link set up from the first's backup is not its twin on the network
     const bool same_unit = !unit.empty() && unit == node_;
@@ -336,12 +365,24 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
         j.raw("network", net_.save(nf));
         if (!note.empty()) j.add("note", note);
     }
+    if (pw_dropped) j.add("password_skipped", true);
     if (!kept.empty()) j.add("kept", kept);
     return j.str();
 }
 
-// with_press: run now when the page has a password (it vouches for whoever asks) or off the Link; else wait for the
-// button (app.h)
+bool App::test_gates() {
+    if constexpr (ON_LINK) return false;   // (the Link has its gates anyway)
+    const char* t = std::getenv("SL_TEST_GATES");   // NOLINT(concurrency-mt-unsafe): read at construction
+    return t && std::string(t) == "1";
+}
+
+std::string App::press_file() const {
+    if (ON_LINK) return "/run/sendspin-link.press";
+    return gates_ ? opt_.state + "/test-press" : std::string();
+}
+
+// with_press: run now when the page has a password (it vouches for whoever asks) or where no gate applies (a PC
+// build); else wait for the button (app.h)
 std::string App::with_press(const std::string& what, std::function<std::string()> run, std::function<void()> dropped,
                             bool always) {
     if (stopping_.load()) {
@@ -353,7 +394,10 @@ std::string App::with_press(const std::string& what, std::function<std::string()
         std::lock_guard<std::mutex> l(cfg_mu_);
         has_password = !cfg_.web_password.empty();
     }
-    if (!ON_LINK || (has_password && !always)) return run();
+    if (!gates_) return run();
+    // the password vouches: no press, but still off the web server's thread (a download takes minutes): a job whose
+    // answer the page reads from the status, as after a press
+    if (has_password && !always) return start_job(what, std::move(run));
     const int64_t now = sl::mono_ms();
     std::lock_guard<std::mutex> l(press_mu_);
     if (press_busy_) {
@@ -396,7 +440,11 @@ void App::launch(std::unique_ptr<PressWait> p) {
     press_busy_ = p->id;
     // (a thread of its own: a download takes minutes, and the main loop keeps the LEDs and the button going)
     press_worker_ = std::thread([this, p = std::move(p)] {
-        std::string answer = p->run();
+        std::string answer;
+        {
+            sl::proc::Cancel::Scope scope(&press_cancel_);   // (the stop kills its scripts: press_join)
+            answer = p->run();
+        }
         std::lock_guard<std::mutex> g(press_mu_);
         press_done_id_ = p->id;
         press_done_ = answer;
@@ -445,5 +493,9 @@ void App::press_join() {
         if (press_ && press_->dropped) press_->dropped();
         press_.reset();
     }
+    // an action still running (a download, the access point's join: minutes) is not waited out: its scripts are
+    // killed, so it ends at once (link-update and link-net leave nothing half done: staged files are checked by their
+    // sums, a network on trial goes back by itself)
+    press_cancel_.cancel();
     if (press_worker_.joinable()) press_worker_.join();
 }

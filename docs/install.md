@@ -63,16 +63,16 @@ fastboot flash swdl kernel/out/boot-mainline-full.img
 
 The Linux root goes on userdata (`/data/sendspin-linux/root`). Without one, the boot image's initramfs stays put
 after mounting userdata, with a root shell on the USB gadget's serial port (the tether host's `/dev/ttyACM*`) and
-the USB network at 192.168.7.2.
+the USB network at 10.217.46.2.
 
 1. BROM again, a short button hold (~1 s), the same load and jump. The Link boots the kernel from `swdl`.
-2. On the tether host, give the USB network interface (`enx...`, the Link's gadget) 192.168.7.1/24
+2. On the tether host, give the USB network interface (`enx...`, the Link's gadget) 10.217.46.1/30
    (`kernel/dev/watch-mainline.sh` does this and captures the console), and serve the root:
    `cd linux/out && python3 -m http.server 8000`.
 3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
    ```sh
    mkdir -p /data/sendspin-linux/root
-   wget -O - http://192.168.7.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root
+   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root
    sync
    ```
 4. Optionally put `/data/sendspin-linux/network.conf` in place for a static address from the first boot;
@@ -103,7 +103,7 @@ Link, the first time Wi-Fi is used. Bluetooth (only for the setup from a phone) 
 
 **Without Ethernet**: once Linux runs, a Link with no network offers its setup after 20 s, two ways
 ([setup-from-a-phone.md](setup-from-a-phone.md)): over Bluetooth, where the Home Assistant app puts it on your
-Wi-Fi, and as an open Wi-Fi network, "Echo Link Setup *xxxx*", whose page (`http://192.168.73.1/`, or the phone's
+Wi-Fi, and as an open Wi-Fi network, "Echo Link Setup *xxxx*", whose page (`http://10.94.173.1/`, or the phone's
 "Sign in to the network") joins yours. The firmware must be reachable for either (the system partition, or the
 files below).
 
@@ -140,7 +140,11 @@ stock Fire OS, untouched.
 - The player: the settings page's *Updates* (a release from GitHub, or a binary file), on trial with the previous
   version kept ([settings.md](settings.md#updates)). Over SSH: `link-update stage <file>`, then `killall
   sendspin-link` (the same trial), or copy it to `/usr/local/bin/sendspin-link` by hand (no trial).
-- The root's scripts: copy them over SSH, or rebuild `rootfs.tar`.
+- The root's scripts: copy them over SSH (each to a new name, then `mv` into place: a running shell reads its
+  script as it goes, and a file overwritten in place under it misbehaves), or rebuild `rootfs.tar`. Update the root
+  **before** a player that needs it: a player says which root level it needs (`sendspin-link -V`: `needs-root=N`),
+  the root its own in `/etc/sendspin-link/root`, and `link-update` refuses a player that needs more (the page's
+  *Updates* show both).
 - The kernel: write a new boot image to `swdl` from the running system (a `DEBUG=0` image once you no longer need
   the USB serial shell)
   (`dd if=boot-mainline-full.img of=/dev/mmcblk0p<swdl> conv=fsync`, swdl found by its `PARTNAME` in

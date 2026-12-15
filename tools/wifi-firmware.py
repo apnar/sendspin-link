@@ -9,7 +9,7 @@ operation's data, the partition's result) and copies the Wi-Fi files out of it w
 
     wifi-firmware.py update-kindle-sapphire-<build>.bin OUTDIR
 
-then on the Link (SSH, or the USB gadget's 192.168.7.2):
+then on the Link (SSH, or the USB gadget's 10.217.46.2):
 
     mkdir -p /data/sendspin-linux/wifi/firmware
     scp -O OUTDIR/* root@<link>:/data/sendspin-linux/wifi/firmware/

@@ -39,7 +39,9 @@ for the hardware, for protocol tests against a real server).
 
 The log: one line an event, with the time (the wall clock once it is set, else seconds since boot), the level and
 the part: `12-13 15:12:38.850 I mdns: ...`; sendspin-cpp's own lines (`W sendspin.sync_task: ...`) have no time.
-With the `syslog` setting each line also goes to a syslog server (UDP, RFC 3164, facility user, tagged
+The two real-time audio threads never write the log themselves: their lines go into a small fixed buffer, with
+their time, and the main loop (or the next ordinary line) writes them (`sl::log::defer_this_thread`; a full buffer
+drops lines and says how many). With the `syslog` setting each line also goes to a syslog server (UDP, RFC 3164, facility user, tagged
 `sendspin-link`; the name looked up again every minute, so a server that comes later or moves is still reached).
 
 ## Options
@@ -64,6 +66,7 @@ sendspin-link [options]
                 echo-link-<the MAC's last three bytes>)
   -L            measure the analog round trip with the line out wired to the line in, then exit
   -v            info logging (-vv debug); info shows the Pairing PSK on first boot
+  -V            print the version and the Linux root level it needs (needs-root=N: options.h ROOT_NEEDED), then exit
 ```
 
 `-n`, `-i`, `-t` and `-k` are only defaults: `settings.conf` in the state folder, which the settings page writes,
@@ -142,7 +145,7 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
   goes), announced at start, when the address changes and after a carrier flap, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
   The address is the one on the interface link-net reports in use (`/run/link-net.iface`), else the default
-  route's (`util/netinfo.cpp`); never the USB gadget's 192.168.7.2, which on Wi-Fi would otherwise come first. The
+  route's (`util/netinfo.cpp`); never the USB gadget's 10.217.46.2, which on Wi-Fi would otherwise come first. The
   instance name is one DNS label whatever it holds ("Dr. X's Link" keeps its dot), cut at 63 bytes. Nothing is
   announced on the setup access point. Checked against python-zeroconf, the library Home Assistant and Music
   Assistant browse with (`tests/mdns_interop_test.py`).
@@ -189,6 +192,18 @@ Notes on Music Assistant 2.10's Sendspin Source plugin, as seen:
   `sendspin_source://audio_source/<client id>`), or group the players;
 - it auto-starts the Live Input on the Link's own player when the signal appears.
 
+## The settings page's server (`web_ui.cpp`)
+
+One thread takes the connections, one request each. The slow requests (a Wi-Fi scan or test join, an update check:
+a script of up to two minutes) are answered on threads of their own, two at most (a third gets 503), so the page is
+served to everyone meanwhile. Their scripts run under a `sl::proc::Cancel`: the stop kills them and joins the
+threads at once, so a stop (and with it a reboot's goodbye to Music Assistant) never waits out a scan. Actions that
+hand the Link over (an update, a factory reset, forgetting Home Assistant's key, a first page password) wait for a
+press of the action button while the page has no password; with one, they run at once, as a background job whose
+answer the page reads from the status (`App::with_press`, `start_job`), and the stop cancels their scripts the same
+way. Who is on the setup access point is decided by the client's own address (`sl::net::from_setup_ap`), never by
+which of the Link's addresses it reached. Rules and routes: [settings.md](settings.md#security).
+
 ## Settings (`settings_schema.cpp`)
 
 Each setting of `settings.conf` is defined once, in `settings_schema.cpp`: its key, type (text, on/off, a number
@@ -216,8 +231,9 @@ What each pattern looks like and means is the README's table, [The lights](../RE
   connected), *Button colour* (the colour role's colour while playing).
 - The knob: clockwise is up, `-k` points per step, reported to the server as this player's volume, or the group's
   through the controller role (`knob_target`); a turn also unmutes.
-- The button (`button_logic.h`, counted at release): one press plays or pauses (pause while audio arrived in the
-  last 1.5 s, else play) through the controller role, or mutes (`button` setting); two presses skip to the next
+- The button (`button_logic.h`, counted at release): one press plays or pauses (pause while the group plays: the
+  server's state, else audio in the last 1.5 s; muted, it unmutes, and plays a stopped group) through the controller
+  role, or mutes (`button` setting); two presses skip to the next
   track, three to the previous. Held 10 s: the network reset ([linux.md](linux.md#shutdown-and-reboot)). While a
   phone or the settings page waits for a press, a press goes there instead.
 
@@ -276,6 +292,7 @@ cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPI
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build build-fuzz
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
+#                                    (http, esphome, mdns, settings, gatt, backup)
 
 # the unit tests (built with the fuzzers, or alone with -DSL_TESTS=ON and any compiler)
 ctest --test-dir build-fuzz --output-on-failure
@@ -291,6 +308,7 @@ ctest --test-dir build-fuzz --output-on-failure
 #   mdns_test           the responder's answers to crafted queries (A, AAAA, NSEC, ANY)
 #   alsa_io_test        the output and the capture against a fake PCM device
 #   backup_test         the settings backup and restore, the updater's version comparison
+#   log_test            the audio threads' deferred log lines: order, their own time, a full buffer
 
 # the mDNS replies read by python-zeroconf
 pip install zeroconf && python3 tests/mdns_interop_test.py build-fuzz/tests/mdns_tool
@@ -320,6 +338,7 @@ clang-tidy -p build-tidy --warnings-as-errors='*' src/*.cpp src/util/*.cpp
 | `fuzz_esphome` | raw connections to the ESPHome API: plaintext frames and every message handler (no key yet), or the Noise handshake (with a key) | |
 | `fuzz_mdns` | received mDNS packets | every answer is a well-formed response |
 | `fuzz_settings` | settings and network forms, every byte | each saved file reads back to the same settings; nothing bound for `network.conf` (sourced by shell) holds a shell metacharacter |
+| `fuzz_backup` | a backup file for `/api/restore` | a parsed file's keys and values are single lines (the Wi-Fi name and password aside, stored hex-encoded); a control character anywhere is refused |
 | `fuzz_gatt` | a run of ATT PDUs from a phone in Bluetooth range (up to and past the 517-byte MTU) through the GATT server into Improv, then every notification; the input as an Improv packet's strings | no response or notification exceeds the MTU; notifications are well formed |
 
 Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What they found (2026-12-10):
@@ -334,6 +353,9 @@ Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What the
   (`tests/esphome_api_test.py` 3b).
 - By reading: a request with no header lines made the HTTP server's header loop start at a wrapped index
   (`npos + 2`) and read the request line as a header. Harmless, fixed.
+- 2026-12-15, `fuzz_backup` within seconds: **a backup's lines kept control characters** (a lone carriage return
+  inside a key or value, NULs in the header). The settings' own checks refuse most such values downstream, but a
+  backup is plain text: a control character anywhere now refuses the file.
 
 Left as they are: `cert-err33-c` (unchecked `fprintf`), musl's `strerror` (thread-safe there), `atoi` on the command
 line, `setenv("TZ")` from the time handler (a theoretical race with another thread reading the time zone).

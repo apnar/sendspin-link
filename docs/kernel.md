@@ -143,6 +143,15 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
 - The controller's public address comes from the EEPROM file, which may be the same on every unit: the daemon uses
   a static random address made from the Ethernet MAC instead.
 
+## Hardening
+
+- KASLR (`CONFIG_RANDOMIZE_BASE`): lk gives the kernel no seed, so a cold boot runs at the fixed address; a software
+  reboot loads the next kernel with kexec_file_load, which writes a fresh `kaslr-seed` into its device tree, so from
+  the first reboot on the kernel is randomized.
+- The player (the one process that parses network input, as root) is built with stack canaries
+  (`-fstack-protector-strong`, for its libraries too); it is a static binary, not PIE (zig 0.13 makes no static PIE
+  for this target). The settings page sends a Content-Security-Policy (nothing loaded from elsewhere, no framing).
+
 ## Known limitations
 
 - No suspend support worth the name (the codecs lose their state); nothing on the Link suspends. `CONFIG_SUSPEND`

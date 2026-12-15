@@ -145,6 +145,7 @@ std::unique_ptr<PcmIo> kernel_pcm(std::string path, std::string tag) {
 }
 
 void set_realtime(const char* tag, int prio) {
+    sl::log::defer_this_thread();   // (its log lines written by another thread: util/log.h)
     sched_param p{};
     p.sched_priority = prio;
     int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &p);

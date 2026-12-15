@@ -10,10 +10,14 @@ Runs build-host/sendspin-link with its own state folder and ports, then checks, 
   - the backup and diagnostics carry no password, the backup names the unit
   - /api/control checks its values; an upload over 32 MB is refused before a byte is read (413)
   - a body over 16 kB is refused (413), an unknown route is 404, GET-only routes refuse other methods
+  - the setup access point, judged by the client's address (127.0.0.3 stands for its network, whichever of the
+    server's addresses it dials): only the setup routes, also with a page password (403, never a password prompt)
+  - the press gate as on the Link (SL_TEST_GATES=1; <state>/test-press is the button): the first page password
+    waits for a press, and is not set without one; a backup's password is not restored onto a page without one
 Uses only the standard library.
     tests/web_api_test.py [build-host/sendspin-link]
 """
-import base64, http.client, json, os, shutil, signal, subprocess, sys, tempfile, time
+import base64, http.client, json, os, shutil, signal, subprocess, sys, tempfile, time, urllib.parse
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "build-host", "sendspin-link")
 WEB, SS = 18082, 18930
@@ -49,11 +53,15 @@ def auth(pw):
     return {"Authorization": "Basic " + base64.b64encode(b"user:" + pw.encode()).decode()}
 
 
-def main():
+def main(state):
     # the Host check
     check(req("GET", "/api/status")[0] == 200, "status with the device's address as Host")
     check(req("GET", "/api/status", host="evil.example")[0] == 421, "a foreign Host name: 421 (DNS rebinding)")
     check(req("GET", "/api/status", host="localhost:%d" % WEB)[0] == 200, "localhost with a port: accepted")
+    s, _, h = req("GET", "/")
+    csp = h.get("Content-Security-Policy", "")
+    check(s == 200 and "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+          and h.get("X-Content-Type-Options") == "nosniff", "the page: a Content-Security-Policy, nosniff")
     # IPv6: the page answers on ::1 too (one socket for both), an IPv6 literal as Host taken
     try:
         c = http.client.HTTPConnection("::1", WEB, timeout=10)
@@ -107,22 +115,42 @@ def main():
     c.close()
     check(s in (404, 413), "an oversized upload is not taken (%d)" % s)
 
-    # the setup access point (open to anyone in range): only the setup routes, other names sent to the page
+    # the setup access point (open to anyone in range): only the setup routes, other names sent to the page.  A
+    # client from its network (AP) is held to that whichever of the server's addresses it dials (to=)
     AP = "127.0.0.3"
-    check(req("GET", "/api/status", to=AP, host=AP)[0] == 200, "access point: the status served")
-    check(req("GET", "/", to=AP, host=AP)[0] == 200, "access point: the page served")
-    check(req("GET", "/api/settings", to=AP, host=AP)[0] == 200, "access point, no password: the settings readable")
-    check(req("POST", "/api/settings", "knob_step=2", X, to=AP, host=AP)[0] == 403, "access point: a setting refused (403)")
-    check(req("POST", "/api/network", "hostname=x", X, to=AP, host=AP)[0] == 403, "access point: a network change refused")
-    check(req("GET", "/api/log", to=AP, host=AP)[0] == 403, "access point: the log refused")
-    s, _, h = req("GET", "/generate_204", to=AP, host="connectivitycheck.gstatic.com")
-    check(s == 302 and h.get("Location") == "http://%s/" % AP, "access point: a foreign name sent to the page (302)")
-    s, t2, _ = req("POST", "/api/setup/join", "wifi_ssid=x&wifi_password=12345678", X, to=AP, host=AP)
+    for to in ("127.0.0.1", "127.0.0.4"):
+        check(req("GET", "/api/status", src=AP, to=to)[0] == 200, "access point (to %s): the status served" % to)
+        check(req("GET", "/", src=AP, to=to)[0] == 200, "access point (to %s): the page served" % to)
+        check(req("POST", "/api/settings", "knob_step=2", X, src=AP, to=to)[0] == 403,
+              "access point (to %s): a setting refused (403)" % to)
+        check(req("POST", "/api/settings", "web_password=x", X, src=AP, to=to)[0] == 403,
+              "access point (to %s): a password refused (403)" % to)
+        check(req("POST", "/api/network", "hostname=x", X, src=AP, to=to)[0] == 403,
+              "access point (to %s): a network change refused" % to)
+        check(req("GET", "/api/log", src=AP, to=to)[0] == 403, "access point (to %s): the log refused" % to)
+    check(req("GET", "/api/settings", src=AP)[0] == 200, "access point, no password: the settings readable")
+    s, _, h = req("GET", "/generate_204", src=AP, host="connectivitycheck.gstatic.com")
+    check(s == 302 and h.get("Location") == "http://10.94.173.1/", "access point: a foreign name sent to the page (302)")
+    s, t2, _ = req("POST", "/api/setup/join", "wifi_ssid=x&wifi_password=12345678", X, src=AP)
     check(s == 200 and "not on" in json.loads(t2)["errors"], "access point: the join route served")
 
-    # the password
+    # a backup's page password is not restored onto a page that has none
+    s, t, _ = req("POST", "/api/restore", "backup=" + urllib.parse.quote("# sendspin-link backup: x; unit echo-link\n"
+                                                                         "[settings]\nweb_password=from-file\n"), X)
+    r = json.loads(t) if s == 200 else {}
+    check(r.get("ok") and r.get("password_skipped"), "restore: the backup's password skipped (%s)" % t[:120])
+    check(req("GET", "/api/status")[0] == 200, "restore: still no password")
+
+    # the first password waits for the button (gates as on the Link); nothing is set without the press
     s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", X)
-    check(s == 200 and json.loads(t)["ok"], "password set")
+    r = json.loads(t)
+    check(s == 200 and r.get("press") and r.get("id"), "the first password: a press asked for")
+    time.sleep(0.5)
+    st = json.loads(req("GET", "/api/status")[1])
+    check(st.get("press", {}).get("id") == r.get("id"), "the status shows the wait")
+    check(req("GET", "/api/status")[0] == 200, "no press yet: no password yet")
+    open(os.path.join(state, "test-press"), "w").write("1")
+    check(wait(lambda: req("GET", "/api/status")[0] == 401, 5), "the press sets it: the page asks for it now")
     s, _, h = req("GET", "/api/status")
     check(s == 401 and "Basic" in h.get("WWW-Authenticate", ""), "no credentials: 401 with a Basic challenge")
     check(req("GET", "/api/status", headers=auth("s3cret-pw"))[0] == 200, "the right password: 200")
@@ -134,10 +162,15 @@ def main():
     check(s == 200 and "web_password=s3cret-pw" in t, "backup with secrets (asked, password given): the password in it")
     s, t, _ = req("GET", "/api/diagnostics", headers={**X, **auth("s3cret-pw")})
     check(s == 200 and "s3cret-pw" not in t, "diagnostics: no password in it")
-    check(req("GET", "/api/status", to=AP, host=AP)[0] == 200, "access point with a password: the status without it")
-    check(req("GET", "/api/settings", to=AP, host=AP)[0] == 401, "access point with a password: the settings need it")
-    check(req("GET", "/api/settings", headers=auth("s3cret-pw"), to=AP, host=AP)[0] == 200,
-          "access point with a password: the settings with it")
+    check(req("GET", "/api/status", src=AP)[0] == 200, "access point with a password: the status without it")
+    check(req("GET", "/api/settings", src=AP)[0] == 403, "access point with a password: the settings refused (403)")
+    check(req("GET", "/api/settings", headers=auth("s3cret-pw"), src=AP)[0] == 403,
+          "access point with a password: refused even with it (it would cross an open network)")
+    s, t, _ = req("POST", "/api/settings", "web_password=other-pw", {**X, **auth("s3cret-pw")})
+    check(s == 200 and json.loads(t).get("ok") and not json.loads(t).get("press"),
+          "changing a password (with it): no press needed")
+    s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", {**X, **auth("other-pw")})
+    check(s == 200 and json.loads(t).get("ok"), "and back")
     for _ in range(3):
         req("GET", "/api/status")   # browsers asking: not counted
     for _ in range(6):   # a tab still on an old password: the same wrong one again and again counts once
@@ -168,14 +201,15 @@ def wait(pred, secs=3.0):
 def run():
     state = tempfile.mkdtemp(prefix="ssl-web-")
     log = open(os.path.join(state, "log"), "w")
-    env = dict(os.environ, SL_TEST_SETUP_AP="127.0.0.3")   # (127.0.0.3 stands for the setup access point)
+    # (127.0.0.3 stands for the setup access point's network; the press gate on, as on the Link)
+    env = dict(os.environ, SL_TEST_SETUP_AP_NET="127.0.0.3/32", SL_TEST_GATES="1")
     p = subprocess.Popen([BIN, "-m", "-p", str(SS), "-w", str(WEB), "-e", "0", "-d", state], stdout=log, stderr=log,
                          env=env)
     try:
         if not wait(lambda: req("GET", "/api/status")[0] == 200, 10):
             check(False, "the page answers")
         else:
-            main()
+            main(state)
     finally:
         p.send_signal(signal.SIGTERM)
         try:

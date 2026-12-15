@@ -1,5 +1,6 @@
 # A release for every v* tag: the Link's player binary and its sha256, which the settings page's "Check for an update"
-# finds (linux/overlay/usr/local/bin/link-update).  The version the binary reports is the tag (git describe).
+# finds (linux/overlay/usr/local/bin/link-update).  The version the binary reports is the tag (git describe).  The
+# whole of ci.yml runs first; the release is made only when it passes.
 name: release
 on:
   push:
@@ -9,10 +10,16 @@ permissions:
   contents: write
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
+    needs: ci
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with: { submodules: recursive, fetch-depth: 0 }
       - name: zig 0.13.0
         run: |

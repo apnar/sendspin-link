@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <unistd.h>
 
@@ -23,7 +24,8 @@ static EsphomeApi::Handlers handlers() {
     E::Handlers h;
     h.device = [] { return E::Device{"echo-link-fuzz", "Echo Link", "AA:BB:CC:DD:EE:FF", "0", "Echo Link", 80}; };
     h.entities = [] {
-        std::vector<E::Entity> v;
+        auto p = std::make_shared<std::vector<E::Entity>>();
+        auto& v = *p;
         E::Entity e{};
         e.kind = E::Kind::SWITCH; e.key = 1; e.object_id = "line_in"; e.name = "Line in"; v.push_back(e);
         e = {}; e.kind = E::Kind::NUMBER; e.key = 2; e.object_id = "max_volume"; e.name = "Max"; e.min = 0; e.max = 100; v.push_back(e);
@@ -32,7 +34,7 @@ static EsphomeApi::Handlers handlers() {
         e = {}; e.kind = E::Kind::SENSOR; e.key = 5; e.object_id = "level"; e.name = "Level"; e.unit = "dB"; v.push_back(e);
         e = {}; e.kind = E::Kind::TEXT_SENSOR; e.key = 6; e.object_id = "conn"; e.name = "Conn"; v.push_back(e);
         e = {}; e.kind = E::Kind::BINARY_SENSOR; e.key = 7; e.object_id = "signal"; e.name = "Signal"; v.push_back(e);
-        return v;
+        return std::shared_ptr<const std::vector<E::Entity>>(p);
     };
     h.state = [](uint32_t k) { E::State s; s.b = k & 1; s.f = static_cast<float>(k); s.s = "auto"; return s; };
     h.command = [](uint32_t, const E::State&) {};

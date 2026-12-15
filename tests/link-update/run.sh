@@ -38,6 +38,16 @@ cp "$W/v2" "$W/other.up"
 check "$(LINK_UPDATE_MACHINE=40 run stage "$W/other.up" | grep -q 'error=built for another processor'; echo $?)" \
     "stage: another processor's binary refused"
 check "$(is [ ! -e "$U/sendspin-link.new" ])" "stage: nothing staged after refusals"
+# a player that needs a newer Linux root than this one is refused; with the root at that level it is staged
+mk v9 'v9.0\nneeds-root=2'
+cp "$W/v9" "$W/v9.up"
+check "$(run stage "$W/v9.up" | grep -q 'error=v9.0 needs a newer Linux root (level 2; this Link.s is 0)'; echo $?)" \
+    "stage: a player that needs a newer root refused"
+check "$(is [ ! -e "$U/sendspin-link.new" ])" "stage: nothing staged for it"
+mkdir -p "$R/etc/sendspin-link" && echo 2 > "$R/etc/sendspin-link/root"
+check "$(run status | grep -qx 'root=2'; echo $?)" "status: the root's level"
+check "$(run stage "$W/v9.up" | grep -qx 'version=v9.0'; echo $?)" "stage: staged on a root at its level"
+rm -f "$U"/sendspin-link.new*
 
 # stage v2, boot installs it on trial, confirm keeps it
 cp "$W/v2" "$W/v2.up"
@@ -72,6 +82,18 @@ check "$(is [ "$(ver)" = v1.0 ])" "trial: v1 back after three starts without a c
 check "$(is [ ! -e "$U/trial" ])" "trial: over after the rollback"
 check "$(grep -q 'rolled back to v1.0' "$U/last"; echo $?)" "trial: the rollback noted"
 check "$(run status | grep -qx 'prev=1'; echo $?)" "status: a previous version kept"
+
+# a new version that runs but never gets its parts up: it reports itself failed, the next start rolls back
+cp "$W/v2" "$W/v2c.up"
+run stage "$W/v2c.up" > /dev/null
+run boot            # installs v2
+check "$(is [ "$(ver)" = v2.0 ])" "failed: v2 on trial"
+run failed
+run boot            # the next start: rolled back at once
+check "$(is [ "$(ver)" = v1.0 ])" "failed: v1 back at the next start"
+check "$(is [ ! -e "$U/trial" ])" "failed: the trial over"
+run failed          # (no trial: nothing to do)
+check "$(is [ ! -e "$U/trial" ])" "failed without a trial: none started"
 
 # an orderly stop (a restart for settings) is not a failed start; a crash is
 cp "$W/v2" "$W/v2c.up"
@@ -170,6 +192,10 @@ check "$(printf '%s\n' "$out" | grep -qx 'url=https://github.com/o/r/releases/do
 check "$(printf '%s\n' "$out" | grep -qx 'sum=https://github.com/o/r/releases/download/v0.2.0/sendspin-link-armv7.sha256'; echo $?)" "check: the checksum"
 out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/none run check)
 check "$(printf '%s\n' "$out" | grep -q '^error='; echo $?)" "check: no release"
+# a clock not set yet (earlier than the root's build: here, a copy of the script dated tomorrow)
+cp "$LU" "$W/link-update-new" && touch -d '+1 day' "$W/link-update-new"
+out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/r sh "$W/link-update-new" check)
+check "$(printf '%s\n' "$out" | grep -q "^error=the Link's clock is not set yet"; echo $?)" "check: a clock not set is said so"
 # fetch: the download checked against its sum (http allowed for the test only)
 cp "$W/v3" "$W/api/bin"
 sha256sum "$W/api/bin" | sed 's|  .*|  sendspin-link-armv7|' > "$W/api/bin.sha256"

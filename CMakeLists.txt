@@ -33,6 +33,11 @@ execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY $
 # host: a PC, stand-ins for protocol tests against a real server
 set(SL_TARGET "host" CACHE STRING "link or host")
 message(STATUS "sendspin-link target: ${SL_TARGET}")
+if(SL_TARGET STREQUAL "link")
+    # the player runs as root and parses network input: stack canaries in it and in every library built with it
+    # (musl has __stack_chk_fail).  Not PIE: zig 0.13 makes no static PIE for this target
+    add_compile_options(-fstack-protector-strong)
+endif()
 
 # shared helpers (src/util): the clock, the log, files, commands, text and JSON, network facts
 set(SL_UTIL_SOURCES ${CMAKE_SOURCE_DIR}/src/util/fs.cpp ${CMAKE_SOURCE_DIR}/src/util/log.cpp

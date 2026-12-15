@@ -26,12 +26,15 @@
 // Plain HTTP on the LAN: the password keeps out casual hands, not someone reading the network.
 #pragma once
 
+#include "util/proc.h"
 #include "util/waker.h"
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -73,14 +76,25 @@ public:
     WebUi& operator=(const WebUi&) = delete;
 
     bool start();
-    void serve_fd(int fd) { serve(fd, "fuzz", ""); }   // one request on a connected socket, as run() does (fuzz harness)
-    static constexpr const char* SETUP_AP = "192.168.73.1";   // the setup access point's address (link-net ap)
-    // (tests: SL_TEST_SETUP_AP names another local address that the server treats as the access point's)
-    std::string setup_ap_ = SETUP_AP;
+    void serve_fd(int fd) { serve(fd, "fuzz", false, false); }   // one request on a connected socket (fuzz harness)
 
 private:
     void run();
-    void serve(int fd, const std::string& peer, const std::string& local);
+    // one request; true: handed to a slow request's thread, which answers and closes it (allow_slow: else inline)
+    bool serve(int fd, const std::string& peer, bool on_ap, bool allow_slow);
+    // A slow request (a Wi-Fi scan or test join, an update check: up to two minutes of a script) answered on a thread
+    // of its own, so the page and everyone else are served meanwhile; at most SLOW_MAX at once (else 503).  At the
+    // stop their commands are killed (sl::proc::Cancel) and the threads joined, so a stop never waits out a scan
+    bool slow(int fd, std::function<std::string()> f, bool allow_slow);
+    static void finish(int fd);      // our side shut, what the client still sends drained, closed
+    static constexpr int SLOW_MAX = 2;
+    struct Slow {
+        std::thread t;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex slow_mu_;
+    std::vector<Slow> slow_;
+    sl::proc::Cancel cancel_;
     void upload(int fd, size_t len, const std::string& start);
     bool host_ok(const std::string& host_hdr) const;
 
