@@ -79,7 +79,7 @@ jobs:
           key: fuzz-corpus-${{ github.run_id }}
           restore-keys: fuzz-corpus-
       - name: fuzz, a minute each
-        run: for t in http esphome mdns settings gatt backup; do fuzz/run.sh $t 60 2; done
+        run: for t in http esphome mdns settings gatt backup bt; do fuzz/run.sh $t 60 2; done
 
   tsan:
     runs-on: ubuntu-24.04

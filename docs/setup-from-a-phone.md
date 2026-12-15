@@ -20,7 +20,7 @@ point*): join it from any phone or laptop and the setup page opens by itself.
 |---|---|---|
 | **Not set up**: it has never been on a network, Home Assistant has not adopted it, and the settings page has no password | after 20 s without a network | no |
 | **Set up**, lost its network (a new router, you moved, a new Wi-Fi password) | after 10 minutes without a network | yes, a press |
-| **On a network** (Ethernet or Wi-Fi) | no; Bluetooth is off | |
+| **On a network** (Ethernet or Wi-Fi) | no; Bluetooth is off (unless *Bluetooth audio* is on: then the radio stays on for it, but the setup is not offered) | |
 
 "Set up" includes a Link that has once been on a network, with or without Home Assistant: a Link used only with
 Music Assistant is somebody's too, and a neighbour's phone must not move it onto their Wi-Fi after an outage. The

@@ -134,6 +134,12 @@ void LinkLeds::confirm(bool on) {
     rest_changed();
 }
 
+void LinkLeds::bt_pairing(bool on) {
+    if (on == in_.bt_pairing) return;
+    in_.bt_pairing = on;
+    rest_changed();
+}
+
 void LinkLeds::muted(bool on) {
     if (on == in_.muted) return;
     in_.muted = on;

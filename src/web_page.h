@@ -162,6 +162,28 @@ a { color:var(--accent); }
   </form>
 </section>
 
+<section class="hw" id="bt-sec">
+  <h2>Bluetooth audio</h2>
+  <p class="note">A phone, tablet or computer can play to the Link over Bluetooth, as to a Bluetooth speaker. Pair it
+  once: turn Bluetooth audio on, press <i>Pair a phone</i> (or the button in Home Assistant), then pick the Link in the
+  phone's Bluetooth settings within 2 minutes; no code is asked for. After that the phone connects whenever you choose
+  the Link. The newest wins: a phone that starts playing pauses Music Assistant here, and Music Assistant starting
+  again pauses the phone. The phone's volume is the Link's, and the action button plays, pauses and skips on the phone
+  while it is the phone's music that plays.</p>
+  <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="bt-now">?</div></div>
+    <div class="stat"><div class="k">Stream</div><div class="v" id="bt-codec">none</div></div></div>
+  <form data-api="/api/settings">
+    <div class="row"><label for="bluetooth_audio">Bluetooth audio</label>
+      <div><select id="bluetooth_audio" name="bluetooth_audio"><option value="off">Off</option><option value="on">On</option></select>
+      <div class="help">On, the Link's Bluetooth radio stays on. It shares its antenna with Wi-Fi: on 2.4 GHz Wi-Fi
+      the music may stutter (Ethernet or 5 GHz Wi-Fi is best). Only phones paired here can connect; pairing is open
+      only for the 2 minutes after <i>Pair a phone</i>, and the first phone to pair closes it.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+  <div class="actions"><button type="button" id="bt-pair">Pair a phone</button><span class="msg" id="bt-msg"></span></div>
+  <div class="grid" id="bt-paired"></div>
+</section>
+
 <section class="hw">
   <h2>Outputs</h2>
   <p class="note">The headphone jack always follows the volume, and is silent while nothing is plugged into it. Muting
@@ -337,8 +359,8 @@ a { color:var(--accent); }
   <p class="note">A Link without a network offers its setup over Bluetooth (Improv Wi-Fi): in the Home Assistant app,
   Settings, Devices &amp; services, Add device, pick the Link, then your Wi-Fi and its password. A Link that Home
   Assistant has adopted, that has a password here, or that has been on a network before, waits 10 minutes without a network first, and then takes a
-  new network only after a press of its action button, made while the app asks for it. Bluetooth is off at all
-  other times.</p>
+  new network only after a press of its action button, made while the app asks for it. The setup is not
+  offered at other times (and Bluetooth is off, unless <i>Bluetooth audio</i> is on).</p>
   <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="improv-now">?</div></div></div>
   <form data-api="/api/settings">
     <div class="row"><label for="setup_ap">Setup Wi-Fi network</label>
@@ -558,6 +580,25 @@ async function loadSettings() {
   syncShown();
 }
 
+let btState = {};
+function renderBt(b) {
+  $("#bt-sec").classList.toggle("hidden", !b);
+  if (!b) return;
+  btState = b;
+  const names = { off: "Off", ready: "Ready (no phone connected)", pairing: "Pairing open", connected: "Connected", playing: "Playing" };
+  let now = names[b.state] || b.state;
+  if (b.device) now += ": " + esc(b.device);
+  if (b.pairing_left) now += ` <span style="color:var(--mute)">pairing open, ${b.pairing_left} s left</span>`;
+  $("#bt-now").innerHTML = now;
+  $("#bt-codec").textContent = b.codec || "none";
+  $("#bt-pair").textContent = b.pairing_left ? "Stop pairing" : "Pair a phone";
+  $("#bt-pair").disabled = !b.on;
+  let h = "";
+  for (const p of b.paired)
+    h += stat(p.name || "A phone", esc(p.addr) + ` <button type="button" class="bt-forget" data-addr="${esc(p.addr)}">Forget</button>`);
+  $("#bt-paired").innerHTML = h || stat("Paired", "none yet");
+}
+
 function mhz(khz) { return Math.round(khz / 1000) + " MHz"; }
 function volts(uv) { return (uv / 1e6).toFixed(2) + " V"; }
 function renderSystem(s, temp) {
@@ -619,6 +660,7 @@ async function loadStatus() {
   if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
   $("#status").innerHTML = h;
   $("#ap-sec").classList.toggle("hidden", !d.setup_ap);
+  renderBt(d.bluetooth);
   renderSystem(d.system, d.soc_temp);
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
@@ -797,6 +839,23 @@ $("#tone-btn").addEventListener("click", async () => {
     const r = await post("/api/test-tone", {});
     msg(m, r.ok ? "Playing: left, right, then the sub (" + r.seconds + " s)" : (r.errors || "Not played"), r.ok ? "ok" : "err");
   } catch (e) { msg(m, e.message, "err"); }
+});
+// Bluetooth audio: pairing, and forgetting a phone
+$("#bt-pair").addEventListener("click", async () => {
+  try {
+    const r = await post("/api/bluetooth", { action: btState.pairing_left ? "stop_pairing" : "pair" });
+    msg($("#bt-msg"), r.ok ? (r.seconds ? "Pick the Link in the phone's Bluetooth settings now" : "") : (r.errors || "Not done"), r.ok ? "ok" : "err");
+    setTimeout(loadStatus, 300);
+  } catch (e) { msg($("#bt-msg"), e.message, "err"); }
+});
+$("#bt-paired").addEventListener("click", async (ev) => {
+  const b = ev.target.closest(".bt-forget");
+  if (!b || !confirm("Forget " + b.dataset.addr + "? It must be paired again to play here.")) return;
+  try {
+    const r = await post("/api/bluetooth", { action: "forget", addr: b.dataset.addr });
+    msg($("#bt-msg"), r.ok ? "Forgotten (forget the Link on the phone too)" : (r.errors || "Not done"), r.ok ? "ok" : "err");
+    setTimeout(loadStatus, 300);
+  } catch (e) { msg($("#bt-msg"), e.message, "err"); }
 });
 // Backup and restore
 $("#backup-btn").addEventListener("click", async () => {

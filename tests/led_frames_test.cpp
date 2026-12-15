@@ -81,6 +81,20 @@ int main() {
     led_frame(LedAnim::REST, 500, in, b);
     check(b[LED_BLUE] == 0xc0 && whites(b) == 2, "a phone waits: a 1 s blue pulse and a running light");
     in.setup = 0;
+    in.bt_pairing = true;
+    check(led_resting(in), "Bluetooth pairing is a resting state");
+    led_frame(LedAnim::REST, 0, in, b);
+    const bool opposite = whites(b) == 2 && b[LED_WHITE + RING[9]] && b[LED_WHITE + RING[4]];
+    led_frame(LedAnim::REST, 200, in, b);
+    check(opposite && b[LED_WHITE + RING[8]] && b[LED_WHITE + RING[3]] && whites(b) == 2,
+          "Bluetooth pairing: two lights opposite each other circle anticlockwise");
+    led_frame(LedAnim::REST, 50, in, b);
+    const bool blink1 = b[LED_BLUE] != 0;
+    led_frame(LedAnim::REST, 180, in, b);
+    const bool gap = b[LED_BLUE] == 0;
+    led_frame(LedAnim::REST, 300, in, b);
+    check(blink1 && gap && b[LED_BLUE] && !b[LED_GREEN], "... and the button blinks blue twice a second");
+    in.bt_pairing = false;
     in.confirm = true;
     check(led_frame(LedAnim::REST, 0, in, b) == LedNext::DRAW && b[LED_RED] && b[LED_BLUE] && !b[LED_GREEN] &&
               whites(b) == 10 && led_frame(LedAnim::REST, 300, in, b) == LedNext::DRAW && !b[LED_RED] && !b[LED_BLUE] &&

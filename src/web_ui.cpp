@@ -379,6 +379,7 @@ bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) 
     else if (path == "/api/esphome/forget" && h_.forget_ha) respond(fd, 200, "application/json", h_.forget_ha());
     else if (path == "/api/control" && h_.control) respond(fd, 200, "application/json", h_.control(form));
     else if (path == "/api/test-tone" && h_.test_tone) respond(fd, 200, "application/json", h_.test_tone());
+    else if (path == "/api/bluetooth" && h_.bluetooth) respond(fd, 200, "application/json", h_.bluetooth(form));
     else if (path == "/api/wifi/scan" && h_.wifi_scan) return slow(fd, h_.wifi_scan, allow_slow);
     else if (path == "/api/wifi/test" && h_.wifi_test) return slow(fd, [this, form] { return h_.wifi_test(form); }, allow_slow);
     else if (path == "/api/setup/join" && h_.setup_join) respond(fd, 200, "application/json", h_.setup_join(form));

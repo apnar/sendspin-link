@@ -50,6 +50,7 @@ public:
         return n;
     }
     void clear() { std::lock_guard<std::mutex> l(mu_); fill_ = 0; }
+    long buffered_frames() { std::lock_guard<std::mutex> l(mu_); return frame_bytes_ ? static_cast<long>(fill_ / frame_bytes_) : -1; }
     void set_bass(const BassConfig&) {}
     void set_tone(const ToneConfig&) {}
     void set_sub_trim(int) {}
@@ -192,6 +193,7 @@ public:
     void leds_reset_done() {}
     void leds_setup(int) {}
     void leds_confirm(bool) {}
+    void leds_bt_pairing(bool) {}
     void leds_muted(bool) {}
     void leds_net_down(bool) {}
     void leds_visual(bool, uint16_t, long, bool) {}

@@ -53,6 +53,8 @@ public:
     // n half dB with TPDF dither, -1 silent; changes glide over about 10 ms.  Any thread
     void set_digital_att(int halfdb) { digital_att_.store(halfdb); }
     void close();
+    // Frames written and not yet taken by the output's thread (-1: not configured): how far ahead a writer is
+    long buffered_frames();
 
     // Since this object was made: periods the device ran dry before (underruns), and times it stopped taking audio
     uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }

@@ -207,6 +207,11 @@ void AlsaOutput::run() {
     }
 }
 
+long AlsaOutput::buffered_frames() {
+    std::lock_guard<std::mutex> l(mu_);
+    return frame_bytes_ ? static_cast<long>(fill_ / frame_bytes_) : -1;
+}
+
 size_t AlsaOutput::write(const uint8_t* data, size_t len, uint32_t timeout_ms) {
     std::unique_lock<std::mutex> l(mu_);
     if (!frame_bytes_) return 0;

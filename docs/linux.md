@@ -139,8 +139,10 @@ through the page reverts after 90 s unless confirmed from the new address.
 `/usr/local/bin/link-bt up` loads the Bluetooth driver (`bluetooth.ko`, `btmtk.ko`, `btmtksdio.ko` from
 `mainline/wifi/`, copied there by the initramfs like the Wi-Fi module: `kernel/build.sh` puts all four in the
 boot image) and links Fire OS's chip patch as
-`/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it offers the setup from a phone,
-and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md)). The modules stay
+`/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it wants the radio (the setup from a
+phone, or Bluetooth audio), and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md),
+[daemon.md](daemon.md#bluetooth-audio-bt_audiocpp)). The phones paired for audio and their link keys are in
+`<state>/bluetooth-paired` (0600), which a factory reset removes. The modules stay
 loaded (the kernel cannot unload them).
 
 ## Wi-Fi

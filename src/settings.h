@@ -25,6 +25,7 @@ struct Settings {
     std::string hires = "96";              // 96: 88.2/96 kHz offered where the kernel has them | 48: up to 48 kHz (restart)
     int line_in_gain = 8;                  // the ADC's gain on the RCA input, -15..15 dB (Amazon's: +8)
     std::string monitor = "off";           // off | no_server | idle: the input played on this Link directly
+    bool bluetooth_audio = false;          // a phone may play to the Link over Bluetooth (bt_audio.h)
     int signal_threshold = -50;            // dBFS: above it the input has a signal
     int signal_hold = 3;                   // s below the threshold before the signal counts as gone
     std::string line_out = "variable";     // the RCA outputs: variable (the player's volume) | fixed

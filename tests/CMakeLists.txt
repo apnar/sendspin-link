@@ -37,3 +37,7 @@ target_compile_features(mdns_tool PRIVATE cxx_std_20)
 sl_test(alsa_io_test alsa_io_test.cpp ${CMAKE_SOURCE_DIR}/src/alsa_output.cpp ${CMAKE_SOURCE_DIR}/src/alsa_capture.cpp ${CMAKE_SOURCE_DIR}/src/pcm_kernel.cpp)
 # The settings backup and restore's parsing, and the updater's version comparison
 sl_test(backup_test backup_test.cpp ${CMAKE_SOURCE_DIR}/src/backup.cpp ${CMAKE_SOURCE_DIR}/src/updater.cpp ${CMAKE_SOURCE_DIR}/src/settings.cpp ${CMAKE_SOURCE_DIR}/src/settings_schema.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
+# SBC against BlueZ's decoder (tests/data/sbc), and Bluetooth audio's protocols and drift resampler
+sl_test(sbc_test sbc_test.cpp ${CMAKE_SOURCE_DIR}/src/sbc_decoder.cpp)
+target_compile_definitions(sbc_test PRIVATE SL_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
+sl_test(bt_proto_test bt_proto_test.cpp ${CMAKE_SOURCE_DIR}/src/bt_sdp.cpp ${CMAKE_SOURCE_DIR}/src/avdtp.cpp ${CMAKE_SOURCE_DIR}/src/avrcp.cpp)

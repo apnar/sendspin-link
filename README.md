@@ -26,7 +26,10 @@ volume knob. Amazon discontinued it, and without Alexa it does nothing. This pro
   WPA2 or WPA3, IPv4 and IPv6), updates of the player and a settings backup;
 - set up **from a phone** when it has no network: it offers Improv Wi-Fi over Bluetooth, and the Home Assistant
   app puts it on your Wi-Fi; or, from any phone or laptop, an open setup Wi-Fi network of its own whose page
-  (a captive portal) joins yours.
+  (a captive portal) joins yours;
+- optionally a **Bluetooth speaker** for a phone (off by default): paired from the settings page or Home Assistant,
+  the phone's volume is the Link's, the action button plays and skips on the phone, and whichever starts last,
+  the phone or Music Assistant, has the outputs.
 
 It runs a small **Alpine Linux** on a **mainline Linux 6.18 kernel** with drivers for the Link's codecs, LEDs,
 knob, Wi-Fi and Bluetooth: about 20 MB of RAM in use, up in a few seconds, no Android or Fire OS code running (only
@@ -88,13 +91,13 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Volume knob, action button, LED ring | **work**: volume (this player's or the group's), play/pause (or mute), two presses for the next track and three for the previous, a 10 s hold to reset the network, lights for start-up, volume, muted, no network, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
-| Settings page (`http://<link>/`) | **works**: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
+| Settings page (`http://<link>/`) | **works**: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), Bluetooth audio (on or off, pairing, forgetting a phone), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
 | Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, kept once it has run a minute with its parts up (the page, Home Assistant's API, the sound card) and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s) or never gets its parts up in 5 minutes (the keep checked on the Link, 2026-12-15), or by hand, every step safe against a power cut; a player that needs a newer Linux root than the Link's is refused; without a page password, an install, a rollback, a factory reset or a first page password waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
 | Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 10.94.173.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); a phone's captive-portal sign-in not yet tried |
-| Bluetooth audio | not done (Bluetooth itself works: LE, for the setup) |
+| Bluetooth audio | **built, not yet tried with a phone** (2026-12-15): an A2DP sink on the kernel's own Bluetooth stack, no BlueZ: SBC at 16 to 48 kHz (our own decoder, within a few LSB of BlueZ's in every mode), AVRCP absolute volume both ways and the action button's play, pause, next and previous, delay reporting so a phone's video waits for the sound, a drift-corrected buffer, pairing ("just works") only in a 2-minute window opened from the page or Home Assistant, only paired phones let in. Off by default. Checked on the Link: classic Bluetooth on beside the phone setup's LE (each keeps the radio while the other lets go), the device class and name, the pairing window (discoverable, bondable, its light). The protocols are unit-tested and fuzzed ([docs/daemon.md](docs/daemon.md#bluetooth-audio-bt_audiocpp)) |
 | A persistent (untethered) unlock | not available for the Link; see below |
 
 ## The catch: a tethered boot
@@ -134,14 +137,16 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
  Home Assistant ──ESPHome native API (Noise)──▶ sendspin-link ◀──HTTP── browser (settings page)
         └── hands the Sendspin pairing token to Music Assistant, which pairs by itself
  phone app / Bluetooth proxy ──Improv over BLE (no network only)──▶ sendspin-link ──▶ link-net (Wi-Fi, on trial)
+ phone ──A2DP (SBC) + AVRCP over Bluetooth (optional, paired)──▶ sendspin-link ──▶ the outputs
 ```
 
 - **sendspin-link** ([docs/daemon.md](docs/daemon.md)): one C++ daemon on the official
   [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) library (player, source and controller roles), talking
   only to the kernel: raw ALSA ioctls for output, capture and the mixer, sysfs for the LEDs, evdev for the knob,
   the button and the plug switches, its own small mDNS responder (`_sendspin._tcp` and `_esphomelib._tcp`). It also serves
-  the settings page and the ESPHome API itself, runs the sub out's crossover, and serves the Improv setup over
-  Bluetooth through the kernel's management interface (no BlueZ). One static binary.
+  the settings page and the ESPHome API itself, runs the sub out's crossover, and serves the Improv setup and,
+  optionally, Bluetooth audio from a phone through the kernel's Bluetooth sockets and management interface (no
+  BlueZ). One static binary.
 - **Settings** ([docs/settings.md](docs/settings.md)): the page, its files on userdata, the network's
   try-then-confirm changes, the password, the JSON API.
 - **Home Assistant** ([docs/home-assistant.md](docs/home-assistant.md)): the ESPHome device, its entities, the
@@ -224,6 +229,8 @@ something.
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
 | Three green flashes of the button and the ring | done: the network is DHCP and automatic again, the settings page has no password; they show even if you're still holding, then the button stays dark until you let go |
+| **Bluetooth audio** | |
+| Two lights opposite each other circle the ring anticlockwise, the button blinks blue twice a second | pairing is open (2 minutes, from *Pair a phone* on the settings page or Home Assistant): pick the Link in the phone's Bluetooth settings. It closes once a phone has paired |
 | **Setup from a phone** (only while the Link has no network) | |
 | The button breathes blue, slowly (every 3 s) | the setup is offered: over Bluetooth, and (with *Setup Wi-Fi network* on) as its own Wi-Fi network |
 | The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
@@ -293,8 +300,9 @@ tests/link-net/run.sh && tests/link-update/run.sh
 ```
 
 The parsers that take network or radio input (the settings page, the ESPHome API, mDNS, the settings forms, a
-backup to restore, the Bluetooth GATT server and Improv's packets) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover
-Improv's rules, the sub out's crossover and the tone controls, the DAC's volumes, the LED animations, the WPA2 key
+backup to restore, the Bluetooth GATT server and Improv's packets, and Bluetooth audio's SDP, AVDTP, AVRCP, media
+packets and SBC frames) have libFuzzer harnesses in `fuzz/`. Unit tests with sanitizers cover the SBC decoder
+against BlueZ's (stored streams in every mode), Bluetooth audio's protocols and its drift resampler, Improv's rules, the sub out's crossover and the tone controls, the DAC's volumes, the LED animations, the WPA2 key
 derivation, mDNS, the clock and timezone, backups, the audio threads' deferred log and the settings page against the
 settings' table. Snapshot tests
 hold what Home Assistant and the settings page see; a route test drives the page's API (the Host check, the
@@ -317,7 +325,9 @@ src/                    sendspin-link: app (the parts and the main loop), settin
                         link_hw + link_leds +
                         led_frames + link_controls (the Link's hardware), web_ui + web_page.h (the settings
                         page), esphome_api, mdns_responder, improv + gatt_server + ble_peripheral (the setup
-                        from a phone), util/ (shared helpers), host_audio.h (PC stand-ins):
+                        from a phone), bt_radio (the Bluetooth controller, shared), bt_audio + bt_sdp + avdtp +
+                        avrcp + sbc_decoder + drift_resampler.h (Bluetooth audio), util/ (shared helpers),
+                        host_audio.h (PC stand-ins):
                         docs/daemon.md#source-layout
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
@@ -334,10 +344,12 @@ tools/ma-pair.py        pairs the player in Music Assistant with its token (with
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
 tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), web_api_test.py (the
-                        page's routes), mdns_interop_test.py (python-zeroconf), the C++ unit tests (ctest),
+                        page's routes), mdns_interop_test.py (python-zeroconf), the C++ unit tests (ctest;
+                        data/sbc: SBC streams and BlueZ's decoding of them),
                         snapshots/ + snapshot.py (what Home Assistant and the page see), link-net/ and
                         link-update/ (the scripts against stub tools)
-fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, backups, Bluetooth GATT), seeds,
+fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, backups, Bluetooth GATT,
+                        Bluetooth audio), seeds,
                         run.sh
 .github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
                         clang-tidy, shellcheck, ruff), release (the player for a tag, for the page's updates),

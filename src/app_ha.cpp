@@ -106,6 +106,7 @@ EsphomeApi::State App::ha_state(uint32_t key) {
         case HK_MA_CONNECTED: st.b = s.connected; break;
         case HK_CLIPPING: st.b = s.clipping; st.missing = !cap_; break;
         case HK_LAST_RESTART: st.s = start_reason_; break;
+        case HK_BT_STATE: st.s = s.bluetooth; st.missing = s.bluetooth.empty(); break;
         default: st.missing = true;
     }
     return st;
@@ -119,6 +120,9 @@ void App::ha_command(uint32_t key, const EsphomeApi::State& v) {
             restart_for("restarted from Home Assistant", 300);
         } else if (key == HK_TEST_TONE) {
             LOGI("tone", "asked by Home Assistant: %s", one_line(test_tone()).c_str());
+        } else if (key == HK_BT_PAIR) {
+            LOGI("bt-audio", "pairing asked by Home Assistant: %s",
+                 one_line(bluetooth_action({{"action", "pair"}})).c_str());
         } else if (key == HK_REBOOT && net_.enabled()) {
             LOGI("reboot", "asked by Home Assistant");
             sl::proc::run({"/sbin/reboot"}, false);
@@ -154,6 +158,7 @@ void App::publish_status() {
     if (!told_any_ || st.streaming != told_.streaming) keys.push_back(HK_STREAMING);
     if (!told_any_ || st.input != told_.input) keys.push_back(HK_CUR_INPUT);
     if (!told_any_ || st.headphones != told_.headphones) keys.push_back(HK_HEADPHONES);
+    if (ON_LINK && (!told_any_ || st.bluetooth != told_.bluetooth)) keys.push_back(HK_BT_STATE);
     if (!told_any_ || st.iface != told_.iface) {
         keys.push_back(HK_CONNECTION);
         keys.push_back(HK_WIFI_SIGNAL);

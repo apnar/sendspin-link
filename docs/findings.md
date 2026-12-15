@@ -130,6 +130,15 @@ Details in [kernel.md](kernel.md). What cost time:
   password (SAE attempts, scans), a phone's Bluetooth link times out after a minute or so. A good password switches
   in seconds and the link stays. So a phone's network change on trial stops as soon as wpa_supplicant sets the
   network aside (`TEMP-DISABLED`), which it does after a few failed attempts.
+- 2026-12-15, Bluetooth audio: the controller is dual mode (BR/EDR, Secure Simple Pairing, Secure Connections,
+  LE; HCI 4.2), and classic Bluetooth works with `CONFIG_BT_BREDR` off: in 6.18 that option only builds SCO (voice
+  links); A2DP and AVRCP need nothing but L2CAP. Its Bluetooth address looks like a
+  placeholder; the management interface's Set Public Address takes a new one (the driver has `btmtk_set_bdaddr`)
+  and Read Controller Info shows it, until the controller powers up again and the old one is back. Left as it is.
+- 2026-12-15, SBC: printed tables of the prototype filter lose their signs, and the synthesis window is not just
+  the prototype times -M: its sign also changes every 2M coefficients ((-1)^i for the i-th stretch of 2M). With
+  that, and `Proto_8_80[13]` negative (the zero crossing is between 12 and 13), our floating-point decoder agrees with
+  BlueZ's fixed-point one to 70-78 dB in every mode, and with the original signal exactly as well as BlueZ's.
 - A shell loop on the Link takes much longer per pass than its `sleep` suggests (forks of `cat`, `ip`, `wpa_cli`):
   a 60 s wait counted in half-second passes ran for nearly two minutes, past the trial it was meant to fit in.
   Waits in link-net now go by `/proc/uptime`.

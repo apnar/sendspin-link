@@ -22,6 +22,7 @@ struct Status {
     int wifi_signal = 0;         // dBm while on Wi-Fi
     float soc_temp = NAN;        // °C (mainline kernel)
     std::string wifi_security;   // WPA3, WPA2, Open while on Wi-Fi
+    std::string bluetooth;       // Bluetooth audio for Home Assistant: Off, Ready, Pairing, Connected: <phone>, ...
     // since the daemon started: the output's underruns and stalls, the line-in's overruns and stalls
     uint32_t underruns = 0, out_stalls = 0, overruns = 0, in_stalls = 0;
 };

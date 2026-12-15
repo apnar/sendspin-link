@@ -18,7 +18,7 @@ echo "=== start (Linux) $(date)" >> $L
 # back to Ethernet/automatic with DHCP under the default host name.  Done here, with the player stopped, so nothing
 # it holds is written back.  The log and the update folder stay
 if [ -f $S/factory-reset ]; then
-    rm -f $S/settings.conf $S/volume $S/esphome-key $S/pairing-token $S/sendspin.state $S/been-online
+    rm -f $S/settings.conf $S/volume $S/esphome-key $S/pairing-token $S/sendspin.state $S/been-online $S/bluetooth-paired
     rm -f /data/sendspin-linux/network.conf /data/sendspin-linux/network.conf.prev /data/sendspin-linux/localtime
     rm -f /etc/localtime   # (the daemon's copy in the root: UTC until Home Assistant gives the zone again)
     rm -f $S/factory-reset

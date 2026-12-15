@@ -32,6 +32,9 @@ std::vector<SettingDef> make() {
          .choices = {{"off", "Off"}, {"no_server", "While Music Assistant is away"}, {"idle", "Whenever nothing else plays"}},
          .ha = {.key = HK_MONITOR, .object_id = "play_input_here", .name = "Play the input here", .icon = "mdi:speaker-play",
                 .hw = true}});
+    add({.key = "bluetooth_audio", .type = D::BOOL, .flag = &S::bluetooth_audio,
+         .ha = {.key = HK_BLUETOOTH, .object_id = "bluetooth_audio", .name = "Bluetooth audio", .icon = "mdi:bluetooth-audio",
+                .hw = true}});
     add({.key = "signal_threshold", .type = D::INT, .num = &S::signal_threshold, .lo = -90, .hi = -10,
          .range = "-90 to -10 dBFS",
          .ha = {.key = HK_THRESHOLD, .object_id = "signal_threshold", .name = "Signal threshold", .icon = "mdi:waveform",

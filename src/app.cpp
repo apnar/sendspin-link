@@ -120,6 +120,11 @@ void App::make_player() {
     player_listener_.out = {[this, out](uint32_t r, uint8_t c, uint8_t b) {
                                 std::lock_guard<std::mutex> l(out_mu_);
                                 const Owner was = owner_.load();
+                                // (a phone that started after this stream: the stream's chunks dropped until it
+                                // stops, bt_tick)
+                                if (was == Owner::BLUETOOTH && bt_block_stream_.load()) return false;
+                                if (was == Owner::BLUETOOTH)
+                                    LOGI("bt-audio", "a stream from Music Assistant takes the output from Bluetooth");
                                 if (was == Owner::MONITOR)
                                     LOGI("monitor", "a stream from Music Assistant: the input off this Link's outputs");
                                 if (was == Owner::TONE) LOGI("tone", "a stream started: the test tone stops");
@@ -261,6 +266,7 @@ int App::run() {
     for (size_t i = mac_.size() >= 8 ? mac_.size() - 8 : 0; i < mac_.size(); i++)
         if (mac_[i] != ':') node_ += static_cast<char>(tolower(static_cast<unsigned char>(mac_[i])));
     clock_.start();
+    start_bluetooth();   // (before the API and the page, which read it, and the setup, which shares its radio)
     start_api();
     start_web();
     start_setup();
@@ -410,6 +416,12 @@ void App::refresh_status() {
     s.wifi_signal = net_.wifi_signal();
     s.wifi_security = net_.wifi_security();
     if (ON_LINK) s.soc_temp = soc_temp();
+    if (bt_) {
+        const BtAudio::Status b = bt_->status();
+        const std::string who = b.device.empty() ? "" : ": " + b.device;
+        s.bluetooth = b.state == "off" ? "Off" : b.state == "ready" ? "Ready" : b.state == "pairing" ? "Pairing"
+                    : b.state == "playing" ? "Playing" + who : "Connected" + who;
+    }
 }
 
 // A new host name (a network change confirmed, or reverted back): start again, for the mDNS name.  And the main
@@ -525,6 +537,7 @@ void App::controls() {
         }
     }
     page_controls();
+    bt_tick();
     monitor_tick();
     visual_tick();
     hw_.leds_muted(player_listener_.muted.load());
@@ -553,6 +566,19 @@ bool App::group_playing() const {
 
 void App::button_presses(int count, const std::string& button) {
     using C = SendspinControllerCommand;
+    // the phone's while it has the output, or is connected and played last with nothing else playing here (its play
+    // goes to it): play/pause, next, previous as AVRCP keys.  ("mute": the Link's own, as always)
+    if (bt_ && bt_->connected() && button == "play_pause" &&
+        (owner_.load() == Owner::BLUETOOTH ||
+         (!player_listener_.playing() && bt_->last_audio_ms() && mono_ms() - bt_->last_audio_ms() < 30 * 60 * 1000))) {
+        if (player_listener_.muted.load()) set_muted(false);
+        const Avrcp::Key k = count >= 3 ? Avrcp::PREVIOUS : count == 2 ? Avrcp::NEXT
+                           : bt_->streaming() ? Avrcp::PAUSE : Avrcp::PLAY;
+        bt_->key(k);
+        LOGI("button", "to the phone: %s", k == Avrcp::PREVIOUS ? "previous" : k == Avrcp::NEXT ? "next"
+                                           : k == Avrcp::PAUSE ? "pause" : "play");
+        return;
+    }
     ButtonState st;
     st.muted = player_listener_.muted.load();
     st.playing = group_playing();
@@ -622,6 +648,8 @@ std::string App::test_tone() {
     if (stopping_.load()) return sl::json_fail("the player is stopping");
     if (tone_on_.load()) return sl::json_fail("a test tone is playing");
     if (owner_.load() == Owner::MONITOR) return sl::json_fail("the input plays here (Play the input here): stop it first");
+    if (owner_.load() == Owner::BLUETOOTH || (bt_ && bt_->streaming()))
+        return sl::json_fail("a phone plays over Bluetooth: stop it first");
     if (player_listener_.playing() || group_playing_now_.load()) return sl::json_fail("something is playing: stop it first");
     if (player_listener_.muted.load()) return sl::json_fail("the player is muted: unmute it first");
     if (player_listener_.vol.load() == 0) return sl::json_fail("the volume is 0: turn it up first");
@@ -640,7 +668,7 @@ void App::tone_run() {
     {
         std::lock_guard<std::mutex> l(out_mu_);
         // (checked again under the lock: a stream may have started since test_tone())
-        if (!player_listener_.playing() && owner_.load() != Owner::MONITOR) {
+        if (!player_listener_.playing() && owner_.load() != Owner::MONITOR && owner_.load() != Owner::BLUETOOTH) {
             if (owner_.load() != Owner::NONE) out_->close();
             owner_.store(Owner::TONE);
             ours = out_->configure(RATE, 2, 16);
@@ -725,7 +753,8 @@ void App::monitor_tick() {
         mode = cfg_.monitor;
     }
     const int64_t now = mono_ms();
-    const bool quiet = cap_->signal_present() && !tone_on_.load() && !player_listener_.playing();
+    const bool quiet = cap_->signal_present() && !tone_on_.load() && !player_listener_.playing() &&
+                       !(bt_ && bt_->streaming()) && owner_.load() != Owner::BLUETOOTH;
     if (!quiet) mon_idle_since_ms_ = -1;
     else if (mon_idle_since_ms_ < 0) mon_idle_since_ms_ = now;
     bool want = quiet && mode != "off" && now >= mon_retry_ms_;
@@ -737,7 +766,9 @@ void App::monitor_tick() {
     if (!l.owns_lock()) return;
     if (want) {
         // checked again under the lock: a stream or the tone may have taken the output since
-        if (player_listener_.playing() || tone_on_.load() || owner_.load() == Owner::TONE) return;
+        if (player_listener_.playing() || tone_on_.load() || owner_.load() == Owner::TONE ||
+            owner_.load() == Owner::BLUETOOTH)
+            return;
         if (owner_.load() != Owner::NONE) out_->close();
         owner_.store(Owner::MONITOR);
         if (out_->configure(AlsaCapture::RATE, AlsaCapture::CHANNELS, static_cast<uint8_t>(cap_->bits()))) {
@@ -864,6 +895,9 @@ void App::stop() {
     ble_.reset();
     improv_.reset();
     api_.reset();
+    if (bt_) bt_->stop();           // (its feeder writes to the output: stopped before it closes; after the API, whose
+    bt_.reset();                    // button reaches it)
+    radio_.reset();
     if (cap_) cap_->stop();
     client_->stop();
     {
@@ -872,6 +906,7 @@ void App::stop() {
         owner_.store(Owner::NONE);
     }
     hw_.leds_setup(0);
+    hw_.leds_bt_pairing(false);
     hw_.leds_off();
 }
 

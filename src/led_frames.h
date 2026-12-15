@@ -21,6 +21,7 @@ struct LedInputs {
     // (it faces the room); the button, on the back, says the same where it can
     int setup = 0;              // 1 offering the setup over Bluetooth, 2 a phone waits for the button
     bool confirm = false;       // the settings page waits for a press of the button
+    bool bt_pairing = false;    // Bluetooth audio's pairing window is open (bt_audio.h)
     bool net_down = false;      // no network: no address on a live link (App::network_light)
     bool muted = false;         // the player muted
     bool connected_pending = false;   // READY ends in CONNECTED instead of the volume
@@ -32,7 +33,7 @@ struct LedInputs {
 enum class LedNext { DRAW, OFF, VOLUME, CONNECTED };
 
 // Whether anything holds that REST shows
-inline bool led_resting(const LedInputs& in) { return in.setup || in.confirm || in.net_down || in.muted; }
+inline bool led_resting(const LedInputs& in) { return in.setup || in.confirm || in.bt_pairing || in.net_down || in.muted; }
 
 // The frame of animation a at t ms since it started, into b (zeroed first)
 LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]);

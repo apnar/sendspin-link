@@ -23,6 +23,7 @@ public:
     // The resting states (led_frames.h REST), shown whenever nothing else plays
     void setup(int mode);                      // 1 offering the setup, 2 a phone waits; 0 none
     void confirm(bool on);                     // the page waits for a press
+    void bt_pairing(bool on);                  // Bluetooth audio's pairing window open
     void muted(bool on);                       // the player muted
     void net_down(bool on);                    // no network address
     // The visualizer's frame (led_frames.h led_visual), drawn when nothing else shows: no animation, no resting

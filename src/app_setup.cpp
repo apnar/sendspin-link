@@ -190,11 +190,12 @@ void App::start_setup() {
         return net_.join(ssid, pass, url, why);
     };
     improv_ = std::make_unique<Improv>(ih);
-    ble_ = std::make_unique<BlePeripheral>(improv_->gatt());
+    if (!radio_) radio_ = std::make_unique<BtRadio>();
+    ble_ = std::make_unique<BlePeripheral>(improv_->gatt(), *radio_);
     Improv* improv = improv_.get();
     ble_->on_connection = [improv](bool up) { improv->on_connection(up); };
     ble_->on_heard = [improv] { improv->on_heard(); };
     if (const char* t = getenv("SL_IMPROV_TIMES")) improv_->set_times(t);   // NOLINT(concurrency-mt-unsafe): at start
-    ble_->off_if_left_on();
+    radio_->off_if_left_on();
     improv_->start(ble_.get());
 }

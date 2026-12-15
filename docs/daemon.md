@@ -23,6 +23,7 @@ for the hardware, for protocol tests against a real server).
 | `app_ha.cpp`, `ha_bridge.cpp`, `ha_keys.h` | Home Assistant: the API's handlers, the entities and their states and commands, the entity keys |
 | `app_web.cpp` | the settings page's handlers and its JSON |
 | `app_setup.cpp` | the setup from a phone: Improv's hooks |
+| `app_bluetooth.cpp` | Bluetooth audio in the App: its start, its turn at the output, the phone's volume, the page's and Home Assistant's actions |
 | `settings.cpp`, `settings_schema.cpp`, `wpa_psk.cpp` | the settings files, each setting defined once, WPA2's key from a passphrase |
 | `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join (Bluetooth or the setup access point), the access point itself, the connection's status |
 | `updater.cpp`, `backup.cpp` | the player's updates through `link-update` (staged, on trial, rolled back), the settings backup and restore |
@@ -33,7 +34,9 @@ for the hardware, for protocol tests against a real server).
 | `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`, `button_logic.h` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button, and what a press does |
 | `host_audio.h` | the PC build's stand-ins for the audio and the hardware |
 | `esphome_api.cpp`, `web_ui.cpp` + `web_page.h`, `mdns_responder.cpp` | the ESPHome API, the settings page's server and page, mDNS |
-| `improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp` | the setup over Bluetooth: Improv's rules, the GATT server, the radio |
+| `improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp` | the setup over Bluetooth: Improv's rules, the GATT server, the LE peripheral |
+| `bt_radio.cpp` | the Bluetooth controller through the kernel's management socket, shared by the setup and Bluetooth audio |
+| `bt_audio.cpp`, `bt_sdp.cpp`, `avdtp.cpp`, `avrcp.cpp`, `sbc_decoder.cpp`, `drift_resampler.h` | Bluetooth audio from a phone: the sockets, pairing and the feed to the output; SDP, AVDTP, AVRCP; the SBC decoder; the clock-drift resampler |
 | `util/` | the clock, the log (and remote syslog), files, commands (no shell), text and JSON, network facts (IPv4 and IPv6), a thread's wake-up |
 | `third_party/` | sendspin-cpp's file persistence provider (copied: THIRD-PARTY.md) |
 
@@ -241,7 +244,8 @@ What each pattern looks like and means is the README's table, [The lights](../RE
 
 Improv Wi-Fi over Bluetooth LE, and the setup access point (an open Wi-Fi network whose page joins yours, run by
 `link-net ap`), while the Link has no network: [setup-from-a-phone.md](setup-from-a-phone.md). The
-radio is on only while the setup is offered; the action button's press goes to a phone that waits for it before
+radio (`bt_radio.cpp`, shared with Bluetooth audio) is on only while the setup is offered or Bluetooth audio is on;
+the action button's press goes to a phone that waits for it before
 anything else; the ring shows the setup under everything else (`leds_setup`).
 
 Threads: the link's own (`BlePeripheral`: accepts one phone, answers it through the `GattServer`, sends the
@@ -249,6 +253,56 @@ notifications), Improv's worker (the rules, and the blocking hooks: a scan, a ne
 lock released), and the main loop (the button's press, the ring). A network change from a phone and the settings
 page's network handlers share one lock (`net_change_mu`): one change at a time. At shutdown the web server goes
 first (its status reads Improv), then Improv (the radio off), then the link.
+
+## Bluetooth audio (`bt_audio.cpp`)
+
+A phone, tablet or computer plays to the Link as to a Bluetooth speaker: an A2DP sink with AVRCP, off by default
+(the `bluetooth_audio` setting). It is our own, on Linux's Bluetooth sockets: BlueZ would need the controller to
+itself, and the setup over Bluetooth LE already drives it through the kernel's management socket. So both go
+through one `BtRadio` (`bt_radio.cpp`), whose two users each keep the radio on: the setup (LE only) and audio
+(classic Bluetooth too). While audio is on the controller is connectable, with Secure Simple Pairing and no input
+or output ("just works": no code), the class of a loudspeaker (`0x240414`), the Link's name, and the paired phones'
+link keys loaded; LE stays on for the setup. The kernel's `CONFIG_BT_BREDR` is not needed for any of it: it only
+adds SCO (voice calls).
+
+| PSM | | |
+|---|---|---|
+| 1 | SDP (`bt_sdp.cpp`) | three records: an A2DP 1.3 sink (a speaker and an amplifier), an AVRCP 1.5 target (category 2: absolute volume), an AVRCP controller (category 1: the keys); search, attribute and search-attribute requests, with continuation |
+| 25 | AVDTP (`avdtp.cpp`) | one stream endpoint: SBC at 16, 32, 44.1 or 48 kHz, any channel mode, block length, subbands and allocation, bitpool 2 to 53, and delay reporting; discover, get (all) capabilities, set, get and re-configuration, open, start, suspend, close, abort. Its second channel is the media: RTP carrying SBC |
+| 23 | AVCTP for AVRCP (`avrcp.cpp`) | as a target: the events it notifies (volume changed), the volume notification, the phone's absolute volume, unit and subunit info; as a controller: play, pause, next and previous as pass-through keys |
+
+**Who gets in.** The sockets on PSM 23 and 25 ask the kernel for an encrypted link (`BT_SECURITY_MEDIUM`), so a
+phone needs a link key; the kernel pairs only while the controller is bondable, which is only in the pairing window
+(`Pair a phone` on the page or in Home Assistant: 2 minutes, discoverable too, closed by the first phone to pair).
+And a phone not on the Link's own list is turned away at the socket even if it got through the kernel some other
+way (a pairing that keeps no key). SDP answers anyone, as on every Bluetooth device. The list, with each phone's
+link key and name: `<state>/bluetooth-paired` (0600); a factory reset removes it, a backup never holds it, and
+*Forget* removes a phone from it and from the kernel. One phone streams at a time.
+
+**The audio.** Each media packet's SBC frames are decoded (`sbc_decoder.cpp`: our own, floating point, from the
+A2DP specification's appendix; within 3 to 16 LSB of BlueZ's fixed-point decoder in every mode, `tests/sbc_test`)
+into a buffer that holds back 120 ms, for the phone's uneven delivery. A thread (SCHED_FIFO, below the output's)
+feeds the output from it 10 ms at a time while the output's own buffer is under 40 ms, through `DriftResampler`: a
+windowed sinc (32 taps, Kaiser) whose ratio, within +-0.3 %, keeps the buffer at its mark against the difference
+between the phone's clock and the DAC's (at a ratio of exactly 1 it passes the samples through unchanged). The
+phone is told the whole delay (the buffer, the output's buffer, the DMA and the DAC: about 200 ms) by AVDTP's delay
+report, so its video waits for the sound. Stereo, 16 bits, at the stream's rate: never resampled otherwise.
+
+**Whose the output is** (`app_bluetooth.cpp`, `bt_tick`): the newest wins. A phone that starts playing takes the
+output; if Music Assistant plays here it is paused (stopped, for a source without pause), and its chunks are
+dropped until it has stopped. A stream from Music Assistant that starts while the phone plays takes the output back,
+and the phone gets a pause. The local monitor and the test tone give way to the phone. When the phone stops
+(suspended, or nothing for 1.5 s) the output is let go.
+
+**The volume and the button.** The phone's absolute volume is this player's volume (Music Assistant sees it change,
+as with the knob), and this player's volume, from the knob, Music Assistant or the page, goes back to the phone's
+slider. While the phone's music has the output, or the phone is connected and played last (in the last 30 minutes)
+with nothing else playing here, the action button (when it is set to play/pause) goes to the phone: one press plays
+or pauses, two skip, three go back.
+
+Threads: one reads every socket and decodes; one feeds the output; the radio's own reads the management socket
+(command answers, and events: a new link key, a connection, a pairing's question, which the kernel answers itself
+for "just works"). The status and actions are safe from any thread.
 
 ## Latency: `sendspin-link -L`
 
@@ -292,7 +346,7 @@ cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPI
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build build-fuzz
 fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in build-fuzz/crash-TARGET/
-#                                    (http, esphome, mdns, settings, gatt, backup)
+#                                    (http, esphome, mdns, settings, gatt, backup, bt)
 
 # the unit tests (built with the fuzzers, or alone with -DSL_TESTS=ON and any compiler)
 ctest --test-dir build-fuzz --output-on-failure
@@ -309,6 +363,10 @@ ctest --test-dir build-fuzz --output-on-failure
 #   alsa_io_test        the output and the capture against a fake PCM device
 #   backup_test         the settings backup and restore, the updater's version comparison
 #   log_test            the audio threads' deferred log lines: order, their own time, a full buffer
+#   sbc_test            the SBC decoder against BlueZ's (tests/data/sbc: streams from sbcenc in five modes and
+#                       sbcdec's decoding of them), a bad CRC, a short frame, garbage
+#   bt_proto_test       SDP, AVDTP and AVRCP: a phone's messages byte for byte and the answers; the drift
+#                       resampler (unchanged at 1, the pitch moved by just the ratio)
 
 # the mDNS replies read by python-zeroconf
 pip install zeroconf && python3 tests/mdns_interop_test.py build-fuzz/tests/mdns_tool
@@ -339,6 +397,7 @@ clang-tidy -p build-tidy --warnings-as-errors='*' src/*.cpp src/util/*.cpp
 | `fuzz_mdns` | received mDNS packets | every answer is a well-formed response |
 | `fuzz_settings` | settings and network forms, every byte | each saved file reads back to the same settings; nothing bound for `network.conf` (sourced by shell) holds a shell metacharacter |
 | `fuzz_backup` | a backup file for `/api/restore` | a parsed file's keys and values are single lines (the Wi-Fi name and password aside, stored hex-encoded); a control character anywhere is refused |
+| `fuzz_bt` | a run of packets through one SDP server, AVDTP sink or AVRCP target (state carried across), or as media packets whose SBC frames are decoded | SDP answers within the MTU; a media packet's frames lie inside it; a decoded frame's length is inside what was given |
 | `fuzz_gatt` | a run of ATT PDUs from a phone in Bluetooth range (up to and past the 517-byte MTU) through the GATT server into Improv, then every notification; the input as an Improv packet's strings | no response or notification exceeds the MTU; notifications are well formed |
 
 Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What they found (2026-12-10):
@@ -356,6 +415,9 @@ Seeds are in `fuzz/corpus/`; the working corpus grows in `build-fuzz/`. What the
 - 2026-12-15, `fuzz_backup` within seconds: **a backup's lines kept control characters** (a lone carriage return
   inside a key or value, NULs in the header). The settings' own checks refuse most such values downstream, but a
   backup is plain text: a control character anywhere now refuses the file.
+- 2026-12-15, `fuzz_bt` within minutes: **an RTP media packet with padding larger than itself** (and CSRCs past its
+  end) made the media parser read past the packet. Only a paired phone could send one; the padding is now checked
+  against what is left after the header.
 
 Left as they are: `cert-err33-c` (unchecked `fprintf`), musl's `strerror` (thread-safe there), `atoi` on the command
 line, `setenv("TZ")` from the time handler (a theoretical race with another thread reading the time zone).

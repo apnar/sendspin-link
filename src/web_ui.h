@@ -56,6 +56,7 @@ public:
         // action=volume (volume=0..100), mute, unmute, play, pause, next, previous: as the knob and the button do
         std::function<std::string(const std::map<std::string, std::string>&)> control;
         std::function<std::string()> test_tone;   // left, right, then 50 Hz for the sub, while nothing plays
+        std::function<std::string(const std::map<std::string, std::string>&)> bluetooth;   // pair, stop_pairing, forget
         std::function<std::string()> wifi_scan;   // Wi-Fi networks in range, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> wifi_test;   // a test join, JSON
         std::function<std::string(const std::map<std::string, std::string>&)> setup_join;  // the access point's join

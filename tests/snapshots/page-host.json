@@ -64,6 +64,7 @@
    "line_in_bits": "24",
    "line_in_gain": "8",
    "monitor": "off",
+   "bluetooth_audio": "off",
    "signal_threshold": "-50",
    "signal_hold": "3",
    "line_out": "variable",

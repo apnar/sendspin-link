@@ -46,6 +46,12 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   the server down), or whenever nothing else plays here (after 5 s of signal, so that Music Assistant starting the
   input on the house comes first). A stream from Music Assistant takes the outputs over at once; the line-in still
   streams to Music Assistant meanwhile.
+- **Bluetooth audio** (off by default): a phone, tablet or computer plays to the Link as to a Bluetooth speaker.
+  On, the radio stays on (sharing its antenna with Wi-Fi: on 2.4 GHz Wi-Fi the music may stutter). *Pair a phone*
+  opens pairing for 2 minutes (no code; the first phone to pair closes it), each paired phone is listed with a
+  *Forget* button, and *Now* says what it is doing (ready, pairing, connected, playing, with the phone's name) and
+  the stream (`SBC 44.1 kHz joint stereo, bitpool 2-53`). The phone's volume is the Link's; whichever starts last,
+  the phone or Music Assistant, has the outputs ([daemon.md](daemon.md#bluetooth-audio-bt_audiocpp)).
 - **Outputs**: the **highest rate** the player offers (up to 96 kHz: a hi-res track plays at its own 88.2 or
   96 kHz; or up to 48 kHz, for an S/PDIF receiver that cannot take more). The RCA outputs **volume-controlled** or at
   a **fixed line level** (for an amplifier with its own volume control: Music Assistant's volume then changes only
@@ -196,6 +202,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `line_in_bits` | `24` | `24`, `16` (the line-in's samples to Music Assistant, FLAC either way; restarts the player) |
 | `line_in_gain` | `8` | -15 to 15 (dB: the ADC's gain on the RCA input; +8 is Amazon's) |
 | `monitor` | `off` | `off`, `no_server` (the input plays on this Link while no Music Assistant is connected), `idle` (whenever nothing else plays here, after 5 s of signal) |
+| `bluetooth_audio` | `off` | `on`, `off`: a phone may play to the Link over Bluetooth (A2DP) |
 | `signal_threshold` | `-50` | -90 to -10 (dBFS) |
 | `signal_hold` | `3` | 1 to 600 (seconds) |
 | `line_out` | `variable` | `variable`, `fixed` |
@@ -354,6 +361,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/backup` | the backup file (with the header `X-Sendspin-Link: 1`); `?secrets=1` with the passwords (only while the page has one) |
 | `GET /api/diagnostics` | the diagnostics file (with the header `X-Sendspin-Link: 1`); no passwords in it |
 | `POST /api/test-tone` | while nothing plays: 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz for the sub, at the player's volume; `{"ok", "seconds"}` or why not |
+| `POST /api/bluetooth` | `action`: `pair` (opens pairing for 2 minutes: `{"ok", "seconds"}`), `stop_pairing`, or `forget` with `addr` (`AA:BB:CC:DD:EE:FF`, a paired phone); `pair` only while Bluetooth audio is on. The status' `bluetooth` says `on`, `state` (`off`, `ready`, `pairing`, `connected`, `playing`), `device`, `codec`, `pairing_left` (s), `underruns`, `paired` (`addr`, `name`) |
 | `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
 | `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "password_skipped", "network", "note"}` (`password_skipped`: the file's page password, not taken onto a page without one) |
 | `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`). Like the scan and the test, on a thread of its own: two such at once, a third gets 503 |

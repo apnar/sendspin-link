@@ -8,7 +8,8 @@
 // server dials our WebSocket; -s dials a known server as well.  Settings: settings.conf in the state folder and, on
 // Linux, network.conf, both changed through the settings page the daemon serves itself (web_ui; docs/settings.md).
 // Home Assistant: an ESPHome device (esphome_api; docs/home-assistant.md), through which Music Assistant pairs by
-// itself.  Setup from a phone: Improv over Bluetooth (improv; docs/setup-from-a-phone.md).
+// itself.  Setup from a phone: Improv over Bluetooth (improv; docs/setup-from-a-phone.md).  Bluetooth audio from a
+// phone (bt_audio, off by default): its own owner of the output.
 //
 // Threads: the main loop (here: settings applied, status, controls, LEDs, announcements), the web page's, the ESPHome
 // API's, the Bluetooth link's and Improv's, the audio output's and capture's, the controls' and sendspin-cpp's own,
@@ -33,6 +34,7 @@
 #include "file_persistence_provider.h"
 #include "improv.h"
 #include "ble_peripheral.h"
+#include "bt_audio.h"
 #include "mdns_responder.h"
 #include "net_control.h"
 #include "options.h"
@@ -193,11 +195,11 @@ private:
     std::atomic<bool> tone_on_{false}, tone_abort_{false}, stopping_{false};
     std::atomic<bool> group_playing_now_{false};     // group_playing() as the main loop last saw it, for other threads
 
-    // The output's one owner at a time: the stream from Music Assistant, the local monitor, the test tone.  Every
-    // configure, close, write and clear of out_ is made under out_mu_ by the owner; a new owner closes the output
-    // first, so the old owner's buffered frames are dropped (and not reported to the library as the stream's).  The
-    // main loop only ever try_locks it (a stream's write can hold it for its timeout)
-    enum class Owner : uint8_t { NONE, STREAM, MONITOR, TONE };
+    // The output's one owner at a time: the stream from Music Assistant, the local monitor, the test tone, Bluetooth
+    // audio.  Every configure, close, write and clear of out_ is made under out_mu_ by the owner; a new owner closes
+    // the output first, so the old owner's buffered frames are dropped (and not reported to the library as the
+    // stream's).  The main loop only ever try_locks it (a stream's write can hold it for its timeout)
+    enum class Owner : uint8_t { NONE, STREAM, MONITOR, TONE, BLUETOOTH };
     std::mutex out_mu_;
     std::atomic<Owner> owner_{Owner::NONE};
 
@@ -205,6 +207,20 @@ private:
     // and no stream from Music Assistant plays here
     void monitor_tick();
     int64_t mon_idle_since_ms_ = -1, mon_retry_ms_ = 0;
+
+    // Bluetooth audio (app.cpp bt_tick): the newest wins.  A phone that starts while Music Assistant plays here
+    // pauses it and takes the output (the stream's chunks are dropped until it stops: bt_block_stream_); a stream
+    // that starts while the phone plays takes it back, and the phone is paused.  The local monitor yields to it
+    void start_bluetooth();
+    void bt_tick();
+    void bt_take(bool pause_server);                // main loop, out_mu_ held
+    std::string bluetooth_action(const std::map<std::string, std::string>& form);   // the page's /api/bluetooth
+    std::atomic<uint32_t> bt_grant_{0};             // counts the output's grants to Bluetooth (bt_audio.h Hooks)
+    std::atomic<bool> bt_block_stream_{false};
+    std::atomic<int> bt_volume_req_{-1};            // the phone's volume, for the main loop to apply
+    bool bt_prev_ = false, bt_want_take_ = false, bt_paused_phone_ = false;
+    int bt_vol_sent_ = -1;
+    int64_t bt_retry_ms_ = 0;
     std::string syslog_applied_ = "\x01";    // the remote syslog last set (main loop)
     std::thread tone_thread_;
 
@@ -252,8 +268,10 @@ private:
     std::unique_ptr<WebUi> web_;
     std::unique_ptr<Updater> updater_;                // the page's updates (link-update)
     const int64_t started_ms_ = sl::mono_ms();        // for the update's trial: kept after a minute's run
+    std::unique_ptr<BtRadio> radio_;                  // before its users (destroyed after them)
     std::unique_ptr<Improv> improv_;
     std::unique_ptr<BlePeripheral> ble_;
+    std::unique_ptr<BtAudio> bt_;
 
     // The main loop's own state
     uint8_t saved_volume_ = 30;

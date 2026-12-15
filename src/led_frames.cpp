@@ -84,8 +84,9 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
         }
         case LedAnim::REST: {
             // The ring, by priority: the page waits for a press (all ten blink twice a second); a phone waits for the
-            // button (a light runs round, clockwise, with a tail); no network (alternate lights, a tick-tock once a
-            // second); muted (the whole ring breathes, every 3 s)
+            // button (a light runs round, clockwise, with a tail); Bluetooth pairing open (two lights opposite each
+            // other circle anticlockwise, once round in 2 s); no network (alternate lights, a tick-tock once a second);
+            // muted (the whole ring breathes, every 3 s)
             if (in.confirm) {
                 if ((t / 250) % 2 == 0)
                     for (int i = 0; i < 10; i++) b[LED_WHITE + i] = 0x60;
@@ -93,6 +94,10 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
                 int head = static_cast<int>((t / 120) % 10);
                 b[LED_WHITE + RING[head]] = 0x60;
                 b[LED_WHITE + RING[(head + 9) % 10]] = 0x20;
+            } else if (in.bt_pairing) {
+                const int head = 9 - static_cast<int>((t / 200) % 10);
+                b[LED_WHITE + RING[head]] = 0x60;
+                b[LED_WHITE + RING[(head + 5) % 10]] = 0x60;
             } else if (in.net_down) {
                 const int odd = static_cast<int>((t / 1000) % 2);
                 for (int i = odd; i < 10; i += 2) b[LED_WHITE + RING[i]] = 0x50;
@@ -102,7 +107,7 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
                 for (int i = 0; i < 10; i++) b[LED_WHITE + i] = v;
             }
             // The button: purple blinks for the page, blue for the setup (a pulse a second while a phone waits, a slow
-            // breath while it is offered), else the status light
+            // breath while it is offered), two quick blue blinks a second for Bluetooth pairing, else the status light
             if (in.confirm) {
                 if ((t / 250) % 2 == 0) {
                     b[LED_RED] = 0x90;
@@ -111,6 +116,9 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
             } else if (in.setup == 2) {
                 long ph = t % 1000;
                 b[LED_BLUE] = static_cast<uint8_t>(ph < 500 ? ph * 0xc0 / 500 : (1000 - ph) * 0xc0 / 500);
+            } else if (in.bt_pairing) {
+                const long ph = t % 1000;
+                if (ph < 120 || (ph >= 240 && ph < 360)) b[LED_BLUE] = 0xc0;
             } else if (in.setup == 1) {
                 long ph = t % 3000;
                 b[LED_BLUE] = static_cast<uint8_t>(ph < 1500 ? ph * 0x50 / 1500 : (3000 - ph) * 0x50 / 1500);

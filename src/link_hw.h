@@ -80,6 +80,7 @@ public:
     void leds_hold(int held_ms, int full_ms) { leds_.hold(held_ms, full_ms); }
     void leds_reset_done() { leds_.reset_done(); }
     void leds_setup(int mode) { leds_.setup(mode); }
+    void leds_bt_pairing(bool on) { leds_.bt_pairing(on); }
     void leds_confirm(bool on) { leds_.confirm(on); }
     void leds_muted(bool on) { leds_.muted(on); }
     void leds_net_down(bool on) { leds_.net_down(on); }

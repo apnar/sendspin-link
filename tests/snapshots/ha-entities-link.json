@@ -546,5 +546,32 @@
   "icon": "mdi:palette",
   "category": 1,
   "disabled_by_default": false
+ },
+ {
+  "kind": "SwitchInfo",
+  "key": 47,
+  "object_id": "bluetooth_audio",
+  "name": "Bluetooth audio",
+  "icon": "mdi:bluetooth-audio",
+  "category": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "ButtonInfo",
+  "key": 48,
+  "object_id": "bluetooth_pairing",
+  "name": "Pair a phone over Bluetooth",
+  "icon": "mdi:bluetooth-connect",
+  "category": 1,
+  "disabled_by_default": false
+ },
+ {
+  "kind": "TextSensorInfo",
+  "key": 49,
+  "object_id": "bluetooth",
+  "name": "Bluetooth",
+  "icon": "mdi:bluetooth",
+  "category": 0,
+  "disabled_by_default": false
  }
 ]

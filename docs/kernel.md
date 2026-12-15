@@ -18,7 +18,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | LEDs (AW9120), knob (rotary encoder), action button | work |
 | CPU supply (RT5738), frequency scaling 598 MHz–1.3 GHz, thermal sensors and throttling | work |
 | Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF); an access point on `ap0` beside `wlan0` (the setup network) | works |
-| Bluetooth LE (MT7668 SDIO function 2, `btmtksdio`) | works: advertising and one connection (the setup from a phone); classic Bluetooth audio not tried |
+| Bluetooth (MT7668 SDIO function 2, `btmtksdio`) | LE works: advertising and one connection (the setup from a phone). Classic (BR/EDR) is on as configured (connectable, Secure Simple Pairing, discoverable in a pairing window) for Bluetooth audio; a phone's stream not yet tried |
 | Software reboot through kexec (back into this image, not the bootloader) | works, about 10–15 s |
 | userdata checked with e2fsck at every boot | works |
 
@@ -124,8 +124,13 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
 
 ### Bluetooth
 
-- SDIO function 2 of the MT7668 (`037a:7668`), mainline's `btmtksdio`; LE only (`CONFIG_BT_BREDR` off), as
-  modules loaded by `link-bt` the first time the setup from a phone is offered ([setup-from-a-phone.md](setup-from-a-phone.md)).
+- SDIO function 2 of the MT7668 (`037a:7668`), mainline's `btmtksdio`, as modules loaded by `link-bt` the first
+  time the radio is wanted (the setup from a phone, or Bluetooth audio). The controller is dual mode (BR/EDR, SSP,
+  Secure Connections, LE: HCI 4.2). `CONFIG_BT_BREDR` is off and classic Bluetooth works anyway: in 6.18 that
+  option only adds SCO (voice links), and A2DP and AVRCP run on L2CAP, which is always there.
+- The chip's own Bluetooth address looks like a placeholder, likely every
+  unit's. The management interface takes a new one (`btmtk_set_bdaddr`), but the controller's next power-up puts
+  the old one back, so the Link keeps it: two Links within reach of one phone would look like one to it.
 - The chip patch is shared with Wi-Fi: whichever driver comes first loads it. Fire OS's (`mt7668_patch_e2_hdr.bin`,
   2023) has a second part only Bluetooth loads (sysram3, 8 KB); without it the firmware sends nothing but core
   dumps (packet type 0x80). linux-firmware's `mt7668pr2h.bin` (2018) has no such part but leaves LE deaf, so

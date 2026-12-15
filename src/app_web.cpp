@@ -98,6 +98,7 @@ void App::start_web() {
         return sl::json_ok(true);
     };
     if (ON_LINK) wh.test_tone = [this] { return test_tone(); };
+    if (bt_) wh.bluetooth = [this](const std::map<std::string, std::string>& form) { return bluetooth_action(form); };
     wh.save_network = [this](const std::map<std::string, std::string>& form) { return net_.save(form); };
     wh.confirm_network = [this] { return net_.confirm(); };
     wh.restart = [this] {
@@ -233,6 +234,15 @@ std::string App::status_json() {
     }
     j.add("ha_api", api_ != nullptr);
     if (api_) j.add("ha_key", api_->has_key()).add("ha_clients", api_->connected()).add("ha_node", node_);
+    if (bt_) {
+        const BtAudio::Status b = bt_->status();
+        std::string paired;
+        for (const auto& d : b.paired)
+            paired += (paired.empty() ? "" : ",") + sl::Json().add("addr", d.addr).add("name", d.name).str();
+        j.raw("bluetooth", sl::Json().add("on", b.on).add("state", b.state).add("device", b.device).add("codec", b.codec)
+                               .add("pairing_left", b.pairing_left).add("underruns", b.underruns)
+                               .raw("paired", "[" + paired + "]").str());
+    }
     return j.str();
 }
 

@@ -1,14 +1,14 @@
 // Bluetooth LE peripheral on Linux's own stack, for setting the Link up from a phone (improv.cpp): no BlueZ daemon.
-//   - the controller through the management socket (HCI_CHANNEL_CONTROL): powered, LE only, not bondable, a static
-//     random address of the unit's own (from the Ethernet MAC: the EEPROM's public address may be every unit's),
-//     and one connectable advertising instance whose data the caller gives;
+//   - the controller through BtRadio (bt_radio.h), as its SETUP user: LE on, not bondable, a static random address
+//     of the unit's own while classic Bluetooth is off (the EEPROM's public address may be every unit's), and one
+//     connectable advertising instance whose data the caller gives;
 //   - the phone's link through an L2CAP socket on the ATT channel (CID 4), one at a time, served by a GattServer.
-// up() loads the driver the first time (link-bt), down() switches the radio off again: it shares its antenna with
-// Wi-Fi, and is wanted only while the Link offers its setup.
+// up() has the radio on for the setup (the driver loaded the first time), down() lets it go again (off unless
+// Bluetooth audio keeps it on): it shares its antenna with Wi-Fi.
 //
 // Threads: one of its own reads the link and answers it (the GattServer and its callbacks run there).  up(),
-// down(), advertise(), drop() talk to the kernel directly and may be called from any thread (one at a time:
-// mgmt_mu_); notify() only marks the characteristic, for the link's thread to send.
+// down(), advertise(), drop() go through the radio and may be called from any thread; notify() only marks the
+// characteristic, for the link's thread to send.
 #pragma once
 
 #include <atomic>
@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 
+#include "bt_radio.h"
 #include "gatt_server.h"
 
 class BleIface {
@@ -36,7 +37,7 @@ public:
 #ifdef __linux__
 class BlePeripheral : public BleIface {
 public:
-    explicit BlePeripheral(GattServer& gatt) : gatt_(gatt) {}
+    BlePeripheral(GattServer& gatt, BtRadio& radio) : gatt_(gatt), radio_(radio) {}
     ~BlePeripheral() override;
 
     // Called on the link's thread: a phone connected (true) or its link ended; anything at all came from it
@@ -46,22 +47,17 @@ public:
     bool up() override;
     void down() override;
     bool advertise(const std::string& adv, const std::string& rsp) override;
-    // At start: a radio a daemon before this one left on (it crashed, or was killed) switched off; nothing loaded
-    void off_if_left_on();
     void notify(int chr) override;
     void drop() override;
     bool healthy() override;
 
 private:
-    bool mgmt(uint16_t op, const void* param, size_t n, std::string* reply = nullptr);
-    bool configure();
-    bool open_mgmt();
     void run();
     void close_link();
 
     GattServer& gatt_;
-    std::mutex mgmt_mu_;
-    int mgmt_fd_ = -1;
+    BtRadio& radio_;
+    std::mutex up_mu_;                   // up() and down()
     int listen_fd_[2] = {-1, -1};        // ATT on the public and on the random address
     int wake_fd_ = -1;                   // an eventfd: notify() and stop
     std::thread thread_;

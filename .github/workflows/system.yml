@@ -81,7 +81,7 @@ jobs:
           key: fuzz-corpus-${{ github.run_id }}
           restore-keys: fuzz-corpus-
       - name: fuzz, 15 minutes each
-        run: for t in http esphome mdns settings gatt backup; do fuzz/run.sh $t 900 "$(nproc)"; done
+        run: for t in http esphome mdns settings gatt backup bt; do fuzz/run.sh $t 900 "$(nproc)"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: failure()
         with:

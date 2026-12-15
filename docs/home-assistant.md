@@ -63,6 +63,7 @@ from either side shows on the other at once.
 | Signal threshold | number -90 to -10 dBFS | `signal_threshold` |
 | RCA input gain | number -15 to +15 dB | `line_in_gain` |
 | Play the input here | select: Off, While Music Assistant is away, Whenever nothing else plays | `monitor` |
+| Bluetooth audio | switch | `bluetooth_audio` |
 | Silence before stopped | number 1-600 s | `signal_hold` |
 | Knob sensitivity | number 1-10 | `knob_step` |
 | Knob sets | select: This player, The whole group | `knob_target` |
@@ -75,6 +76,7 @@ from either side shows on the other at once.
 | Restart | button | restarts the player |
 | Reboot | button | reboots the Link (back into sendspin-link through kexec) |
 | Test tone | button | left, right, then 50 Hz for the sub, while nothing plays |
+| Pair a phone over Bluetooth | button | opens Bluetooth audio's pairing for 2 minutes (while it is on) |
 
 Status:
 
