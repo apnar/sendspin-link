@@ -1,7 +1,8 @@
 # Roadmap and review log
 
-Open work, and the findings of the independent review of 2026-12-10 (commit e6c66e5), kept here so
-they can be worked through over time. Each item has a status: **open**, **fixed** (with the commit
+Open work, and the findings of the independent reviews (2026-12-10, 2026-12-13, 2026-12-15, and the review
+rounds between them), kept here so they can be worked through over time. The newest: [Maturity and completeness
+review (2026-12-15)](#maturity-and-completeness-review-2026-12-15). Each item has a status: **open**, **fixed** (with the commit
 that fixed it), **declined** (with the reason), or **check** (needs a look on the hardware first).
 
 Items already known and documented elsewhere are not repeated: optical/coax untested with real gear,
@@ -207,9 +208,10 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
   asks in ten minutes, an upload waits under its own name. With a password they run at once. A restore is left
   open: it changes no more than the open settings and network forms. On the Link: the wait, its expiry after 30 s,
   the double request and the limit; the password path. Not yet seen: the purple light, a real press.
+  **Reopened 2026-12-15 as G1**: the first password itself is set without a press, and then vouches for all of it.
 - **R9: partly.** `ssl_client` and `ca-certificates-bundle` named in the root's packages; the sum downloaded to a
   file and checked as 64 hex digits; fetch tested end to end (match, mismatch, junk, missing) through a test-only
-  `LINK_UPDATE_HTTP=1`. **Open:** signed releases.
+  `LINK_UPDATE_HTTP=1`. **Open:** signed releases (a release blocker since 2026-12-15: N1).
 - **R10: fixed.** `GET /api/backup` needs the header; the page fetches it and saves the file.
 - **R11: fixed.** From no attenuation to some with AOUT2 going up, the buffer plays out at the old AOUT2 level
   (60 ms) before it rises. Not yet heard with headphones.
@@ -227,7 +229,8 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
   PCM; a loopback never does, so only the selection is tried with real signals).
 - **R19: partly.** Tests added: link-update's states and fetch, the backup round trip through `settings_apply`, the
   unit header, the open network, no spin, report-once after `close()`. **Open:** route-level tests of the web server
-  (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself.
+  (auth, header, upload limit, factory-reset confirm, the press wait), TSan over the daemon itself. (2026-12-15: TSan
+  over the daemon done, CI's `tsan` job; the press path's route tests are G5.)
 
 ## Review of the 2026-12-14 batch (19 commits, 07ef303..afd1937)
 
@@ -258,7 +261,7 @@ the two access point blockers (C1, C2) were fixed. All fixed the same day; on th
 | # | Severity | Finding | Status |
 |---|---|---|---|
 | C1 | high | dnsmasq drops to a `dnsmasq` user that its package's install script makes; the root is built with `--no-scripts`, so the access point could not start on a freshly built root | fixed: `build-rootfs.sh` makes the user and group; `link-net` falls back to root where the user is missing (tested) |
-| C2 | high | The open access point served the whole page: an anonymous client could change the network, set a page password and then run updates or read the Wi-Fi key from a backup; the ESPHome API was adoptable there | fixed: on the access point's address only the setup routes (page, status, scan, join; settings read-only without a password), 403 or the password for the rest; the API refuses connections there; mDNS never announces on `ap0`. Route tests (a stand-in address); on the Link: 200 for the status and settings, 403 for the log, diagnostics, settings and network changes, the API closed |
+| C2 | high | The open access point served the whole page: an anonymous client could change the network, set a page password and then run updates or read the Wi-Fi key from a backup; the ESPHome API was adoptable there | fixed: on the access point's address only the setup routes (page, status, scan, join; settings read-only without a password), 403 or the password for the rest; the API refuses connections there; mDNS never announces on `ap0`. Route tests (a stand-in address); on the Link: 200 for the status and settings, 403 for the log, diagnostics, settings and network changes, the API closed **Reopened 2026-12-15 as G2**: holds only for connections to 192.168.73.1 |
 | C3 | medium | The player never learned whether the access point started; a slow start could finish after a stop | fixed: `link-net ap` start and stop serialised (their own lock); the player checks the access point's wpa_supplicant every second: not running 90 s after the start, given up and retried in 5 minutes; running without being wanted, stopped (both seen on the Link) |
 | C4 | medium | Patch 2002 switched the DACs' mode in hw_params, before the card's mute and the clock change | fixed: written in the codec's prepare (after the mute, with the clock change); on the Link: 0x40/0x22 at 96 kHz, 0x00/0x02 at 48 kHz |
 | C5 | low-med | IPv6 stayed on the interface not in use (Ethernet is always up) | fixed: off there; test |
@@ -270,6 +273,92 @@ the two access point blockers (C1, C2) were fixed. All fixed the same day; on th
 | C11 | low | Smaller access point items: a home LAN on 192.168.73.0/24, the press budget on join retries, a password and the captive browser, stale pid files | fixed: stopped at once on such a network; a join's press good for 10 minutes; the setup routes need no password on the access point (the join still needs the press); a pid file believed only while its process is the program; DHCP option 114 (the captive portal URL) |
 | C12 | low | The rate probe failed silently; no way back to 48 kHz; the README called hi-res "works" | fixed: logged; setting `hires` (96 or 48, restarts); README: built, not yet heard (since heard clean on the headphones, 2026-12-14: README "works") |
 | C13 | nit | Comments (patch 2002's ADC_SP_SELX, settings.h, link-net); no new jobs while stopping | fixed. Kept: the colour role shows the last palette until the server sends the next (it does at each track) |
+
+## Maturity and completeness review (2026-12-15)
+
+An independent review (Fable) of a945ccc, 47 commits after the review of 2026-12-13, for code maturity, feature
+completeness and suggestions; read-only (no build, no device). The untethered boot and the Bluetooth sink were out of
+scope. Verdict: **beta** (was late alpha / early beta): every item of the last review's order is done or decided,
+the test net is broad (11 unit suites, 5 fuzzers, the daemon under ThreadSanitizer, route and interop tests, shell
+harnesses), `link-update` is power-cut safe, and the output's ownership and non-blocking PCM read cleanly. Held at
+beta by two security gates that do not hold (G1, G2: together, anyone in range of the setup access point gets root
+and the home Wi-Fi key), 47 commits of features in two days with hand tests still open, one unit and no soak,
+updates of the player binary only (unsigned, not tied to the root it lands on), and the Music Assistant reconnect
+still resting on the mDNS cycle. Completeness **8.5/10** as a Music Assistant endpoint (was 7), **6.5/10** against a
+WiiM-class streamer (was 5): the largest gap there is any source without Music Assistant (AirPlay, Spotify
+Connect), a design decision rather than a defect. G1 and G2 were checked against the code before being recorded
+here. All items **open** unless marked.
+
+### Findings
+
+| # | Sev. | Finding | Where | Status |
+|---|---|---|---|---|
+| G1 | high | **Setting the first page password needs no press, and the password then vouches for everything.** With no password (the default), any LAN client can `POST /api/settings` with `web_password=x` (an ordinary setting), then send `Authorization: Basic` with `x`: `with_press` sees a password and runs install, upload (an ARM binary as root), rollback, factory reset and forget-key at once. `GET /api/backup?secrets=1` then also returns the Wi-Fi key and passphrase. A restore of a backup that holds `web_password` does the same. R7/R8's fix is incomplete. **Fix:** on the Link, a change of `web_password` from empty (page or restore) goes through `with_press(..., always=true)`; drop `web_password` from a restore unless a password is already set. Add a route test (needs G5). Correct `docs/settings.md` "Without a password". | `src/web_ui.cpp:324`, `src/app.cpp:811` (`change_settings`), `src/app_web.cpp:356` (`with_press`), `:313` (restore), `:249` (backup secrets) | open |
+| G2 | high | **The setup access point's restriction is keyed on the local address, and other local addresses are reachable from it.** `on_ap` is `local == "192.168.73.1"`. Linux accepts a packet for any of its addresses on any interface, so a phone on the access point that opens `http://192.168.7.2/` (usb0's address, set by the initramfs in every image, DEBUG or not) reaches the server with `local = 192.168.7.2`: not "on the access point", so the whole page is served. The same holds for a static address left on an unplugged eth0, and for ap0's IPv6 link-local address (`link-net ap start` never turns IPv6 off on ap0; the listeners are dual-stack; `host_ok` takes any bracketed literal). The ESPHome API's check has the same hole (zero-PSK adoption from the access point). The kernel config has no netfilter, so nothing else stops it. With G1: radio range → root and the home Wi-Fi key. C2's fix is incomplete. **Fix:** decide by where the connection came from, not where it went: a second listener bound to ap0 (`SO_BINDTODEVICE`), or treat a peer in 192.168.73.0/24, or an IPv6 peer whose scope is ap0, as on the access point; turn IPv6 off on ap0 in `ap start`. Add a route test with a stand-in peer address. *Verified by reading; not tried on a Link.* | `src/web_ui.cpp:233`, `src/esphome_api.cpp:293`, `src/util/netinfo.cpp` `listen_tcp`, `link-net:704-705`, `kernel/initramfs/init:39` | open |
+| G3 | med | **An update that runs but does not work is never rolled back.** The trial ends on "ran 60 s and the web server started". (a) A build whose web server fails to start is never confirmed and never rolled back: it does not crash, so `link-update boot` never counts it, and the page that offers the rollback is the part that is down. (b) A build that cannot open the sound card or never serves Home Assistant is kept after a minute. **Fix:** confirm on more (API listening, the output device opened once, a status request answered); when a trial is still unconfirmed after about 5 minutes, exit so the counter runs, or roll back directly. Give the rollback a way that needs no page (N12). | `src/updater.cpp:114-120`, `src/app.cpp:299`, `link-update` `cmd_boot` | open |
+| G4 | med | **A release is the binary alone, and nothing ties it to the root it lands on.** The daemon depends on the root's scripts (`link-net ap`, `status`, `online`, `link-update stopped`, `sendspin-link-run`'s factory reset) and on kernel patches (2002, 5005). `release.yml` ships only `sendspin-link-armv7`; `install.md` updates scripts "by SSH". The first release that needs a newer script will install from the page onto an old root and fail in ways the trial does not see (G3). **Fix:** an interface number in the overlay (`/etc/sendspin-link/overlay`) and the minimum the binary needs, checked by `link-update` before staging and shown on the page; better, release a bundle (binary and scripts) that `link-update` installs together. | `.github/workflows/release.yml`, `linux/build-rootfs.sh`, `link-update` `check_bin`, `docs/install.md:138-147` | open |
+| G5 | med | **The paths that guard the Link have no automated test.** On the PC build `with_press` returns `run()` at once (`!ON_LINK`), the updater and factory reset are off, and the access point is a stand-in local address. So the press gate, its limits, the upload wait and the access-point rules are covered only by hand tests on the one unit. G1 and G2 are both the kind of thing a route test catches. R19's open part, now more pressing. **Fix:** a test switch that makes the PC build behave as the Link for the press path (the press injected through a test file, as `/run/sendspin-link.press` does), and assertions for: no install, upload, reset or first password without a press; nothing but the setup routes for an access-point peer. | `src/app_web.cpp:356`, `tests/web_api_test.py`, roadmap R19 | open |
+| G6 | low | **With a page password, the access point serves everything to whoever sends it**, though `docs/settings.md:316` says "only the setup is served, whatever the password". The password then crosses an open Wi-Fi network in clear (HTTP Basic). **Fix:** on the access point answer 403 for every non-setup route, password or not (the owner has the 10 s hold and the LAN), or correct the doc. | `src/web_ui.cpp:237-241`, `docs/settings.md:316` | open |
+| G7 | low | **Long handlers run on the one web thread, and `stop()` waits for them.** A Wi-Fi scan (90 s), a test join (120 s) and an update check (40 s) hold the server, so the page is dead for everyone meanwhile. `stop()` joins that thread, and `press_join()` waits for a join of up to 3 minutes. `link-down` waits only 5 s: a reboot in that window kills the daemon without its goodbye to Music Assistant (back to the mDNS cycle), and a restart for settings hangs until `link-alive` kills it at 60 s. **Fix:** run scan, test and check through `start_job` (the page already polls `press_done`), and make the jobs abandonable at stop. | `src/web_ui.cpp:332-337`, `src/app.cpp:831-845`, `linux/overlay/etc/init.d/link-down:7-8` | open |
+| G8 | low | **The real-time audio threads log synchronously.** A line takes `zone_mutex` and a blocking `write()` to the log file on eMMC, from the `SCHED_FIFO` output and capture threads (underrun, stall, overrun). A slow flash write at the moment of an underrun can cause the next one. Throttled (first 5, then every 100th), so impact is small. **Fix:** count in the audio thread, log from the main loop. *Impact unverified.* | `src/alsa_output.cpp:108-129`, `src/alsa_capture.cpp:111-125`, `src/util/log.cpp` `vwrite` | open |
+| G9 | low | **CI and release gaps.** The armv7 binary is built but never run (`qemu-arm -V` would catch a release that does not start, the trial's own failure case). `release.yml` does not wait for `ci`. Actions are pinned by tag, not commit, in a workflow with `contents: write`. Fuzzing is a minute a push with no corpus kept between runs and no longer scheduled run. `backup_parse` (network input through `/api/restore`) has no fuzzer. | `.github/workflows/*.yml`, `fuzz/` | open |
+| G10 | low | **`/run/link-net.log` only grows** (tmpfs): the watcher, each trial, each access-point start and stop and each watchdog restart append; nothing trims it. Slow, but a Link that is offline for weeks retries the access point every 5 minutes. **Fix:** trim in the watch loop past 256 kB. | `linux/overlay/etc/init.d/link-boot:31`, `link-net:533`, `src/net_control.cpp:226` | open |
+| G11 | low | **The update check needs a correct clock, and the Link has no RTC.** Before NTP or Home Assistant has set the time, TLS certificate checks fail and the page says "GitHub could not be reached". **Fix:** say "the Link's clock is not set yet" when the year is before the build's. *Unverified on a device.* | `link-update:191` | open |
+| G12 | nit | Doc drift: `alsa_output.h:5` still says the card is single-speed (44.1 or 48 kHz); `daemon.md` says the button pauses "while audio arrived in the last 1.5 s" (the code uses the group's state first); `daemon.md`'s options omit `-V`; `mdns_responder.h` "IPv4 only" wants "IPv4 transport". | as named | open |
+| G13 | nit | `ah.entities` returns a copy of the whole entity list on every state publish (F19 built it once, but it is still copied each time). Return a reference or a `shared_ptr`. | `src/app_ha.cpp:37`, `src/esphome_api.cpp:473` | open |
+| G14 | nit | Hardening: `CONFIG_RANDOMIZE_BASE=n`; no `Content-Security-Policy` on the page; whether the static binary is PIE with stack protection is *unverified*. Worth a look since the daemon stays root (F10, declined). | `kernel/config/link.config:13`, `src/web_ui.cpp` `respond`, `cmake/toolchain-link.cmake` | open |
+
+### Missing or weak features
+
+| # | Feature | Value | Effort | Notes | Status |
+|---|---|---|---|---|---|
+| N1 | Signed releases | high | small | R9's open part. An ed25519 signature checked by `link-update` against a key in the root; the sha256 beside the binary only catches corruption. One-click install as root from GitHub wants this before the first tag | open |
+| N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. Wait for the tether decision before the kernel part | open |
+| N3 | Sources without Music Assistant: AirPlay 2, Spotify Connect, perhaps a UPnP renderer | high for WiiM parity | medium each | The largest gap as a standalone streamer: with Music Assistant down the Link is only a preamp. shairport-sync and librespot as optional helpers feeding a fourth output owner. A design decision: the project may prefer to stay a pure endpoint | open |
+| N4 | Parametric EQ on the RCA pair (5-10 bands, REW import) | med | small-medium | The biquads, glides and headroom rule exist; bass and treble only today | open |
+| N5 | Sync and lip-sync controls on the page | med | small | The output delay is shown but set only from the server; `-l` is command-line only. An AVR on optical adds tens of ms. Also a lower-latency monitor mode for a TV (60 ms today) | open |
+| N6 | Headphone behaviour | med | small | One volume for everything: plugging in headphones keeps the speaker volume. A remembered headphone volume and a headphone limit | open |
+| N7 | Crash evidence | med | small | "after a crash, or killed" is all a crash leaves. A backtrace from a signal handler into the log; pstore/ramoops for kernel panics (replaces the parked crash kernel); the last crash in diagnostics | open |
+| N8 | Soak telemetry | med | small | Counters that survive restarts (restarts by reason, underruns, mDNS cycles used, watchdog actions), a daily line in the log. Makes the beta exit a measurement | open |
+| N9 | Now playing on the page | low-med | small | Title, artist and artwork through the metadata role; the Control section has transport but no state beyond the format | open |
+| N10 | A reset for passing the unit on | low-med | small | The factory reset keeps the logs (Wi-Fi names, addresses), `netloss-*.txt`, the update folder, the SSH host keys and `authorized_keys` | open |
+| N11 | More than one saved Wi-Fi network | low | small | One network; a second (a phone hotspot, a new router) needs a re-entry | open |
+| N12 | Rollback without the page | low-med | small | A button gesture at start (held during the "ready" animation) that puts the kept player back. Pairs with G3 | open |
+| N13 | 192 kHz; Opus for weak Wi-Fi | low | medium; small | The CS42526 has a quad-speed mode; Opus is built for the PC target only | open |
+| N14 | Idle behaviour | low | small | No auto-standby, no LED night schedule (Home Assistant can automate brightness). *What the DACs and CPU draw idle was not checked* | open |
+| N15 | mDNS probing and IPv6 transport | low | small-medium | Conflicts are shown, not avoided; an IPv6-only LAN cannot discover the Link | open |
+
+### Reviewer's order
+
+1. **G1 and G2, with G6 and the tests of G5.** Before the access point or the press gate is described as protecting
+   anything. Small changes; the tests are the larger part and are what keeps them fixed.
+2. **G3, G4 and N1** before the first tag anyone updates from: a trial that notices a build that does not work, a
+   binary that knows which root it needs, a signature.
+3. **The open hand tests, then a soak** (with N8 so it yields numbers): the purple light and a real press, the
+   headphone burst, the access point from a real phone, the S/PDIF fallback with a real source, a pairing by code.
+   Then the second unit and `install.md` end to end.
+4. **File the upstream reports** (drafts 1 and 3) once the owner agrees; the mDNS cycle stays as the fallback.
+5. **G7 and N7**: the web thread never blocked, and a crash that leaves a reason.
+6. **N2** after the tether decision; then the appliance items by taste: N5, N6, N4, N9; N3 only if the Link should
+   stand without Music Assistant.
+
+Batch with any of these: G8-G14, N10, N12.
+
+### Earlier items to close, cut or re-rank
+
+| Item | Suggestion |
+|---|---|
+| R7, R8 (press gate) | Reopen as G1: fixed for the named actions, bypassed by the first password |
+| C2 (access point serves only the setup) | Reopen as G2: holds only for connections to 192.168.73.1 |
+| R9 (signed releases) | Re-rank up: a release blocker (N1) |
+| R19 (route tests, TSan over the daemon) | TSan part: close (CI's `tsan` job drives the daemon). Route part: the press path is what is left (G5) |
+| F22 (ThreadSanitizer) | Close |
+| F10 (everything as root) | Keep declined, but note the consequence: the settings page is the root boundary, so G1 and G2 are root findings |
+| Crash kernel (parked) | Cut; pstore/ramoops and a daemon backtrace (N7) give the evidence for less |
+| "Home Assistant keeps an old address" | F12's re-announce after a carrier flap likely fixed it: try the Wi-Fi to Ethernet move once, then close |
+| "Player stuck while stopping" | Close after the soak if not seen; the remaining ways to hang a stop are G7's |
+| Fresh install end to end; OTA warning | Keep as a release blocker |
+| M1 (update path) | Split: scripts with the player (G4) now, A/B root and kernel later (N2) |
 
 ## Refactoring pass (plan of 2026-12-13)
 
