@@ -40,6 +40,36 @@ written down in [`docs/`](docs/).
 > [The catch](#the-catch-a-tethered-boot)). It is not affiliated with Amazon, MediaTek or the Sendspin and Music
 > Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
+## Why yet another replacement Echo firmware?
+
+There are already several good projects that take Echo devices away from Amazon's cloud, and this one leans on
+some of them (see [Credits](#credits)). TECHO5 keeps a careful, sourced
+[comparison of them](https://github.com/HuskerMinion/techo5/blob/main/docs/comparison.md)
+([interactive version](https://huskerminion.github.io/techo5/comparison/)). In alphabetical order:
+
+| Project | What it is |
+|---|---|
+| [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist) | Keeps Fire OS with Amazon's audio front end and wake word engine; its hassmic daemon replaces Alexa with Home Assistant Assist, and matches stock Echo behaviour locally (timers, Drop In, multiroom music). Echo Dots, Echo 2, Echo Input, Echo Shows |
+| [EchoLocal](https://github.com/ygelfand/echolocal) ([echolocal-ha](https://github.com/ygelfand/echolocal-ha)) | Keeps Fire OS with Amazon's services off; a Go daemon makes an Echo Dot or Echo Show a local Home Assistant voice satellite, speaker and display |
+| [EchoMuse](https://github.com/wilbowes/EchoMuse) | Go firmware on its own emOS (busybox on Amazon's kernel) or a rooted Fire OS, run from a controller dashboard: Echo Dot 2, Echo 2 and Echo Dot 3 as Home Assistant voice satellites with an on-device wake word |
+| [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) ([Echo images](https://github.com/jxlarrea/lineageos-echo-kiosk-satellite)) | A Home Assistant kiosk app for Android (voice satellite, synced music, photo screensaver), with its own LineageOS images for the Echo Dots and Echo Shows |
+| [LibreEcho](https://github.com/aslater3/LibreEcho) | A Linux 6.1 image with C daemons, a local voice assistant and a web control center, for the Echo 2 and Echo Dot 2 |
+| [TECHO5](https://github.com/HuskerMinion/techo5) ([techo5-dot](https://github.com/HuskerMinion/techo5-dot)) | Alpine Linux and one Go daemon in place of Fire OS: private Home Assistant voice satellites with a useful touch screen (clock, calendar, dashboards, photos, cameras) and alarms |
+| [View Assist](https://github.com/dinki/View-Assist) ([VACA](https://github.com/msp1974/ViewAssist_Companion_App)) | A Home Assistant integration and dashboards that give Assist visual feedback on Android tablets and voice satellites; VACA is its Android companion app |
+
+Every one of them is built around a **microphone, a screen, or both**: a voice satellite first, often a display,
+with music as one feature among many (most of them already play Sendspin). The Echo Link has **neither**: no
+microphones, no speaker, no screen. What it has is a good DAC, analog and digital outputs, three inputs, a sub out
+and a knob, and none of these projects supports it. A voice stack would be dead weight on it: wake word engines,
+speech pipelines, screen UIs, an Android to run them on.
+
+So sendspin-link does one thing and tries to do it well: be a **solid Sendspin player and sender**. A small Alpine
+Linux on a mainline kernel, one static daemon in about 20 MB of RAM, nothing running that doesn't serve the audio:
+the stream played at its own rate, bit for bit, at the codec's hardware volume and in sync with the house; the
+Link's inputs sent to Music Assistant as sources for any speaker. The settings page, the Home Assistant entities,
+the knob and the lights are there to support that, not to grow into an assistant. If you have an Echo Dot or an
+Echo Show to talk to, use one of the projects above; if you have an Echo Link, this is for it.
+
 ## Status
 
 | | |
