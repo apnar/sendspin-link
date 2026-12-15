@@ -2,6 +2,7 @@
 #include "bt_radio.h"
 
 #include "util/clock.h"
+#include "util/fs.h"
 #include "util/log.h"
 #include "util/netinfo.h"
 #include "util/proc.h"
@@ -14,6 +15,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <utility>
@@ -25,13 +27,13 @@ constexpr int AF_BT = 31, BTPROTO_HCI = 1;
 constexpr unsigned short HCI_DEV_NONE = 0xffff, HCI_CHANNEL_CONTROL = 3;
 struct sockaddr_hci { sa_family_t family; unsigned short dev, channel; };
 enum : uint16_t {
-    OP_READ_INFO = 0x0004, OP_SET_POWERED = 0x0005, OP_SET_DISCOVERABLE = 0x0006, OP_SET_CONNECTABLE = 0x0007,
+    OP_READ_INDEX_LIST = 0x0003, OP_READ_INFO = 0x0004, OP_SET_POWERED = 0x0005, OP_SET_DISCOVERABLE = 0x0006, OP_SET_CONNECTABLE = 0x0007,
     OP_SET_BONDABLE = 0x0009, OP_SET_SSP = 0x000b, OP_SET_LE = 0x000d, OP_SET_DEV_CLASS = 0x000e,
     OP_SET_LOCAL_NAME = 0x000f, OP_ADD_UUID = 0x0010, OP_REMOVE_UUID = 0x0011, OP_LOAD_LINK_KEYS = 0x0012,
     OP_DISCONNECT = 0x0014, OP_PIN_CODE_REPLY = 0x0016, OP_PIN_CODE_NEG_REPLY = 0x0017, OP_SET_IO_CAPABILITY = 0x0018,
     OP_UNPAIR_DEVICE = 0x001b, OP_USER_CONFIRM_REPLY = 0x001c, OP_USER_CONFIRM_NEG_REPLY = 0x001d,
     OP_USER_PASSKEY_NEG_REPLY = 0x001f, OP_SET_BREDR = 0x002a, OP_SET_STATIC_ADDRESS = 0x002b,
-    OP_REMOVE_ADVERTISING = 0x003f,
+    OP_SET_PUBLIC_ADDRESS = 0x0039, OP_REMOVE_ADVERTISING = 0x003f,
     EV_CMD_COMPLETE = 0x0001, EV_CMD_STATUS = 0x0002, EV_NEW_LINK_KEY = 0x0009, EV_DEVICE_CONNECTED = 0x000b,
     EV_DEVICE_DISCONNECTED = 0x000c, EV_PIN_CODE_REQUEST = 0x000e, EV_USER_CONFIRM_REQUEST = 0x000f,
     EV_USER_PASSKEY_REQUEST = 0x0010, EV_AUTH_FAILED = 0x0011,
@@ -50,6 +52,26 @@ bool static_address(uint8_t a[6]) {
 }
 
 bool have_controller() { return access("/sys/class/bluetooth/hci0", F_OK) == 0; }
+
+// The unit's own Bluetooth address from Amazon's factory data (lk puts the IDME field bt_mac_addr in the device
+// tree: 12 hex digits, most significant first), least significant byte first; false when there is none
+bool factory_address(uint8_t a[6]) {
+    std::string v;
+    if (!sl::fs::read_all("/proc/device-tree/idme/bt_mac_addr/value", &v, 64)) return false;
+    std::string hex;
+    for (char c : v)
+        if (std::isxdigit(static_cast<unsigned char>(c))) hex += c;
+        else if (c != '\0' && c != '\n') return false;
+    if (hex.size() != 12) return false;
+    bool zero = true, ones = true;
+    for (int i = 0; i < 6; i++) {
+        auto nib = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+        a[5 - i] = static_cast<uint8_t>(nib(hex[2 * i]) << 4 | nib(hex[2 * i + 1]));
+        zero = zero && a[5 - i] == 0;
+        ones = ones && a[5 - i] == 0xff;
+    }
+    return !zero && !ones;
+}
 
 // link-bt up (proc.h: a session of its own, none of our descriptors)
 bool link_bt_up() { return sl::proc::run({"/usr/local/bin/link-bt", "up"}) == 0; }
@@ -111,7 +133,8 @@ void BtRadio::send(uint16_t op, const void* param, size_t n) {
     uint8_t buf[6 + 512];
     buf[0] = static_cast<uint8_t>(op);
     buf[1] = static_cast<uint8_t>(op >> 8);
-    buf[2] = buf[3] = 0;                                  // controller 0
+    // controller 0; the index list is asked of none
+    buf[2] = buf[3] = op == OP_READ_INDEX_LIST ? 0xff : 0;
     buf[4] = static_cast<uint8_t>(n);
     buf[5] = static_cast<uint8_t>(n >> 8);
     if (n) std::memcpy(buf + 6, param, n);
@@ -125,6 +148,7 @@ bool BtRadio::cmd(uint16_t op, const void* param, size_t n, std::string* reply) 
     {
         std::lock_guard<std::mutex> l(rsp_mu_);
         want_op_ = op;
+        want_index_ = op == OP_READ_INDEX_LIST ? 0xffff : 0;
         got_ = false;
     }
     send(op, param, n);
@@ -150,20 +174,20 @@ void BtRadio::reader() {
         const ssize_t r = ::recv(fd, buf, sizeof buf, MSG_DONTWAIT);
         if (r < 6) continue;
         const uint16_t ev = le16(buf), index = le16(buf + 2), len = le16(buf + 4);
-        if (6 + static_cast<size_t>(len) > static_cast<size_t>(r) || index != 0) continue;
+        if (6 + static_cast<size_t>(len) > static_cast<size_t>(r)) continue;
         const uint8_t* q = buf + 6;
         if (ev == EV_CMD_COMPLETE || ev == EV_CMD_STATUS) {
             if (len < 3) continue;
             std::lock_guard<std::mutex> l(rsp_mu_);
             // (a status of 0 in CMD_STATUS is "pending": the completion follows)
-            if (le16(q) != want_op_ || got_ || (ev == EV_CMD_STATUS && q[2] == 0)) continue;
+            if (le16(q) != want_op_ || index != want_index_ || got_ || (ev == EV_CMD_STATUS && q[2] == 0)) continue;
             got_ = true;
             status_ = q[2];
             reply_.assign(reinterpret_cast<const char*>(q + 3), ev == EV_CMD_COMPLETE ? len - 3u : 0u);
             rsp_cv_.notify_all();
             continue;
         }
-        dispatch(ev, q, len);
+        if (index == 0) dispatch(ev, q, len);
     }
 }
 
@@ -218,11 +242,51 @@ void BtRadio::dispatch(uint16_t ev, const uint8_t* p, size_t n) {
     }
 }
 
-// cfg_mu_ held: powered off; LE on; classic as the users need it; then on
+// cfg_mu_ held, the controller off: its public address set to the unit's own from the factory data, once a daemon
+// (the kernel keeps it, and with patch 7003 programs it again at every power-up).  Setting it takes the controller
+// away for a moment (the kernel programs it and lets it go again): waited for
+void BtRadio::own_address() {
+    if (address_done_) return;
+    uint8_t want[6];
+    if (!factory_address(want)) {
+        address_done_ = true;
+        LOGI("bluetooth", "no address in the factory data: the chip's own kept");
+        return;
+    }
+    std::string info;
+    if (!cmd(OP_READ_INFO, nullptr, 0, &info) || info.size() < 6) return;   // (tried again at the next configure)
+    if (std::memcmp(info.data(), want, 6) == 0) {
+        address_done_ = true;
+        return;
+    }
+    // Really off first.  For 2 s after its setup the kernel keeps a controller up to switch it off by itself
+    // ("auto off"): Set Powered off does nothing then, and an address set in that window takes it away for good (the
+    // kernel's power-up takes a shortcut that never lists it again: seen on the Link, 2026-12-15).  On, then off,
+    // ends that window
+    const uint8_t on = 1, off = 0;
+    cmd(OP_SET_POWERED, &on, 1);
+    cmd(OP_SET_POWERED, &off, 1);
+    if (!cmd(OP_SET_PUBLIC_ADDRESS, want, 6)) {
+        address_done_ = true;   // (refused: a kernel or driver that cannot; not asked again)
+        LOGW("bluetooth", "the factory address was not taken: the chip's own kept");
+        return;
+    }
+    for (int i = 0; i < 20; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        if (cmd(OP_READ_INFO, nullptr, 0, &info) && info.size() >= 6) break;
+    }
+    cmd(OP_SET_POWERED, &off, 1);
+    address_done_ = true;
+    LOGI("bluetooth", "the unit's own address (from the factory data) set%s",
+         info.size() >= 6 && std::memcmp(info.data(), want, 6) == 0 ? "" : ", not yet read back");
+}
+
+// cfg_mu_ held: powered off; the unit's own address; LE on; classic as the users need it; then on
 bool BtRadio::configure() {
     const uint8_t off = 0, on = 1, nio = 3;
     const bool audio = users_.load() & AUDIO;
     cmd(OP_SET_POWERED, &off, 1);
+    own_address();
     if (!cmd(OP_SET_LE, &on, 1)) return false;
     if (audio) {
         if (!cmd(OP_SET_BREDR, &on, 1)) return false;
@@ -268,6 +332,18 @@ bool BtRadio::configure() {
     return true;
 }
 
+// Read Index List: a count, then the indexes (16 bits each).  A controller appears there only once its setup (the
+// firmware, the first power-up) is done; commands sent to it before then are refused, and a burst of them during
+// that setup left it never listed at all (seen on the Link, 2026-12-15)
+bool BtRadio::registered() {
+    std::string r;
+    if (!cmd(OP_READ_INDEX_LIST, nullptr, 0, &r) || r.size() < 2) return false;
+    const size_t n = static_cast<uint8_t>(r[0]) | static_cast<uint8_t>(r[1]) << 8;
+    for (size_t i = 0; i < n && 2 + 2 * i + 1 < r.size(); i++)
+        if (r[2 + 2 * i] == 0 && r[3 + 2 * i] == 0) return true;
+    return false;
+}
+
 bool BtRadio::want(User u, bool on) {
     std::lock_guard<std::mutex> l(cfg_mu_);
     const unsigned next = on ? (users_.load() | u) : (users_.load() & ~static_cast<unsigned>(u));
@@ -290,6 +366,14 @@ bool BtRadio::want(User u, bool on) {
     }
     if (!open_mgmt()) return false;
     if (powered_.load() && bredr_ == static_cast<bool>(next & AUDIO)) return true;
+    // nothing to the controller until its setup is done (up to 15 s after the driver loads)
+    bool listed = false;
+    for (int i = 0; i < 75 && !(listed = registered()); i++) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    if (!listed) {
+        LOGW("bluetooth", "the controller never finished its setup");
+        users_.store(next & ~static_cast<unsigned>(u));
+        return false;
+    }
     // the controller registers a moment after the driver's setup: a few tries
     bool ok = false;
     for (int i = 0; i < 10 && !(ok = configure()); i++) std::this_thread::sleep_for(std::chrono::milliseconds(500));
@@ -360,7 +444,7 @@ bool BtRadio::healthy() {
 void BtRadio::off_if_left_on() {
     if (!have_controller()) return;
     std::lock_guard<std::mutex> l(cfg_mu_);
-    if (!open_mgmt()) return;
+    if (!open_mgmt() || !registered()) return;   // (in its setup: nothing left on to switch off)
     std::string info;
     if (!cmd(OP_READ_INFO, nullptr, 0, &info) || info.size() < 17 || !(static_cast<uint8_t>(info[13]) & 1)) return;
     const uint8_t inst = 1, off = 0;

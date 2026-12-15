@@ -42,6 +42,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | 6002 | thermal: MT8516/MT8167 data for `auxadc_thermal` |
 | 7001 | Bluetooth core: a quirk, `HCI_QUIRK_BROKEN_LOCAL_LE_COMMANDS`, for an LE controller that lists none of its LE commands (taken to have the LE 4.0 set, so the LE events are enabled) |
 | 7002 | Bluetooth (`btmtksdio`) on the MT7668 with Fire OS's chip patch: its Bluetooth-only second part (sysram3) loaded as MediaTek's driver does, and the 7001 quirk set for the MT7668 alone |
+| 7003 | Bluetooth core: a public address set through the management interface is programmed again after every power-up of a controller whose setup runs each time (`HCI_QUIRK_NON_PERSISTENT_SETUP`: `btmtksdio`), once the init sequence is done ("public address set again") |
 
 ## Building
 
@@ -128,9 +129,12 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
   time the radio is wanted (the setup from a phone, or Bluetooth audio). The controller is dual mode (BR/EDR, SSP,
   Secure Connections, LE: HCI 4.2). `CONFIG_BT_BREDR` is off and classic Bluetooth works anyway: in 6.18 that
   option only adds SCO (voice links), and A2DP and AVRCP run on L2CAP, which is always there.
-- The chip's own Bluetooth address looks like a placeholder, likely every
-  unit's. The management interface takes a new one (`btmtk_set_bdaddr`), but the controller's next power-up puts
-  the old one back, so the Link keeps it: two Links within reach of one phone would look like one to it.
+- The chip's own Bluetooth address looks like a placeholder, likely every unit's. Each unit's real one is in
+  Amazon's factory data (IDME `bt_mac_addr`, in the device tree lk passes: `/proc/device-tree/idme/bt_mac_addr`,
+  an Amazon prefix), and sendspin-link sets it (Set Public Address) before the radio's first power-up. MediaTek's
+  `0xfc1a` command (`btmtk_set_bdaddr`) takes effect at once and survives HCI Reset, but `btmtksdio` reloads the chip
+  at every power-up and the kernel programmed a set address only once: patch 7003 programs it again after each
+  power-up. Without 7003 the address holds only until the radio's first power-down.
 - The chip patch is shared with Wi-Fi: whichever driver comes first loads it. Fire OS's (`mt7668_patch_e2_hdr.bin`,
   2023) has a second part only Bluetooth loads (sysram3, 8 KB); without it the firmware sends nothing but core
   dumps (packet type 0x80). linux-firmware's `mt7668pr2h.bin` (2018) has no such part but leaves LE deaf, so

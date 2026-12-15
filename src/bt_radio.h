@@ -3,8 +3,9 @@
 //   - SETUP, the phone setup over Bluetooth LE (improv.cpp through ble_peripheral.h): wanted only while the Link
 //     offers it;
 //   - AUDIO, Bluetooth audio from a phone (bt_audio.h): classic Bluetooth (BR/EDR), wanted while the setting is on.
-// The radio is powered while either wants it, configured for both: LE on (a static random address of the unit's own
-// from the Ethernet MAC, used while classic is off), classic only for AUDIO (connectable, Secure Simple Pairing with
+// The radio is powered while either wants it, configured for both: the unit's own public address from Amazon's
+// factory data (the chip's own is a placeholder; kernel patch 7003 keeps a set one across power-ups), LE on (a
+// static random address of the unit's own from the Ethernet MAC, used while classic is off), classic only for AUDIO (connectable, Secure Simple Pairing with
 // no input or output: "just works", the device class of a loudspeaker, the name, the profiles' UUIDs, the paired
 // phones' link keys); bondable and discoverable only in a pairing window.  It shares its antenna with Wi-Fi.
 //
@@ -75,7 +76,9 @@ public:
 
 private:
     bool open_mgmt();
+    bool registered();                             // controller 0 in the kernel's index list (its setup done)
     bool configure();                              // cfg_mu_ held
+    void own_address();                            // cfg_mu_ held, powered off: the factory address, once
     void reader();
     void dispatch(uint16_t ev, const uint8_t* p, size_t n);
 
@@ -86,12 +89,14 @@ private:
     std::atomic<unsigned> users_{0};
     std::atomic<bool> powered_{false};
     bool bredr_ = false;                           // classic on as configured
+    bool address_done_ = false;                    // own_address() settled (set, already so, or none to set)
 
     std::mutex cmd_mu_;                            // one command at a time
     std::mutex wr_mu_;                             // writes to the socket
     std::mutex rsp_mu_;
     std::condition_variable rsp_cv_;
     uint16_t want_op_ = 0;                         // the command waiting for its answer (rsp_mu_)
+    uint16_t want_index_ = 0;                      // ... and its controller (0, or 0xffff: none)
     bool got_ = false;
     uint8_t status_ = 0;
     std::string reply_;

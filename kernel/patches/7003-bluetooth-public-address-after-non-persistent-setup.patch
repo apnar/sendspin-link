@@ -1,0 +1,36 @@
+Subject: Bluetooth: program a set public address again after a non-persistent setup
+
+A public address set through the management interface (Set Public Address) is programmed into the
+controller once, when it is set.  A driver whose setup runs at every power on (HCI_QUIRK_NON_PERSISTENT_SETUP)
+may give the controller its own address back there: btmtksdio reloads the MT7668 at every power on, and its
+address (a placeholder; each Echo Link's own is in its factory data) comes back.  So once the init sequence of
+such a power on is done, a public address that was set and is not the one read is programmed again, and taken
+as the controller's address.  Checked on the Echo Link: MediaTek's 0xfc1a command takes effect at once and
+survives HCI Reset; only the setup undid it.  Logged as "public address set again"
+
+---
+--- a/net/bluetooth/hci_sync.c
++++ b/net/bluetooth/hci_sync.c
+@@ -5359,6 +5359,22 @@
+ 			ret = hci_init_sync(hdev);
+ 			if (!ret && hdev->post_init)
+ 				ret = hdev->post_init(hdev);
++			/* A setup that runs at every power on may give the
++			 * controller its own address back: a public address
++			 * set through the management interface is programmed
++			 * again (once the init sequence, which reads the
++			 * address, is done; a failure is logged by the
++			 * driver, and the controller keeps its own).
++			 */
++			if (!ret &&
++			    hci_test_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP) &&
++			    bacmp(&hdev->public_addr, BDADDR_ANY) &&
++			    bacmp(&hdev->public_addr, &hdev->bdaddr) &&
++			    hdev->set_bdaddr &&
++			    !hdev->set_bdaddr(hdev, &hdev->public_addr)) {
++				bacpy(&hdev->bdaddr, &hdev->public_addr);
++				bt_dev_info(hdev, "public address set again");
++			}
+ 		}
+ 	}
+ 

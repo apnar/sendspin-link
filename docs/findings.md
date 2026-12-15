@@ -132,9 +132,16 @@ Details in [kernel.md](kernel.md). What cost time:
   network aside (`TEMP-DISABLED`), which it does after a few failed attempts.
 - 2026-12-15, Bluetooth audio: the controller is dual mode (BR/EDR, Secure Simple Pairing, Secure Connections,
   LE; HCI 4.2), and classic Bluetooth works with `CONFIG_BT_BREDR` off: in 6.18 that option only builds SCO (voice
-  links); A2DP and AVRCP need nothing but L2CAP. Its Bluetooth address looks like a
-  placeholder; the management interface's Set Public Address takes a new one (the driver has `btmtk_set_bdaddr`)
-  and Read Controller Info shows it, until the controller powers up again and the old one is back. Left as it is.
+  links); A2DP and AVRCP need nothing but L2CAP. Its Bluetooth address looks like a placeholder; each unit's own
+  is in Amazon's factory data (IDME `bt_mac_addr`). MediaTek's `0xfc1a` sets it at once and it survives HCI Reset,
+  but `btmtksdio` reloads the chip at every power-up and the kernel programmed a set address only once (patch 7003
+  now programs it again after each power-up).
+- 2026-12-15, the kernel's "auto off": for 2 s after a controller's setup the kernel keeps it up to switch it off by
+  itself, and counts it as off. Set Powered off does nothing in that window, and a Set Public Address sent in it
+  takes the controller away for good: the power-up it triggers takes the auto-off shortcut, which never lists the
+  controller again (every command answered "invalid index" until a reboot). The player, which loads the driver and
+  sets the address at once, hit it at every start. It now waits for the controller to be listed, and switches it
+  on and off before setting the address, which ends the window.
 - 2026-12-15, SBC: printed tables of the prototype filter lose their signs, and the synthesis window is not just
   the prototype times -M: its sign also changes every 2M coefficients ((-1)^i for the i-th stretch of 2M). With
   that, and `Proto_8_80[13]` negative (the zero crossing is between 12 and 13), our floating-point decoder agrees with

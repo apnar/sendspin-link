@@ -96,8 +96,8 @@ antenna. Fire OS's driver (`btmtksdio.ko`, MediaTek's own; source in Amazon's GP
 from `EEPROM_MT7668.bin` (radio power, power offsets, crystal trim, BD address); none of it turned out to be needed
 for LE, which receives and transmits normally on mainline once patches 7001 and 7002 are in ([kernel.md](kernel.md#bluetooth)).
 Classic Bluetooth (BR/EDR, for audio from a phone) comes up the same way. The address the chip reports
-is likely a placeholder shared by every unit, and a new one set through the kernel does not
-survive the controller's next power-up.
+is likely a placeholder shared by every unit; each unit's own is in Amazon's factory data (IDME `bt_mac_addr`),
+which sendspin-link gives the controller ([kernel.md](kernel.md#bluetooth): patch 7003 keeps it across power-ups).
 
 ## LEDs
 

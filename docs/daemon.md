@@ -260,7 +260,9 @@ A phone, tablet or computer plays to the Link as to a Bluetooth speaker: an A2DP
 (the `bluetooth_audio` setting). It is our own, on Linux's Bluetooth sockets: BlueZ would need the controller to
 itself, and the setup over Bluetooth LE already drives it through the kernel's management socket. So both go
 through one `BtRadio` (`bt_radio.cpp`), whose two users each keep the radio on: the setup (LE only) and audio
-(classic Bluetooth too). While audio is on the controller is connectable, with Secure Simple Pairing and no input
+(classic Bluetooth too). Before its first power-up the radio gets the unit's own Bluetooth address from Amazon's
+factory data (the chip's own is a placeholder; kernel patch 7003 keeps it across power-ups). While audio is on the
+controller is connectable, with Secure Simple Pairing and no input
 or output ("just works": no code), the class of a loudspeaker (`0x240414`), the Link's name, and the paired phones'
 link keys loaded; LE stays on for the setup. The kernel's `CONFIG_BT_BREDR` is not needed for any of it: it only
 adds SCO (voice calls).
