@@ -25,12 +25,18 @@ Fire OS ignores all of these; a stock boot is unaffected.
 
 ## The boot image's initramfs
 
-[`kernel/initramfs/init`](../kernel/initramfs/init), busybox: a shell on the USB gadget's serial port (ttyGS0) and
-192.168.7.2 on its network interface for the tether host; Ethernet's MAC from the bootloader's command line;
+[`kernel/initramfs/init`](../kernel/initramfs/init), busybox: a shell on the USB gadget's serial port (ttyGS0; only
+in a bring-up image, below) and 192.168.7.2 on its network interface for the tether host; Ethernet's MAC from the bootloader's command line;
 userdata found by its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to
 10 minutes) and mounted; kexec and the Wi-Fi module refreshed on userdata; its log saved into `swdl`'s spare space
 at 24 MiB; then `switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
 and the Alpine root's dropbear if there is one.
+
+**Bring-up aids**: the root shell on ttyGS0 (no password: anyone with the USB cable) and the logs written into
+`swdl` (the initramfs's, and `link-boot`'s diagnostic dump) are the way in while the network is not. They are in
+the image by default; `DEBUG=0 kernel/mkfull.sh` leaves them out, for an image to hand out, and its initramfs
+writes `/data/sendspin-linux/boot-release` so that `link-boot` skips its dump too (an older image never writes the
+marker, so the dump stays on without it).
 
 ## The root filesystem (`linux/build-rootfs.sh`)
 
@@ -40,14 +46,15 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
 
 - Alpine's armv7 **minirootfs**, checked against its published SHA-256;
 - `dropbear`, `dropbear-scp`, `alsa-utils`, `wpa_supplicant`, `iw`, `wireless-regdb`, `ssl_client` and
-  `ca-certificates-bundle` (HTTPS for the update check), added by Alpine's own static `apk` (itself checked against
-  Alpine's signing key), every package signature-checked; package scripts are skipped (they would run armv7
-  binaries on the build host; these packages need none). What was installed, name and version, goes to
+  `ca-certificates-bundle` (HTTPS for the update check), `dnsmasq` (DHCP and DNS on the setup access point), added
+  by Alpine's own static `apk` (itself checked against Alpine's signing key), every package signature-checked;
+  package scripts are skipped (they would run armv7 binaries on the build host); the one that matters, dnsmasq's
+  user and group, the build makes itself. What was installed, name and version, goes to
   `linux/out/packages.txt` and `/etc/sendspin-link/packages`, and is compared with `linux/packages.lock` (a
   difference is shown; `LOCK=strict` fails on it, `LOCK=update` rewrites the lock). Alpine keeps only the latest
   version of a package in a stable branch, so the lock records what a build had rather than forcing it;
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
-  `link-net`, `link-alive`, `link-kexec-load` and the `reboot` wrapper;
+  `link-net`, `link-bt`, `link-alive`, `link-update`, `link-kexec-load` and the `reboot` wrapper;
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - your SSH public key as root's `authorized_keys` (there is no password: root's is locked).
 
@@ -65,10 +72,11 @@ About 25 MB installed.
 4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
 5. `dropbear` on port 22, keys only;
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written into
-   `swdl`'s spare space at 28 MiB, readable through BROM even when the network never came up.
+   `swdl`'s spare space at 28 MiB, readable through BROM even when the network never came up (not from a release
+   image: above).
 
-The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it rotates its log at 1 MB, finds the
-line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
+The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it installs a staged update first
+(`link-update boot`, below), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
 `/run/sendspin-link.hold` makes it wait (for `sendspin-link -L`, maintenance).
 
 **A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
@@ -112,9 +120,12 @@ through the page reverts after 90 s unless confirmed from the new address.
 ## Access and updates
 
 - `ssh root@<link>`; Dropbear has no SFTP server, so `scp -O` (the legacy protocol, `dropbear-scp`).
-- The USB gadget (on the tether host's micro-USB): a root shell on its serial port and SSH at 192.168.7.2.
-- **The daemon**: copy a new build to `/usr/local/bin/sendspin-link`, then `killall sendspin-link` (init starts it
-  again).
+- The USB gadget (on the tether host's micro-USB): SSH at 192.168.7.2, and a root shell on its serial port in a
+  bring-up image.
+- **The daemon**: from the settings page (a GitHub release or an uploaded build, through `link-update`: staged,
+  installed at the next start, on trial for its first minute and rolled back by itself if it keeps failing;
+  [settings.md](settings.md#updates)), or by hand: copy a new build to `/usr/local/bin/sendspin-link`, then
+  `killall sendspin-link` (init starts it again).
 - **The rootfs**: rebuild, copy `rootfs.tar` over, extract into `/data/sendspin-linux/root`.
 - **The kernel**: see [install.md](install.md#updating).
 - Logs: `/data/local/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
@@ -145,9 +156,16 @@ The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](k
   protection), in 3 to 6 s. `iw` scans (2.4 and 5 GHz) and reads the signal.
 - `link-net` (`/usr/local/bin/link-net`) does the rest: which interface (*automatic*: Ethernet with link, else
   Wi-Fi), wpa_supplicant's config in `/run` (0600), the address on the interface in use, scans and test joins.
+  **IPv6** (`IPV6=on`, the default): the router's prefixes by SLAAC beside IPv4, on the interface in use only (IPv6
+  is turned off on the other, since Ethernet is always up); only IPv4 addresses are flushed when an interface is
+  set up again, and a missing link-local address is restored. `IPV6=off` turns it off everywhere.
   Every change takes one lock (scans and test joins wait for it at most a minute); every daemon it starts closes
   that lock's descriptor. A Wi-Fi driver that fails to load makes the watcher fall back to Ethernet and retry
   every 5 minutes.
 - A phone's setup over Bluetooth uses two more commands: `link-net online [SECS]` waits, by the clock and inside
   the trial's time, for an address on the interface in use (and stops early when wpa_supplicant sets the network
   aside: its retries starve Bluetooth, which shares the radio), and `link-net revert` ends a trial at once.
+- **The setup access point** (`link-net ap start` / `ap stop`, [setup-from-a-phone.md](setup-from-a-phone.md#the-setup-access-point)):
+  the chip's own AP interface `ap0` beside `wlan0`, a second `wpa_supplicant` in AP mode (open, channel 6, started
+  without a scan: `ap_scan=2`) and `dnsmasq` (DHCP on 192.168.73.0/24, every name answered with 192.168.73.1), as
+  its own user. `wpa_stop` stops only `wlan0`'s supplicant, so a test join leaves the access point running.

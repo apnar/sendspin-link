@@ -15,7 +15,7 @@ Found on a running Echo Link (2018, codename `sapphire`), first under its firmwa
 | Awinic **AW9120** | LED driver: the action button's RGB and the ten white LEDs around the knob | I²C `2-002d` |
 | Richtek RT5738 | the CPU supply (vproc) | I²C `1-0057` |
 | `star-eth` (KSZ8081 PHY, RMII) | Ethernet | `eth0` |
-| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO on MSDC2, `037a:7608` Wi-Fi, `037a:7668` Bluetooth) | Wi-Fi on MediaTek's driver ([linux.md](linux.md#wi-fi)); Bluetooth not used |
+| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO on MSDC2, `037a:7608` Wi-Fi, `037a:7668` Bluetooth) | Wi-Fi on MediaTek's driver ([linux.md](linux.md#wi-fi)), also as the setup access point (`ap0`); Bluetooth LE on mainline's `btmtksdio`, for the setup from a phone |
 
 There is no MediaTek PMIC: Fire OS leaves the PMIC wrapper disabled too.
 
@@ -40,8 +40,8 @@ The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot
 
 | PCM | Name | Use |
 |---|---|---|
-| 0 | `Playback` | **the output**: the HDMI memory interface into the TDM output, two channels on each of three data lines (below); 32–48 kHz, S16/S24/S32, up to 8 channels |
-| 1 | `Line In Capture` | **the line-in**: whatever the CS8422 selects, converted to 48 kHz by its SRC; a line-level source on the RCA input measures about −19 dBFS RMS |
+| 0 | `Playback` | **the output**: the HDMI memory interface into the TDM output, two channels on each of three data lines (below); 32–48 kHz, and 88.2/96 kHz with the CS42526 in double-speed mode (kernel patch 2002); S16/S24/S32, up to 8 channels |
+| 1 | `Line In Capture` | **the line-in**: whatever the CS8422 selects, converted to 48 kHz by its SRC, also while the output runs at 96 kHz; S24_LE (the low byte carries signal: 24 bits); a line-level source on the RCA input measures about −19 dBFS RMS at the default gain |
 
 | TDM data line | Channels | Feeds |
 |---|---|---|
@@ -59,7 +59,13 @@ to `249 − round(−2 · 40·log10(v/100))` (50 % = −12 dB, 10 % = −40 dB),
 
 - The RCA outputs (AOUT1) follow the volume, or a fixed line level ([settings.md](settings.md)).
 - The headphones (AOUT2) follow the volume while the headphone switch reports a plug, and are muted otherwise.
-- The S/PDIF outputs (CS8406) carry the stream unattenuated.
+- The sub out (AOUT3's left channel) follows the RCA outputs, with its own level; where the sub's level asks for
+  more than the DAC's full scale, the rest is gain in the crossover.
+- The S/PDIF outputs (CS8406) carry the stream unattenuated; the CS8406 has no volume of its own, so with
+  `digital_out=variable` the volume is applied to the samples of their data line (DO2), and its mute silences them.
+
+The RCA input's level is the CS42526 ADC's gain (`CS42526 ADC Gain`, -15 to +15 dB in 1 dB steps; Amazon's HAL sets +8 dB, the
+`line_in_gain` setting).
 
 ### Inputs
 

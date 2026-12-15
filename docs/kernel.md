@@ -10,14 +10,15 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | Area | State |
 |---|---|
 | Boot (lk → 6.18 from the swdl partition), eMMC, Ethernet, USB gadget console, watchdog, 4 CPUs, 32-bit Alpine root | works |
-| Analog out: RCA (CS42526 AOUT1), headphones (AOUT2) | works, 44.1 and 48 kHz, 16/24 bit |
-| Analog line in (CS42526 ADC → CS8422 SDIN → sample rate converter → I2S input) | works, noise floor about −93 dBFS |
-| S/PDIF out (CS8406: optical and coax) | works |
+| Analog out: RCA (CS42526 AOUT1), headphones (AOUT2), SUB OUT (AOUT3's left channel) | works, 44.1, 48, 88.2 and 96 kHz (2002), 16/24 bit; 96 kHz heard clean on the headphones |
+| Analog line in (CS42526 ADC → CS8422 SDIN → sample rate converter → I2S input) | works, 24-bit at 48 kHz (also while the output runs at 96 kHz), noise floor about −93 dBFS |
+| S/PDIF out (CS8406: optical and coax) | works, up to 96 kHz (through a coax loopback at 96 kHz: the receiver locks, a test tone comes back at its level) |
 | S/PDIF in (CS8422 RX0 optical, RX1 coax) | works: a tone comes back at the level sent, THD+N −117 dB after the SRC |
 | Plug switches: optical and coax inputs, headphone jack | work (gpio-keys switches) |
 | LEDs (AW9120), knob (rotary encoder), action button | work |
 | CPU supply (RT5738), frequency scaling 598 MHz–1.3 GHz, thermal sensors and throttling | work |
-| Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF) | works |
+| Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF); an access point on `ap0` beside `wlan0` (the setup network) | works |
+| Bluetooth LE (MT7668 SDIO function 2, `btmtksdio`) | works: advertising and one connection (the setup from a phone); classic Bluetooth audio not tried |
 | Software reboot through kexec (back into this image, not the bootloader) | works, about 10–15 s |
 | userdata checked with e2fsck at every boot | works |
 

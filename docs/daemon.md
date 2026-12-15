@@ -1,12 +1,15 @@
 # sendspin-link, the daemon
 
 One process, built on the official [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) library (a pinned git
-submodule), with three of its roles:
+submodule), with these of its roles:
 
 - **player**: [Music Assistant](https://www.music-assistant.io/) plays to the Link;
 - **source** (Sendspin `source@v1`): the Link's line input goes to the server, and Music Assistant's *Sendspin
   Source* plugin turns it into a **Live Input** that plays on any player or group;
-- **controller**: the action button plays and pauses.
+- **controller**: the action button plays and pauses, skips, and the knob can set the group's volume;
+- **color**: the dominant colour of what plays (from its artwork), for the button when *Button colour* is on;
+- **visualizer** (only while the *Ring visualizer* is on): loudness, beats and peaks in time with the music, for
+  the ring.
 
 Two builds (`SL_TARGET`): `link` (Linux on the Link: one static armv7 musl binary) and `host` (a PC, with stand-ins
 for the hardware, for protocol tests against a real server).
@@ -21,21 +24,23 @@ for the hardware, for protocol tests against a real server).
 | `app_web.cpp` | the settings page's handlers and its JSON |
 | `app_setup.cpp` | the setup from a phone: Improv's hooks |
 | `settings.cpp`, `settings_schema.cpp`, `wpa_psk.cpp` | the settings files, each setting defined once, WPA2's key from a passphrase |
-| `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join, the connection's status |
+| `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join (Bluetooth or the setup access point), the access point itself, the connection's status |
 | `updater.cpp`, `backup.cpp` | the player's updates through `link-update` (staged, on trial, rolled back), the settings backup and restore |
 | `clock_sync.cpp` | the wall clock: Home Assistant's time and zone, the hand-over to NTP |
 | `system_info.cpp`, `status.h` | the System panel's readings; the status the page and Home Assistant show |
-| `player_glue.h` | sendspin-cpp's listeners for the player and source roles |
-| `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `pcm_kernel.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover), the line-in, the PCM device they share (`pcm_io.h`), the mixer |
-| `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button |
+| `player_glue.h` | sendspin-cpp's listeners for the player, controller, source, color and visualizer roles |
+| `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `pcm_kernel.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover and the RCA pair's tone), the line-in, the PCM device they share (`pcm_io.h`), the mixer |
+| `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`, `button_logic.h` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button, and what a press does |
 | `host_audio.h` | the PC build's stand-ins for the audio and the hardware |
 | `esphome_api.cpp`, `web_ui.cpp` + `web_page.h`, `mdns_responder.cpp` | the ESPHome API, the settings page's server and page, mDNS |
 | `improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp` | the setup over Bluetooth: Improv's rules, the GATT server, the radio |
-| `util/` | the clock, the log, files, commands (no shell), text and JSON, network facts, a thread's wake-up |
+| `util/` | the clock, the log (and remote syslog), files, commands (no shell), text and JSON, network facts (IPv4 and IPv6), a thread's wake-up |
 | `third_party/` | sendspin-cpp's file persistence provider (copied: THIRD-PARTY.md) |
 
 The log: one line an event, with the time (the wall clock once it is set, else seconds since boot), the level and
 the part: `12-13 15:12:38.850 I mdns: ...`; sendspin-cpp's own lines (`W sendspin.sync_task: ...`) have no time.
+With the `syslog` setting each line also goes to a syslog server (UDP, RFC 3164, facility user, tagged
+`sendspin-link`; the name looked up again every minute, so a server that comes later or moves is still reached).
 
 ## Options
 
@@ -69,13 +74,18 @@ wins over them. The settings, the page and its API: [settings.md](settings.md).
 Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs and the CS8406:
 
 - **at the stream's own rate**: the player advertises FLAC at 48 and 44.1 kHz, 24 and 16 bit (and PCM 48 kHz/16),
-  and, where the kernel's codec driver takes them (the device's hw_params refined at start: kernel patch 2002),
-  FLAC 96 and 88.2 kHz/24 after those. Music Assistant sends a track at its own rate when the player lists it (a
-  CD-quality library arrives as 44.1 kHz, a 96 kHz master as 96 kHz) and otherwise at the first, 48 kHz;
+  and, where the kernel's codec driver takes them (the device's hw_params refined at start: kernel patch 2002) and
+  the `hires` setting allows, FLAC 96 and 88.2 kHz/24 after those. Music Assistant sends a track at its own rate
+  when the player lists it (a CD-quality library arrives as 44.1 kHz, a 96 kHz master as 96 kHz) and otherwise at
+  the first, 48 kHz;
 - 16, 24 (packed) or 32-bit in, S24_LE out: the stereo pair to the RCA outputs and to the headphones and S/PDIF,
   and the sub out (AOUT3's left channel) from the bass management in `crossover.h`: L+R through a 4th-order
-  Linkwitz-Riley low-pass (two cascaded Butterworth biquads, double precision), its level and polarity, and the
-  matching high-pass on the RCA pair when asked; sample by sample, so no added delay;
+  Linkwitz-Riley low-pass (two cascaded Butterworth biquads, double precision), its level, polarity and delay
+  (0-10 ms, the sub alone), and the matching high-pass on the RCA pair when asked; sample by sample, so no added
+  delay for the mains;
+- **tone on the RCA pair**, after the high-pass: bass and treble shelves (100 Hz and 8 kHz, ±12 dB, RBJ biquads),
+  balance and mono. A boost lowers the pair by as much first, so a loud master cannot clip; flat is an exact bypass
+  (tested sample for sample), and changes glide. The headphones and S/PDIF stay as the stream is;
 - 10 ms periods, 40 ms in the DMA buffer; silence between streams keeps the clock
   running; a format change plays out what was taken, then reopens;
 - **timed by the driver**: after each period, what ALSA still holds ahead of its last real frame
@@ -94,28 +104,50 @@ The PCM itself is behind a small interface (`pcm_io.h`, the kernel's in `pcm_ker
 and the capture; `tests/alsa_io_test.cpp` runs both against a fake device.
 
 The volume is the CS42526's own attenuator (`link_hw.cpp`, `dac_volume.h`), restored at start from `<state>/volume` (the library
-starts every run at 0 and reports that to the server, which would otherwise take it).
+starts every run at 0 and reports that to the server, which would otherwise take it). The level rules there also
+hold the RCA pair at a fixed level (`line_out`), the sub's level and the filters' 3 dB of headroom, the optical and
+coax outputs fixed or following the volume (`digital_out`: the CS8406 has no attenuator, so in the samples), mute on
+every output, and the RCA pair and sub silenced while headphones are plugged in (`hp_mutes_rca`).
+
+**Who has the output**: a stream from Music Assistant, the **local monitor** or the **test tone**, one at a time
+(`App::owner_`). A stream takes it from either of the others at once (their buffered frames dropped, the device
+configured again); the monitor's and the tone's frames are never reported to the library as played. The monitor
+(`monitor`: `no_server` while no Music Assistant is connected, `idle` whenever nothing else plays, after 5 s so
+that Music Assistant's own start of the input comes first) hands each captured period to the output while it has
+it, never waiting: about 60 ms behind the input. The test tone (the page or Home Assistant, only while nothing
+plays): 1.5 s of 440 Hz on the left, then the right, then 2 s of 50 Hz for the sub, at the player's volume.
 
 ## Line input (`alsa_capture.cpp`)
 
-The card's "Line In Capture" PCM (the CS8422's SRC output, 48 kHz stereo), read with raw ALSA ioctls in 20 ms
+The card's "Line In Capture" PCM (the CS8422's SRC output, 48 kHz stereo, S24_LE: the low byte carries signal),
+handed to the source as 24-bit samples (`line_in_bits=16` keeps 16), read with raw ALSA ioctls in 20 ms
 periods (non-blocking, `SCHED_FIFO` priority 55; an overrun, or 2 s with nothing from the device, starts it again,
 and both are counted). Each period is stamped with
 its capture time from the driver's delay, less 1.445 ms for the ADC and the SRC. The RMS level drives the
 signal-present report (100 ms above the threshold = present; below it for the silence setting, 3 s by default =
 absent), which Music Assistant's plugin can use to
-start the Live Input on its own.
+start the Live Input on its own. The peak (held a second) and clipping (a sample at full scale in the last 2 s)
+go to the page and to Home Assistant's *Line-in clipping* sensor. The RCA input's gain is the CS42526 ADC's
+(`line_in_gain`, -15 to +15 dB; +8, Amazon's, by default).
 
-The input is chosen by the CS8422 (`-i`; `auto` follows the plug switches every second).
+The input is chosen by the CS8422 (`-i`, the `input` setting; `auto` follows the plug switches every second: the
+digital input plugged in, `auto_priority` first when both are, and the other one or RCA while the chosen one
+carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md](settings.md#the-page)).
 
 ## Discovery
 
-- A small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`) and
-  the host's A record, announced at start and when the address changes, answers to queries (multicast, or unicast
+- A small mDNS responder (`mdns_responder.cpp`): `_sendspin._tcp` with PTR, SRV, TXT (`path=/sendspin`), and
+  `_esphomelib._tcp` for Home Assistant, with the host's A record and AAAA records for its global IPv6 addresses
+  (not temporary or deprecated ones; an NSEC names which of the two it has, and withdraws the AAAAs when the last
+  goes), announced at start, when the address changes and after a carrier flap, answers to queries (multicast, or unicast
   for QU questions and one-shot resolvers), goodbye at exit. Multicast is sent by interface (`IP_MULTICAST_IF`).
   The address is the one on the interface link-net reports in use (`/run/link-net.iface`), else the default
   route's (`util/netinfo.cpp`); never the USB gadget's 192.168.7.2, which on Wi-Fi would otherwise come first. The
-  instance name is one DNS label whatever it holds ("Dr. X's Link" keeps its dot), cut at 63 bytes.
+  instance name is one DNS label whatever it holds ("Dr. X's Link" keeps its dot), cut at 63 bytes. Nothing is
+  announced on the setup access point. Checked against python-zeroconf, the library Home Assistant and Music
+  Assistant browse with (`tests/mdns_interop_test.py`).
+- The page and Home Assistant's API listen on one dual-stack socket (the player already did); IPv4 clients'
+  addresses read as plain IPv4.
 - **After a lost connection** the daemon withdraws `_sendspin._tcp` (a goodbye, then 15 s of silence about it)
   and announces it again: 5 s after the drop, then 1, 2 and 5 minutes apart, and every 5 minutes until a server is
   back. Music Assistant (aiosendspin) treats a connection that dropped with no goodbye and no playback as a finished
@@ -170,17 +202,29 @@ limits).
 
 ## LEDs and controls (`link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`)
 
+What each pattern looks like and means is the README's table, [The lights](../README.md#the-lights);
+`tests/led_frames_test` holds the animations to it. In short:
+
 - While the kernel starts, the LED driver pulses the action button blue (it does so at probe).
 - "ready" at start: the ring fills clockwise, flashes, fades, then shows the volume.
 - "connected": two pulses once a server session is up and its clock synced (after "ready" if it comes during it).
 - The volume: a bar filling clockwise from 7 o'clock to 5 o'clock, the last LED dimmed by the remainder, for 2 s
   after each change (the knob's at once; a server's after a running flourish).
-- The knob: clockwise is up, `-k` points per step, reported to the server as this player's volume.
-- The button: play/pause (pause while audio arrived in the last 1.5 s, else play), through the controller role.
+- States held on the ring, most important first: the settings page waiting for the button (ring and button purple,
+  blinking), a phone waiting for it, no network (a tick-tock), muted (the ring breathes). Optional: the *Ring
+  visualizer* (level or beat) while playing, the *Status light* (button dim green while Music Assistant is
+  connected), *Button colour* (the colour role's colour while playing).
+- The knob: clockwise is up, `-k` points per step, reported to the server as this player's volume, or the group's
+  through the controller role (`knob_target`); a turn also unmutes.
+- The button (`button_logic.h`, counted at release): one press plays or pauses (pause while audio arrived in the
+  last 1.5 s, else play) through the controller role, or mutes (`button` setting); two presses skip to the next
+  track, three to the previous. Held 10 s: the network reset ([linux.md](linux.md#shutdown-and-reboot)). While a
+  phone or the settings page waits for a press, a press goes there instead.
 
 ## Setting up from a phone (`improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp`)
 
-Improv Wi-Fi over Bluetooth LE while the Link has no network: [setup-from-a-phone.md](setup-from-a-phone.md). The
+Improv Wi-Fi over Bluetooth LE, and the setup access point (an open Wi-Fi network whose page joins yours, run by
+`link-net ap`), while the Link has no network: [setup-from-a-phone.md](setup-from-a-phone.md). The
 radio is on only while the setup is offered; the action button's press goes to a phone that waits for it before
 anything else; the ring shows the setup under everything else (`leds_setup`).
 
@@ -217,7 +261,10 @@ cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIM
 
 Everything that reads from the network is fuzzed, the whole daemon goes through clang-tidy (clang 18 or later, with
 its sanitizer runtimes; zig's clang has neither), and the scripts through shellcheck. CI
-(`.github/workflows/ci.yml`) runs all of it on every push, with the Link and PC builds.
+(`.github/workflows/ci.yml`) runs all of it on every push, with the Link and PC builds; the unit tests, and the
+whole PC daemon driven by the route and API tests, also run under ThreadSanitizer. `system.yml` builds the kernel
+and the Alpine root from scratch weekly (pinned sources; package drift against `linux/packages.lock` shown), and
+`release.yml` builds the Link's player for a `v*` tag, the release the settings page's update check finds.
 
 ```sh
 # the ESPHome API as Home Assistant drives it (aioesphomeapi), against the PC build
@@ -233,18 +280,30 @@ fuzz/run.sh esphome 600 2          # TARGET [seconds [workers]]; crashes land in
 # the unit tests (built with the fuzzers, or alone with -DSL_TESTS=ON and any compiler)
 ctest --test-dir build-fuzz --output-on-failure
 #   improv_test         Improv's rules with a stand-in radio (about 25 s)
-#   crossover_test      the sub out's crossover: flat sum, silence when off, headroom, glides
-#   dac_volume_test     the DAC's volumes, the sub's level and trim (values measured on the Link)
+#   crossover_test      the sub out's crossover and the tone: flat sum, silence when off, headroom, glides, the
+#                       sub delay, flat tone an exact bypass
+#   dac_volume_test     the DAC's volumes, the sub's level and trim, the level rules (values measured on the Link)
 #   settings_page_test  the settings page's forms against the settings' table
 #   led_frames_test     the LED animations against the README's table of the lights
 #   wpa_psk_test        SHA-1 and WPA2's key derivation against the published vectors
+#   text_test           the text and JSON helpers
+#   clock_test          the time zone files made from Home Assistant's zones, read back by the C library
+#   mdns_test           the responder's answers to crafted queries (A, AAAA, NSEC, ANY)
+#   alsa_io_test        the output and the capture against a fake PCM device
+#   backup_test         the settings backup and restore, the updater's version comparison
+
+# the mDNS replies read by python-zeroconf
+pip install zeroconf && python3 tests/mdns_interop_test.py build-fuzz/tests/mdns_tool
 
 # what Home Assistant and the settings page see, against tests/snapshots (a refactor must not change them)
 tests/host-snapshots.sh                       # the PC build
 tests/link-snapshots.sh ADDRESS KEYFILE       # a Link (KEYFILE: a copy of its esphome-key)
 
-# link-net's trial logic, online, status and scan, with stub tools and a folder for /
+# link-net's trial logic, online, status and scan, the setup access point, IPv6 and the watchdog, with stub tools
+# and a folder for /
 tests/link-net/run.sh
+# link-update: staging, the trial and its rollback, a power cut's leftovers (small C programs for the player)
+tests/link-update/run.sh
 
 # shellcheck and ruff
 tools/shellcheck.sh && ruff check .

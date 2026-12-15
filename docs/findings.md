@@ -90,6 +90,29 @@ Details in [kernel.md](kernel.md). What cost time:
   reads the zone from every thread). It now waits for the main loop, and one lock covers every `localtime_r` of the
   daemon's and the change of `TZ` (musl's `tzset` reads the string `setenv` frees).
 
+## Found on 2026-12-14
+
+- **The Ethernet went silent with its link up**, the daemon running and logging only that Home Assistant and Music
+  Assistant were gone, for two hours until a power cycle (which also lost the kernel's log). Not a crash. Hence
+  the network watchdog ([linux.md](linux.md#boot-etcinitdlink-boot)), which judges by packets received, not by
+  the gateway answering: a router that restarts must not make a healthy Link restart its network.
+- **A pulled cable keeps its address**: the kernel leaves it on the interface, so "has an address" said the Link
+  was online with the cable out. "Online" is now an address on a link with a carrier.
+- **link-net flushed the IPv6 link-local address** with the IPv4 ones when it set an interface up again: on the Link
+  `eth0` had its SLAAC addresses but no link-local one. Only IPv4 is flushed now, and a missing link-local address
+  is restored.
+- **The MT7668 driver answers a scan on its AP interface with "busy", and then for good**: an access point whose
+  `wpa_supplicant` waited for a scan never came up. `ap_scan=2` starts it without one. While it runs, the driver
+  logged a warning for every action frame a neighbour sent (about 15 a second): kernel patch 5005.
+- **88.2/96 kHz**: the CS42526 needs double-speed mode and its master-clock range set from the rate (patch 2002);
+  the ADC is clocked from the same port and follows it, but the CS8422's rate converter still hands the capture
+  48 kHz, so the line-in is unaffected while the output runs at 96 kHz.
+- **The line-in's low byte carries signal**: the capture is a real 24-bit one, not 16 bits padded.
+- **Music Assistant has beats only for tracks it has analysed**: on a live input or a radio stream the visualizer's
+  beat mode stayed dark. It now pulses on onsets where no beat came for 4 s.
+- **Music Assistant cannot pause a live input**, though it says it can: the Link mutes instead when the group still
+  plays 1.5 s after a pause ([settings.md](settings.md#the-page)).
+
 ## Bluetooth
 
 - Mainline's `btmtksdio` binds the MT7668's function 2 as is, but two things stood between it and a working LE

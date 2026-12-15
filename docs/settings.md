@@ -37,14 +37,20 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   so; in automatic mode, after 5 s of it, the other digital input (when it is plugged too) is tried for 5 s, then the
   RCA jacks are used until the receiver hears PCM on the first again (the receiver hears one input at a time, so the
   other is not watched meanwhile). The RCA
-  input is line level: a turntable needs a phono preamp (or one built into it) before it.
+  input is line level: a turntable needs a phono preamp (or one built into it) before it. Its **gain** (the ADC's,
+  -15 to +15 dB; +8, Amazon's, by default), with the line-in's peak beside it and a warning when it clips (a sample
+  at full scale in the last 2 s; Home Assistant has a *Line-in clipping* sensor); and the samples Music Assistant
+  gets, 24-bit (the default) or 16-bit (restarts the daemon).
 - **Play the input here** (the local monitor): the Link plays its own input straight to its outputs, about 60 ms
   behind, as a preamp would, while the input has signal: only while no Music Assistant is connected (the network or
   the server down), or whenever nothing else plays here (after 5 s of signal, so that Music Assistant starting the
   input on the house comes first). A stream from Music Assistant takes the outputs over at once; the line-in still
   streams to Music Assistant meanwhile.
-- **Outputs**: the RCA outputs **volume-controlled** or at a **fixed line level** (for an amplifier with its own
-  volume control: Music Assistant's volume then changes only the headphones), and that fixed level. The headphones
+- **Outputs**: the **highest rate** the player offers (up to 96 kHz: a hi-res track plays at its own 88.2 or
+  96 kHz; or up to 48 kHz, for an S/PDIF receiver that cannot take more). The RCA outputs **volume-controlled** or at
+  a **fixed line level** (for an amplifier with its own volume control: Music Assistant's volume then changes only
+  the headphones), and that fixed level; optionally, **headphones plugged in silence the RCA outputs and the sub**
+  (fixed level too), which come back when they are unplugged. The headphones
   always follow the volume and are silent while nothing is plugged in. **Optical and coax** carry the stream as it is
   (bit-exact, for a receiver with its own volume), or **volume-controlled** (for powered speakers or a soundbar:
   the volume in the samples, 24-bit with dither, the headphones' DAC held at its calibrated level so they are
@@ -62,7 +68,11 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   above 0 dB near full volume is partly digital and can clip on loud bass.
 - **Knob, button and lights**: volume points per knob step, and whether the knob sets this player's volume or its
   whole group's (Music Assistant then sets each member's; turning it while muted unmutes); the action button
-  (play/pause, mute, nothing); LED brightness; whether a volume change shows on the ring. Two presses in a row skip
+  (play/pause, mute, nothing); LED brightness; whether a volume change shows on the ring; the **ring visualizer**
+  (off, the music's level as a bar, or a pulse on each beat: from Music Assistant, in time with what plays); the
+  **status light** (the button dim green while Music Assistant is connected and synced); **button colour** (the
+  button in the dominant colour of what plays, from its cover art, while it plays). What every light means: the
+  README's [The lights](../README.md#the-lights). Two presses in a row skip
   to the next track and three go back (when the server offers them), so a single press acts after 0.4 s. Play/pause
   while muted unmutes (and plays if the group is stopped). Music Assistant cannot pause a live input (the Link's own
   line-in, for one) though it says it can: when the group still plays 1.5 s after a pause, the Link mutes instead,

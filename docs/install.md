@@ -6,7 +6,8 @@ was brought up on one Echo Link, and every step assumes you can recover from a m
 ## What you need
 
 - An Echo Link on Fire OS `NS6564` (the August 2024 build; the tools check the preloader and lk they patch), with
-  its case open to reach the internal micro-USB, and Ethernet for the first boot.
+  its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for the setup from a
+  phone, once Linux runs: below).
 - A Linux computer next to it (the *tether host*), connected to that micro-USB, that runs a BROM exploit **on every
   cold boot** (this project does not provide one; see boot-chain.md, step 1).
 - A full backup of the Link's eMMC before you write anything.
@@ -37,6 +38,8 @@ python3 boot/build_tramp.py tramp.bin
 kernel/fetch.sh
 kernel/build.sh
 STOCK_BOOT=backup/boot_b.bin kernel/mkfull.sh            # -> kernel/out/boot-mainline-full.img
+#   (with the bring-up aids, which step 4 needs: a root shell on the USB serial port, logs into swdl;
+#    DEBUG=0 leaves them out, for an image to keep once the Link runs: docs/linux.md)
 
 # the daemon and the Linux root (docs/linux.md)
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
@@ -98,9 +101,11 @@ Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's sys
 Link, the first time Wi-Fi is used. Bluetooth (only for the setup from a phone) uses one of the same files
 (`mt7668_patch_e2_hdr.bin`); `link-bt` has link-net copy them first if they are not there yet.
 
-**Without Ethernet**: once Linux runs, a Link with no network offers its setup over Bluetooth after 20 s, and the
-Home Assistant app puts it on your Wi-Fi ([setup-from-a-phone.md](setup-from-a-phone.md)). The firmware must be
-reachable for that (the system partition, or the files below).
+**Without Ethernet**: once Linux runs, a Link with no network offers its setup after 20 s, two ways
+([setup-from-a-phone.md](setup-from-a-phone.md)): over Bluetooth, where the Home Assistant app puts it on your
+Wi-Fi, and as an open Wi-Fi network, "Echo Link Setup *xxxx*", whose page (`http://192.168.73.1/`, or the phone's
+"Sign in to the network") joins yours. The firmware must be reachable for either (the system partition, or the
+files below).
 
 ### The Wi-Fi firmware from Amazon's update file instead
 
@@ -136,7 +141,8 @@ stock Fire OS, untouched.
   version kept ([settings.md](settings.md#updates)). Over SSH: `link-update stage <file>`, then `killall
   sendspin-link` (the same trial), or copy it to `/usr/local/bin/sendspin-link` by hand (no trial).
 - The root's scripts: copy them over SSH, or rebuild `rootfs.tar`.
-- The kernel: write a new boot image to `swdl` from the running system
+- The kernel: write a new boot image to `swdl` from the running system (a `DEBUG=0` image once you no longer need
+  the USB serial shell)
   (`dd if=boot-mainline-full.img of=/dev/mmcblk0p<swdl> conv=fsync`, swdl found by its `PARTNAME` in
   `/sys/class/block/*/uevent`), then `reboot`. To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
 

@@ -5,7 +5,7 @@ reports below are drafts: **none has been filed yet**. Each workaround's code na
 
 | Project | Problem | Workaround here | Report |
 |---|---|---|---|
-| [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) | ~~`SendspinClient::stop()` closes the server's sockets without a WebSocket close frame~~ | none needed: the pinned version (58c3662) sends `client/goodbye` (shutdown) and a close on stop; checked 2026-12-13 (Music Assistant dials back within seconds of a restart or a kexec reboot) | draft 1: not to be filed |
+| [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp) | `SendspinClient::stop()` sends `client/goodbye` (shutdown) but then closes the socket without a WebSocket close frame: Music Assistant logs `close_code=1006` at every stop of the player (seen 2026-12-13 and 14). Usually harmless (the goodbye arrives and it dials back within seconds), but once (2026-12-14) it never registered the new connection until the next restart | the mDNS cycle after a lost connection, as a fallback ([daemon.md](daemon.md#discovery)) | draft 1, to file with the log |
 | sendspin-cpp | the file persistence provider is only an example (`examples/common`), which the build does not export | a copy in `src/third_party/` | draft 2 |
 | Music Assistant ([aiosendspin](https://github.com/Sendspin/aiosendspin)) | a connection that ends with no goodbye and no playback counts as a finished session: no redial, and mDNS updates of the same service are ignored until it is removed and added (`_ended_without_redial` in `server/server.py`, still so on 2026-12-13) | the mDNS cycle after a lost connection, logged on each use ([daemon.md](daemon.md#discovery)) | draft 3 |
 | Home Assistant ([`improv_ble`](https://github.com/home-assistant/core/tree/dev/homeassistant/components/improv_ble)) | when the Bluetooth link drops during provisioning, the config flow stays on "provisioning" | none possible on the device: it finishes on its own; close the flow and retry ([setup-from-a-phone.md](setup-from-a-phone.md)) | draft 4 |
@@ -13,16 +13,16 @@ reports below are drafts: **none has been filed yet**. Each workaround's code na
 
 ## Draft 1: sendspin-cpp, a close frame on stop
 
-Not to be filed: fixed in the version pinned here (stop() sends a goodbye with reason `shutdown`, then closes).
-Kept for the record.
+The pinned version (58c3662) sends a goodbye with reason `shutdown` before it closes, which fixed the missing
+redial after a restart; the close frame itself is still missing (Music Assistant's log, 2026-12-13 and 14).
 
 > **stop() ends server connections without a WebSocket close frame**
 >
-> When a player built on sendspin-cpp stops (`SendspinClient::stop()`, e.g. a restart for new settings), the
-> server's WebSocket sees the connection end with code 1006 instead of a normal close (1000/1001). aiosendspin then
-> treats the player as gone without a goodbye and does not dial it again when it comes back (see the aiosendspin
-> report). Expected: a close frame (1001 "going away") on each open connection before the sockets close, ideally
-> after a `client/goodbye`.
+> When a player built on sendspin-cpp stops (`SendspinClient::stop()`, e.g. a restart for new settings), it sends
+> `client/goodbye` (reason `shutdown`), but the server's WebSocket then sees the connection end with code 1006
+> instead of a normal close (1000/1001). The goodbye usually makes this harmless, but once the server did not
+> register the player's next connection until it restarted again. Expected: a close frame (1001 "going away") on
+> each open connection after the goodbye and before the socket closes.
 
 ## Draft 2: sendspin-cpp, the persistence provider as part of the library
 
