@@ -37,6 +37,17 @@ int main() {
               "{\"a\":1,\"b\":\"x\",\"c\":true,\"d\":1.2,\"e\":[]}",
           "a JSON object");
     check(sl::words(" a  b\tc\n") == std::vector<std::string>{"a", "b", "c"} && sl::trim(" \tx \n") == "x", "words, trim");
+    // a name from a radio: valid UTF-8, cut between characters, controls out, broken bytes replaced
+    check(sl::clean_utf8("Jo\xc3\xablle's iPhone", 64) == "Jo\xc3\xablle's iPhone", "clean_utf8: valid kept");
+    check(sl::clean_utf8("ab\xf0\x9f\x8e\xb5", 5) == "ab", "clean_utf8: not cut inside a character");
+    check(sl::clean_utf8("a\x01" "b\x7f\xc2\x85" "c\n", 64) == "abc", "clean_utf8: control characters dropped");
+    check(sl::clean_utf8("a\xff" "b\xc3", 64) == "a\xef\xbf\xbd" "b\xef\xbf\xbd", "clean_utf8: broken bytes replaced");
+    check(sl::clean_utf8("\xc0\xaf\xed\xa0\x80", 64) == "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd",
+          "clean_utf8: overlong and surrogate forms refused");
+    std::string big;
+    for (int i = 0; i < 40; i++) big += "\xc3\xa9";
+    const std::string cut = sl::clean_utf8(big, 64);
+    check(cut.size() == 64 && sl::clean_utf8(cut, 64) == cut, "clean_utf8: 64 bytes at most, still valid");
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

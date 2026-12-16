@@ -26,8 +26,9 @@ enum : uint8_t {
     INVALID_MINIMUM_BITPOOL = 0xca, INVALID_MAXIMUM_BITPOOL = 0xcb, INVALID_BLOCK_LENGTH = 0xdd,
 };
 
-// What the Link takes: every SBC sampling frequency, channel mode, block length, subband count and allocation
-constexpr uint8_t SBC_CAPS[4] = {0xff, 0xff, 2, AvdtpSink::MAX_BITPOOL};
+// What the Link takes: SBC at 44.1 and 48 kHz (the rates a sink must take; the output is not tried at 16 or 32), every
+// channel mode, block length, subband count and allocation
+constexpr uint8_t SBC_CAPS[4] = {0x3f, 0xff, 2, AvdtpSink::MAX_BITPOOL};
 
 bool one_bit(uint8_t v) { return v && !(v & (v - 1)); }
 
@@ -87,7 +88,7 @@ std::string AvdtpSink::set_configuration(const uint8_t* c, size_t n, uint8_t* ba
             if (len != 6) { *bad_category = cat; *err = BAD_PAYLOAD_FORMAT; return "bad"; }
             for (int i = 0; i < 4; i++) sbc[i] = v[2 + i];
             *bad_category = cat;
-            if (!one_bit(sbc[0] & 0xf0)) { *err = INVALID_SAMPLING_FREQUENCY; return "bad"; }
+            if (!one_bit(sbc[0] & 0xf0) || !(sbc[0] & SBC_CAPS[0] & 0xf0)) { *err = INVALID_SAMPLING_FREQUENCY; return "bad"; }
             if (!one_bit(sbc[0] & 0x0f)) { *err = INVALID_CHANNEL_MODE; return "bad"; }
             if (!one_bit(sbc[1] & 0xf0)) { *err = INVALID_BLOCK_LENGTH; return "bad"; }
             if (!one_bit(sbc[1] & 0x0c)) { *err = INVALID_SUBBANDS; return "bad"; }
@@ -115,7 +116,7 @@ std::string AvdtpSink::handle(const uint8_t* p, size_t n, Event* ev) {
     if (n < 2) return "";
     const uint8_t label = p[0] >> 4, ptype = (p[0] >> 2) & 3, mtype = p[0] & 3, sig = p[1] & 0x3f;
     if (mtype != CMD) return "";             // the phone's answer to our delay report: nothing to do
-    if (ptype != 0) return header(label, GENERAL_REJECT, sig);   // (fragmented commands: none that we take)
+    if (ptype != 0) return "";             // (fragmented commands: none that we take; their byte 1 is no signal)
     const uint8_t* q = p + 2;
     const size_t left = n - 2;
     auto reject = [&](uint8_t err) { return header(label, REJECT, sig) + std::string(1, static_cast<char>(err)); };
@@ -162,6 +163,11 @@ std::string AvdtpSink::handle(const uint8_t* p, size_t n, Event* ev) {
             };
             if (!ours()) return rej(0, BAD_ACP_SEID);
             if (state_ != State::OPEN) return rej(0, SEP_NOT_IN_USE);
+            // the codec only (content protection is not offered): any other element is invalid here
+            for (size_t at = 1; at + 2 <= left;) {
+                if (q[at] != MEDIA_CODEC) return rej(q[at], INVALID_CAPABILITIES);
+                at += 2 + q[at + 1];
+            }
             const bool keep_delay = delay_reporting_;
             uint8_t cat = 0, err = 0;
             if (!set_configuration(q + 1, left - 1, &cat, &err).empty()) return rej(cat, err);
@@ -194,7 +200,8 @@ std::string AvdtpSink::handle(const uint8_t* p, size_t n, Event* ev) {
             *ev = Event::CLOSED;
             return accept();
         case ABORT:
-            // always accepted, never rejected (8.16)
+            // accepted, never rejected; for another endpoint, no answer at all (8.16)
+            if (!ours()) return "";
             if (state_ != State::IDLE) *ev = Event::CLOSED;
             reset();
             return accept();

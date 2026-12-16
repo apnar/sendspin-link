@@ -270,21 +270,33 @@ adds SCO (voice calls).
 | PSM | | |
 |---|---|---|
 | 1 | SDP (`bt_sdp.cpp`) | three records: an A2DP 1.3 sink (a speaker and an amplifier), an AVRCP 1.5 target (category 2: absolute volume), an AVRCP controller (category 1: the keys); search, attribute and search-attribute requests, with continuation |
-| 25 | AVDTP (`avdtp.cpp`) | one stream endpoint: SBC at 16, 32, 44.1 or 48 kHz, any channel mode, block length, subbands and allocation, bitpool 2 to 53, and delay reporting; discover, get (all) capabilities, set, get and re-configuration, open, start, suspend, close, abort. Its second channel is the media: RTP carrying SBC |
-| 23 | AVCTP for AVRCP (`avrcp.cpp`) | as a target: the events it notifies (volume changed), the volume notification, the phone's absolute volume, unit and subunit info; as a controller: play, pause, next and previous as pass-through keys |
+| 25 | AVDTP (`avdtp.cpp`) | one stream endpoint: SBC at 44.1 or 48 kHz (the rates a sink must take; the output is not tried at 16 or 32), any channel mode, block length, subbands and allocation, bitpool 2 to 53, and delay reporting; discover, get (all) capabilities, set, get and re-configuration, open, start, suspend, close, abort. Its second channel is the media: RTP carrying SBC |
+| 23 | AVCTP for AVRCP (`avrcp.cpp`) | as a target: the events it notifies (volume changed), the volume notification, the phone's absolute volume, the volume up and down keys (a step of 5, for a source without absolute volume; other keys not implemented), unit and subunit info; as a controller: play, pause, next and previous as pass-through keys |
 
-**Who gets in.** The sockets on PSM 23 and 25 ask the kernel for an encrypted link (`BT_SECURITY_MEDIUM`), so a
-phone needs a link key; the kernel pairs only while the controller is bondable, which is only in the pairing window
-(`Pair a phone` on the page or in Home Assistant: 2 minutes, discoverable too, closed by the first phone to pair).
-And a phone not on the Link's own list is turned away at the socket even if it got through the kernel some other
-way (a pairing that keeps no key). SDP answers anyone, as on every Bluetooth device. The list, with each phone's
-link key and name: `<state>/bluetooth-paired` (0600); a factory reset removes it, a backup never holds it, and
-*Forget* removes a phone from it and from the kernel. One phone streams at a time.
+**Who gets in.** The gate is the Link's own list: a phone not on it is turned away at the PSM 23 and 25 sockets
+(only in the pairing window is a new phone let through, to pair). Those sockets also ask the kernel for an
+encrypted link (`BT_SECURITY_MEDIUM`). The kernel is no gate by itself: the controller is bondable only in the
+window (`Pair a phone` on the page or in Home Assistant: 2 minutes, discoverable too, closed by the first phone to
+pair; a failed opening leaves it closed), but with no input or output the kernel answers a "just works" pairing
+that asks for no bonding by itself, at any time. Such a key is never kept, and a key that arrives outside the
+window for a phone not on the list is removed again. A phone paired "for this connection only" in the window is
+let go when the window closes. A phone's name is taken only once it is past the gate (a connection's name is not
+authenticated). SDP answers anyone, as on every Bluetooth device: at most 4 channels (2 a device), each closed
+after 10 s idle. The list, with each phone's link key and name: `<state>/bluetooth-paired` (0600, at most 16
+phones: the oldest goes); a factory reset removes it, a backup never holds it, and *Forget* removes a phone from
+it and from the kernel. One phone at a time: a paired phone that connects takes the place of one that only sits
+connected, not of one that streams.
+
+**Threads.** The radio's bring-up (the driver, the controller's setup, the factory address, the configuration),
+its shutdown, the pairing window's end and the radio's health check run on a control thread of their own: the main
+loop only says whether Bluetooth audio is wanted, so a slow or hung Bluetooth chip never holds up the player, the
+knob or the lights. The radio's event hooks only note things (a new key, a name) for that thread.
 
 **The audio.** Each media packet's SBC frames are decoded (`sbc_decoder.cpp`: our own, floating point, from the
 A2DP specification's appendix; within 3 to 16 LSB of BlueZ's fixed-point decoder in every mode, `tests/sbc_test`)
 into a buffer that holds back 120 ms, for the phone's uneven delivery. A thread (SCHED_FIFO, below the output's)
-feeds the output from it 10 ms at a time while the output's own buffer is under 40 ms, through `DriftResampler`: a
+feeds the output from it 10 ms at a time while the output's own buffer is under 40 ms (between packets it waits for
+the next one, never spins), through `DriftResampler`: a
 windowed sinc (32 taps, Kaiser) whose ratio, within +-0.3 %, keeps the buffer at its mark against the difference
 between the phone's clock and the DAC's (at a ratio of exactly 1 it passes the samples through unchanged). The
 phone is told the whole delay (the buffer, the output's buffer, the DMA and the DAC: about 200 ms) by AVDTP's delay
@@ -292,7 +304,9 @@ report, so its video waits for the sound. Stereo, 16 bits, at the stream's rate:
 
 **Whose the output is** (`app_bluetooth.cpp`, `bt_tick`): the newest wins. A phone that starts playing takes the
 output; if Music Assistant plays here it is paused (stopped, for a source without pause), and its chunks are
-dropped until it has stopped. A stream from Music Assistant that starts while the phone plays takes the output back,
+dropped until it has stopped. The pause goes to the server's controller, which acts on this Link's whole group: in a
+multi-room group a phone on one Link pauses the group (open: drop only this Link's stream when it shares a
+group). A stream from Music Assistant that starts while the phone plays takes the output back,
 and the phone gets a pause. The local monitor and the test tone give way to the phone. When the phone stops
 (suspended, or nothing for 1.5 s) the output is let go.
 

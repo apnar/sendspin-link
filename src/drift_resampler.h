@@ -1,11 +1,11 @@
 // sendspin-link: a resampler for clock drift, for the Bluetooth audio (bt_audio.h).  The phone sends at its own
 // clock's 44.1 or 48 kHz, the DAC plays at its own: a few hundred ppm apart, which would empty or overflow any buffer
-// in time.  This plays the stream at a rate a hair off its own (the ratio, kept within +-0.5 %), from what the
+// in time.  This plays the stream at a rate a hair off its own (the ratio: this class takes up to +-0.5 %; the feeder keeps it within +-0.3 %), from what the
 // buffer holds.
 //
 // Windowed sinc, 32 taps (Kaiser, beta 8), 256 phases interpolated between: at a ratio of exactly 1 and a whole
 // position it passes the samples through unchanged; off it, flat to about 20 kHz at 44.1 kHz.  Stereo, int16 in,
-// int16 out.  Pure (tests/drift_resampler_test.cpp).
+// int16 out.  Pure (tests/bt_proto_test.cpp).
 #pragma once
 
 #include <algorithm>

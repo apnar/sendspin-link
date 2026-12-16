@@ -2,6 +2,7 @@
 #include "util/text.h"
 
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -15,6 +16,37 @@ std::string lower(std::string s) {
 std::string upper(std::string s) {
     for (auto& c : s) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
     return s;
+}
+
+std::string clean_utf8(const std::string& s, size_t max) {
+    std::string o;
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    const size_t n = s.size();
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        size_t len = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
+        bool ok = len > 0 && i + len <= n;
+        uint32_t cp = len == 1 ? c : len == 2 ? c & 0x1f : len == 3 ? c & 0x0f : c & 0x07;
+        for (size_t k = 1; ok && k < len; k++) {
+            ok = (p[i + k] & 0xc0) == 0x80;
+            cp = cp << 6 | (p[i + k] & 0x3f);
+        }
+        // overlong forms, surrogates and past U+10FFFF are not valid either
+        if (ok && ((len == 2 && cp < 0x80) || (len == 3 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) ||
+                   (len == 4 && (cp < 0x10000 || cp > 0x10ffff))))
+            ok = false;
+        std::string piece;
+        if (!ok) {
+            piece = "\xef\xbf\xbd";
+            len = 1;
+        } else if (cp >= 0x20 && cp != 0x7f && !(cp >= 0x80 && cp < 0xa0)) {
+            piece.assign(s, i, len);
+        }
+        if (o.size() + piece.size() > max) break;
+        o += piece;
+        i += len;
+    }
+    return o;
 }
 
 std::string trim(const std::string& s) {

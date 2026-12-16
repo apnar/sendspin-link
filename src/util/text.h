@@ -12,6 +12,9 @@ namespace sl {
 std::string lower(std::string s);                    // ASCII only
 std::string upper(std::string s);
 std::string trim(const std::string& s);              // spaces, tabs, line ends at both ends
+// Valid UTF-8 of at most max bytes: control characters dropped, a broken sequence replaced by U+FFFD, cut only
+// between characters (a name from a radio, for the page's JSON and Home Assistant's strings)
+std::string clean_utf8(const std::string& s, size_t max);
 
 int hex_digit(char c);                               // 0..15, -1 for none
 std::string hex_encode(const std::string& bytes);    // lower-case

@@ -41,7 +41,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             }
             case 2: {
                 int vol;
-                rc.handle(p, n, &vol);
+                int step;
+                rc.handle(p, n, &vol, &step);
                 if (vol > 127) __builtin_trap();
                 rc.volume_changed(static_cast<uint8_t>(n));
                 break;

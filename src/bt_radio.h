@@ -89,7 +89,8 @@ private:
     std::atomic<unsigned> users_{0};
     std::atomic<bool> powered_{false};
     bool bredr_ = false;                           // classic on as configured
-    bool address_done_ = false;                    // own_address() settled (set, already so, or none to set)
+    std::atomic<bool> address_done_{false};        // own_address() settled (set, already so, or none to set);
+                                                   // cleared when the controller is lost (a new one: the chip's)
 
     std::mutex cmd_mu_;                            // one command at a time
     std::mutex wr_mu_;                             // writes to the socket
@@ -101,7 +102,8 @@ private:
     uint8_t status_ = 0;
     std::string reply_;
 
-    int fd_ = -1, wake_fd_ = -1;
+    std::atomic<int> fd_{-1};
+    int wake_fd_ = -1;
     std::thread thread_;
     std::atomic<bool> run_{false};
 };

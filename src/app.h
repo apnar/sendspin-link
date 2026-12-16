@@ -221,7 +221,6 @@ private:
     std::atomic<int> bt_volume_req_{-1};            // the phone's volume, for the main loop to apply
     bool bt_prev_ = false, bt_want_take_ = false, bt_paused_phone_ = false;
     int bt_vol_sent_ = -1;
-    int64_t bt_retry_ms_ = 0;
     std::string syslog_applied_ = "\x01";    // the remote syslog last set (main loop)
     std::thread tone_thread_;
 

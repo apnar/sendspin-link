@@ -902,8 +902,8 @@ void App::stop() {
     ble_.reset();
     improv_.reset();
     api_.reset();
-    if (bt_) bt_->stop();           // (its feeder writes to the output: stopped before it closes; after the API, whose
-    bt_.reset();                    // button reaches it)
+    bt_.reset();                    // (its feeder writes to the output: stopped before it closes; after the API, whose
+                                    // button reaches it)
     radio_.reset();
     if (cap_) cap_->stop();
     client_->stop();

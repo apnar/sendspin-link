@@ -32,8 +32,9 @@ void Avrcp::reset() {
     reg_label_ = 0;
 }
 
-std::string Avrcp::handle(const uint8_t* p, size_t n, int* volume) {
+std::string Avrcp::handle(const uint8_t* p, size_t n, int* volume, int* step) {
     *volume = -1;
+    if (step) *step = 0;
     // AVCTP (single packets only: the phone's commands are short): label, packet type, C/R, IPID; the profile ID
     if (n < 3 || ((p[0] >> 2) & 3) != 0) return "";
     const uint8_t label = p[0] >> 4;
@@ -58,7 +59,14 @@ std::string Avrcp::handle(const uint8_t* p, size_t n, int* volume) {
         // page 0, extension 7; one panel subunit (max ID 0), the rest of the page unused
         return reply(STABLE, std::string{0x07, static_cast<char>(PANEL), '\xff', '\xff', '\xff'});
     }
-    if (opcode == PASS_THROUGH) return echo(olen >= 2 ? ACCEPTED : REJECTED);   // (keys sent to a speaker: taken)
+    if (opcode == PASS_THROUGH) {
+        // a speaker's keys (category 2): volume up and down, acted on when pressed; the rest not implemented
+        if (olen < 2 || ctype != CONTROL) return echo(REJECTED);
+        const uint8_t id = op[0] & 0x7f;
+        if (id != Key::VOLUME_UP && id != Key::VOLUME_DOWN) return echo(NOT_IMPLEMENTED);
+        if (step && !(op[0] & 0x80)) *step = id == Key::VOLUME_UP ? 1 : -1;
+        return echo(ACCEPTED);
+    }
     if (opcode != VENDOR_DEPENDENT || subunit != PANEL) return echo(NOT_IMPLEMENTED);
     if (olen < 7 || op[0] != BT_SIG[0] || op[1] != BT_SIG[1] || op[2] != BT_SIG[2]) return echo(NOT_IMPLEMENTED);
     const uint8_t pdu = op[3];

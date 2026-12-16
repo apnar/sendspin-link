@@ -113,7 +113,7 @@ static void test_avdtp() {
     std::string r = av(a, {0x10, 0x01}, &ev);   // DISCOVER, label 1
     check(r == str({0x12, 0x01, 0x04, 0x08}), "AVDTP: discover: SEID 1, free, an audio sink");
     r = av(a, {0x20, 0x02, 0x04}, &ev);         // GET_CAPABILITIES of SEID 1
-    check(r == str({0x22, 0x02, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0xff, 0xff, 0x02, 53}),
+    check(r == str({0x22, 0x02, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0x3f, 0xff, 0x02, 53}),
           "AVDTP: capabilities: the transport, SBC (every mode), bitpool 2-53");
     r = av(a, {0x30, 0x0c, 0x04}, &ev);         // GET_ALL_CAPABILITIES
     check(r.size() == 14 && r[12] == 0x08 && r[13] == 0, "AVDTP: all capabilities add delay reporting");
@@ -189,6 +189,35 @@ static void test_avdtp() {
     check(!AvdtpSink::media_payload(pad.data(), pad.size(), &fr, &len, &seq), "AVDTP: padding into the header: refused");
 }
 
+// The corners a real phone may reach: rates the Link does not offer, fragments, abort for another endpoint,
+// suspend/start cycles, a close then a new configuration, a reconfiguration with more than the codec
+static void test_avdtp_cycles() {
+    AvdtpSink a;
+    AvdtpSink::Event ev;
+    auto av = [&](const B& m) { return a.handle(m.data(), m.size(), &ev); };
+    const B setconf = {0x40, 0x03, 0x04, 0x0c, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0x21, 0x15, 0x02, 53, 0x08, 0x00};
+    B r32 = setconf;
+    r32[10] = 0x41;   // 32 kHz joint stereo
+    check(av(r32) == str({0x43, 0x03, 0x07, 0xc3}) && a.state() == AvdtpSink::State::IDLE,
+          "AVDTP: 32 kHz (not offered): INVALID_SAMPLING_FREQUENCY");
+    check(av({0x44, 0x03, 0x02, 0x04}).empty(), "AVDTP: a fragment's start: dropped, no answer");
+    check(av({0x48, 0x00}).empty(), "AVDTP: a fragment's continuation: dropped");
+    check(av(setconf) == str({0x42, 0x03}) && av({0x50, 0x06, 0x04}) == str({0x52, 0x06}), "AVDTP: configured, open");
+    check(av({0x60, 0x0a, 0x08}).empty() && a.state() == AvdtpSink::State::OPEN,
+          "AVDTP: abort for another endpoint: no answer, the stream kept");
+    bool cycles = true;
+    for (int i = 0; i < 3; i++) {
+        cycles = cycles && av({0x70, 0x07, 0x04}) == str({0x72, 0x07}) && ev == AvdtpSink::Event::STARTED;
+        cycles = cycles && av({0x80, 0x09, 0x04}) == str({0x82, 0x09}) && ev == AvdtpSink::Event::SUSPENDED;
+    }
+    check(cycles && a.state() == AvdtpSink::State::OPEN, "AVDTP: start and suspend, three times");
+    check(av({0x90, 0x05, 0x04, 0x07, 0x06, 0x00, 0x00, 0x12, 0x15, 0x02, 40, 0x08, 0x00}) == str({0x93, 0x05, 0x08, 0x1a}),
+          "AVDTP: a reconfiguration with delay reporting in it: INVALID_CAPABILITIES");
+    check(av({0xa0, 0x08, 0x04}) == str({0xa2, 0x08}) && a.state() == AvdtpSink::State::IDLE, "AVDTP: close");
+    check(av(setconf) == str({0x42, 0x03}) && ev == AvdtpSink::Event::CONFIGURED && a.rate() == 44100,
+          "AVDTP: configured again after the close");
+}
+
 static std::string avc(Avrcp& a, const B& m, int* vol) { return a.handle(m.data(), m.size(), vol); }
 
 static void test_avrcp() {
@@ -226,6 +255,20 @@ static void test_avrcp() {
     check(r.size() == 8 && static_cast<uint8_t>(r[6]) == 0xc4, "AVRCP: released: the state bit");
     r = avc(a, {0x92, 0x11, 0x0e, 0x09, 0x48, 0x7c, 0x44, 0x00}, &vol);
     check(r.empty(), "AVRCP: the phone's answer to our key: nothing");
+    // keys from the phone (a source without absolute volume): volume up and down acted on when pressed
+    int step = 9;
+    const B up = {0xa0, 0x11, 0x0e, 0x00, 0x48, 0x7c, 0x41, 0x00};
+    r = a.handle(up.data(), up.size(), &vol, &step);
+    check(r == str({0xa2, 0x11, 0x0e, 0x09, 0x48, 0x7c, 0x41, 0x00}) && step == 1, "AVRCP: the phone's volume up: accepted, +1");
+    const B up_rel = {0xb0, 0x11, 0x0e, 0x00, 0x48, 0x7c, 0xc1, 0x00};
+    r = a.handle(up_rel.data(), up_rel.size(), &vol, &step);
+    check(r.size() == 8 && r[3] == 0x09 && step == 0, "AVRCP: its release: accepted, no step");
+    const B down = {0xc0, 0x11, 0x0e, 0x00, 0x48, 0x7c, 0x42, 0x00};
+    r = a.handle(down.data(), down.size(), &vol, &step);
+    check(step == -1, "AVRCP: volume down: -1");
+    const B play = {0xd0, 0x11, 0x0e, 0x00, 0x48, 0x7c, 0x44, 0x00};
+    r = a.handle(play.data(), play.size(), &vol, &step);
+    check(r.size() == 8 && r[3] == 0x08 && step == 0, "AVRCP: another key from the phone: not implemented");
 }
 
 static void test_resampler() {
@@ -266,6 +309,7 @@ static void test_resampler() {
 int main() {
     test_sdp();
     test_avdtp();
+    test_avdtp_cycles();
     test_avrcp();
     test_resampler();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

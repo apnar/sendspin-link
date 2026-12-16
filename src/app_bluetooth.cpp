@@ -1,10 +1,8 @@
 // sendspin-link: Bluetooth audio in the App (bt_audio.h): its start, its turn at the output, the phone's volume, the
 // page's and Home Assistant's actions
 #include "app.h"
-#include "util/clock.h"
 #include "util/log.h"
 
-using sl::mono_ms;
 using sendspin::SendspinControllerCommand;
 
 void App::start_bluetooth() {
@@ -43,15 +41,7 @@ void App::bt_tick() {
         want = cfg_.bluetooth_audio;
         name = cfg_.name;
     }
-    const int64_t now = mono_ms();
-    if (want && !bt_->running() && now >= bt_retry_ms_) {
-        if (!bt_->start(name)) {
-            bt_retry_ms_ = now + 30000;
-            LOGW("bt-audio", "did not start: tried again in 30 s");
-        }
-    } else if (!want && bt_->running()) {
-        bt_->stop();
-    }
+    bt_->set_wanted(want, name);   // (its own thread brings the radio up or down: nothing here waits for it)
     hw_.leds_bt_pairing(bt_->running() && bt_->pairing());
     if (bt_->running()) bt_->tick();
 
@@ -113,9 +103,9 @@ void App::bt_tick() {
 void App::bt_take(bool pause_server) {
     if (pause_server) {
         using C = SendspinControllerCommand;
+        bt_block_stream_.store(true);   // (first: a stream/start after the pause is newer, and clears it)
         if (controller_listener_.can(C::PAUSE)) controller_->send_command({.command = C::PAUSE});
         else if (controller_listener_.can(C::STOP)) controller_->send_command({.command = C::STOP});
-        bt_block_stream_.store(true);
         LOGI("bt-audio", "a phone plays: Music Assistant paused here");
     }
     const Owner o = owner_.load();

@@ -18,7 +18,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | LEDs (AW9120), knob (rotary encoder), action button | work |
 | CPU supply (RT5738), frequency scaling 598 MHz–1.3 GHz, thermal sensors and throttling | work |
 | Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF); an access point on `ap0` beside `wlan0` (the setup network) | works |
-| Bluetooth (MT7668 SDIO function 2, `btmtksdio`) | LE works: advertising and one connection (the setup from a phone). Classic (BR/EDR) is on as configured (connectable, Secure Simple Pairing, discoverable in a pairing window) for Bluetooth audio; a phone's stream not yet tried |
+| Bluetooth (MT7668 SDIO function 2, `btmtksdio`) | LE works: advertising and one connection (the setup from a phone). Classic (BR/EDR) is on as configured (connectable, Secure Simple Pairing, discoverable in a pairing window) for Bluetooth audio: an iPhone's stream played (2026-12-16) |
 | Software reboot through kexec (back into this image, not the bootloader) | works, about 10–15 s |
 | userdata checked with e2fsck at every boot | works |
 

@@ -13,11 +13,13 @@
 class Avrcp {
 public:
     // Pass-through operation IDs (AV/C panel subunit)
-    enum Key : uint8_t { PLAY = 0x44, STOP = 0x45, PAUSE = 0x46, NEXT = 0x4b, PREVIOUS = 0x4c };
+    enum Key : uint8_t { VOLUME_UP = 0x41, VOLUME_DOWN = 0x42, PLAY = 0x44, STOP = 0x45, PAUSE = 0x46, NEXT = 0x4b,
+                         PREVIOUS = 0x4c };
 
     // One AVCTP message from the phone; the reply ("" for none).  *volume: set (0..127) when the phone set its
-    // absolute volume, else -1
-    std::string handle(const uint8_t* p, size_t n, int* volume);
+    // absolute volume, else -1.  *step (if given): +1 or -1 when the phone pressed volume up or down (a source
+    // without absolute volume sends those keys), else 0
+    std::string handle(const uint8_t* p, size_t n, int* volume, int* step = nullptr);
 
     // The Link's volume (0..127) changed by something else than the phone: the CHANGED notification it registered
     // for ("" when it did not, or the volume is what it last heard)

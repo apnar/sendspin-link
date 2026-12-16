@@ -106,22 +106,22 @@ BtRadio::~BtRadio() {
         if (::write(wake_fd_, &one, sizeof one) < 0) {}
         thread_.join();
     }
-    for (int fd : {fd_, wake_fd_})
+    for (int fd : {fd_.load(), wake_fd_})
         if (fd >= 0) ::close(fd);
 }
 
 void BtRadio::set_hooks(Hooks h) { hooks_ = std::move(h); }
 
 bool BtRadio::open_mgmt() {
-    if (fd_ >= 0) return true;
-    fd_ = ::socket(AF_BT, SOCK_RAW | SOCK_CLOEXEC, BTPROTO_HCI);
+    if (fd_.load() >= 0) return true;
+    const int fd = ::socket(AF_BT, SOCK_RAW | SOCK_CLOEXEC, BTPROTO_HCI);
     sockaddr_hci a{AF_BT, HCI_DEV_NONE, HCI_CHANNEL_CONTROL};
-    if (fd_ < 0 || ::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) < 0) {
+    if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) < 0) {
         LOGW("bluetooth", "no management socket (%s)", sl::log::err().c_str());
-        if (fd_ >= 0) ::close(fd_);
-        fd_ = -1;
+        if (fd >= 0) ::close(fd);
         return false;
     }
+    fd_.store(fd);
     wake_fd_ = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     run_.store(true);
     thread_ = std::thread([this] { reader(); });
@@ -129,21 +129,22 @@ bool BtRadio::open_mgmt() {
 }
 
 void BtRadio::send(uint16_t op, const void* param, size_t n) {
-    if (fd_ < 0 || n > 512) return;
-    uint8_t buf[6 + 512];
+    const int fd = fd_.load();
+    if (fd < 0 || n > 0xffff) return;
+    std::vector<uint8_t> buf(6 + n);   // (Load Link Keys: 3 + 25 a phone)
     buf[0] = static_cast<uint8_t>(op);
     buf[1] = static_cast<uint8_t>(op >> 8);
     // controller 0; the index list is asked of none
     buf[2] = buf[3] = op == OP_READ_INDEX_LIST ? 0xff : 0;
     buf[4] = static_cast<uint8_t>(n);
     buf[5] = static_cast<uint8_t>(n >> 8);
-    if (n) std::memcpy(buf + 6, param, n);
+    if (n) std::memcpy(buf.data() + 6, param, n);
     std::lock_guard<std::mutex> l(wr_mu_);
-    if (::write(fd_, buf, 6 + n) != static_cast<ssize_t>(6 + n)) LOGW("bluetooth", "command 0x%04x not sent", op);
+    if (::write(fd, buf.data(), buf.size()) != static_cast<ssize_t>(buf.size())) LOGW("bluetooth", "command 0x%04x not sent", op);
 }
 
 bool BtRadio::cmd(uint16_t op, const void* param, size_t n, std::string* reply) {
-    if (fd_ < 0) return false;
+    if (fd_.load() < 0) return false;
     std::lock_guard<std::mutex> one(cmd_mu_);
     {
         std::lock_guard<std::mutex> l(rsp_mu_);
@@ -166,7 +167,7 @@ bool BtRadio::cmd(uint16_t op, const void* param, size_t n, std::string* reply) 
 
 void BtRadio::reader() {
     uint8_t buf[1024];
-    const int fd = fd_;   // (set before this thread starts, closed after it ends)
+    const int fd = fd_.load();   // (set before this thread starts, closed after it ends)
     if (fd < 0) return;
     while (run_.load()) {
         pollfd p[2] = {{fd, POLLIN, 0}, {wake_fd_, POLLIN, 0}};
@@ -262,10 +263,14 @@ void BtRadio::own_address() {
     // Really off first.  For 2 s after its setup the kernel keeps a controller up to switch it off by itself
     // ("auto off"): Set Powered off does nothing then, and an address set in that window takes it away for good (the
     // kernel's power-up takes a shortcut that never lists it again: seen on the Link, 2026-12-15).  On, then off,
-    // ends that window
+    // ends that window.  Both answered, and the controller then reads as off, or the address waits for the next
+    // configure (set in that window it would cost the controller until a reboot)
     const uint8_t on = 1, off = 0;
-    cmd(OP_SET_POWERED, &on, 1);
-    cmd(OP_SET_POWERED, &off, 1);
+    if (!cmd(OP_SET_POWERED, &on, 1) || !cmd(OP_SET_POWERED, &off, 1) || !cmd(OP_READ_INFO, nullptr, 0, &info) ||
+        info.size() < 17 || (static_cast<uint8_t>(info[13]) & 1)) {
+        LOGW("bluetooth", "the controller did not settle off: its own address at the next configure");
+        return;
+    }
     if (!cmd(OP_SET_PUBLIC_ADDRESS, want, 6)) {
         address_done_ = true;   // (refused: a kernel or driver that cannot; not asked again)
         LOGW("bluetooth", "the factory address was not taken: the chip's own kept");
@@ -291,8 +296,8 @@ bool BtRadio::configure() {
     if (audio) {
         if (!cmd(OP_SET_BREDR, &on, 1)) return false;
         cmd(OP_SET_SSP, &on, 1);
-        cmd(OP_SET_CONNECTABLE, &on, 1);
-        cmd(OP_SET_BONDABLE, &off, 1);
+        if (!cmd(OP_SET_CONNECTABLE, &on, 1)) return false;
+        if (!cmd(OP_SET_BONDABLE, &off, 1)) return false;
         cmd(OP_SET_IO_CAPABILITY, &nio, 1);
         // the name (248 bytes and a NUL), then the short name (10 and a NUL)
         char nm[249 + 11] = {};
@@ -364,7 +369,10 @@ bool BtRadio::want(User u, bool on) {
         users_.store(next & ~static_cast<unsigned>(u));
         return false;
     }
-    if (!open_mgmt()) return false;
+    if (!open_mgmt()) {
+        users_.store(next & ~static_cast<unsigned>(u));
+        return false;
+    }
     if (powered_.load() && bredr_ == static_cast<bool>(next & AUDIO)) return true;
     // nothing to the controller until its setup is done (up to 15 s after the driver loads)
     bool listed = false;
@@ -380,6 +388,7 @@ bool BtRadio::want(User u, bool on) {
     powered_.store(ok);
     if (!ok) {
         LOGW("bluetooth", "the controller would not power on");
+        users_.store(next & ~static_cast<unsigned>(u));
         return false;
     }
     LOGI("bluetooth", "on (%s)", (next & AUDIO) ? (next & SETUP ? "audio and the setup" : "audio") : "the setup");
@@ -394,7 +403,7 @@ void BtRadio::set_audio(const std::string& name, std::vector<LinkKey> keys) {
 
 bool BtRadio::reconfigure() {
     std::lock_guard<std::mutex> l(cfg_mu_);
-    if (!users_.load() || fd_ < 0) return true;
+    if (!users_.load() || fd_.load() < 0) return true;
     const bool ok = configure();
     powered_.store(ok);
     return ok;
@@ -406,9 +415,13 @@ bool BtRadio::set_pairable(int seconds) {
     const uint8_t on = seconds > 0 ? 1 : 0;
     // discoverable (general) with the kernel's own timeout, and bondable while it lasts (closed by the caller)
     const uint8_t d[3] = {on, static_cast<uint8_t>(seconds & 0xff), static_cast<uint8_t>((seconds >> 8) & 0xff)};
-    if (on) cmd(OP_SET_BONDABLE, &on, 1);
+    const uint8_t off = 0;
+    if (on && !cmd(OP_SET_BONDABLE, &on, 1)) return false;
     const bool ok = cmd(OP_SET_DISCOVERABLE, d, 3);
-    if (!on) cmd(OP_SET_BONDABLE, &on, 1);
+    // closing, or the window did not open: bondable off (never left on with nothing to close it); a close that is
+    // not answered is tried once more
+    if ((!on || !ok) && !cmd(OP_SET_BONDABLE, &off, 1) && !cmd(OP_SET_BONDABLE, &off, 1))
+        LOGW("bluetooth", "bondable could not be switched off");
     return ok;
 }
 
@@ -436,6 +449,7 @@ bool BtRadio::healthy() {
                     (static_cast<uint8_t>(info[13]) & 1);
     if (!ok) {
         powered_.store(false);                             // want() configures it from the start
+        address_done_.store(false);                        // (a controller that comes back has the chip's address)
         LOGW("bluetooth", "the controller %s", have_controller() ? "stopped answering" : "is gone");
     }
     return ok;

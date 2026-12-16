@@ -32,6 +32,9 @@ struct l2cap_options { uint16_t omtu, imtu, flush_to; uint8_t mode, fcs, max_tx;
 constexpr int PSM_SDP = 1, PSM_AVCTP = 23, PSM_AVDTP = 25;
 constexpr uint16_t MEDIA_MTU = 1691;               // (BlueZ's for A2DP: two 3-DH5 packets)
 constexpr int64_t STREAM_GAP_MS = 1500;            // audio this recent: the phone streams
+constexpr size_t SDP_MAX = 4, SDP_MAX_PER_DEVICE = 2, CONNS_MAX = 12;
+constexpr int64_t SDP_IDLE_MS = 10000;             // an SDP channel this quiet is closed
+constexpr size_t HEARD_MAX = 8;
 
 std::string addr_text(const uint8_t a[6]) {
     char b[18];
@@ -74,13 +77,8 @@ bool unhex(const std::string& s, uint8_t* out, size_t n) {
     return true;
 }
 
-// A name for the log and the page: printable, short
-std::string clean_name(const std::string& s) {
-    std::string o;
-    for (unsigned char c : s)
-        if (c >= 0x20 && c != 0x7f && o.size() < 64) o += static_cast<char>(c);
-    return o;
-}
+// A name for the log, the page and Home Assistant: printable, valid UTF-8, short
+std::string clean_name(const std::string& s) { return sl::clean_utf8(s, 64); }
 
 int listen_l2cap(int psm, uint8_t security, uint16_t imtu) {
     int fd = ::socket(AF_BT, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, BTPROTO_L2CAP);
@@ -112,39 +110,54 @@ int listen_l2cap(int psm, uint8_t security, uint16_t imtu) {
 BtAudio::BtAudio(BtRadio& radio, std::string paired_path, Hooks hooks)
     : radio_(radio), path_(std::move(paired_path)), hooks_(std::move(hooks)) {
     load_paired();
-    // (set before the radio is first wanted: its thread reads them)
+    // (set before the radio is first wanted: its thread reads them.)  On the radio's reader thread: they only note
+    // things, under mu_, for the control thread (never a radio command, nor a file write, from there)
     BtRadio::Hooks h;
     h.new_link_key = [this](const BtRadio::LinkKey& k, bool store) {
         std::lock_guard<std::mutex> l(mu_);
         const std::string a = addr_text(k.addr);
-        if (!store) {   // (a key the phone does not keep: nothing to remember)
+        const bool known = std::any_of(keys_.begin(), keys_.end(), [&](const BtRadio::LinkKey& o) { return addr_text(o.addr) == a; });
+        if (!(pair_until_ms_ > sl::mono_ms()) && !known) {
+            // (the kernel pairs a device that asks for no bonding by itself, window or not: not kept, and gone)
+            LOGI("bt-audio", "%s paired outside the pairing window: not kept", a.c_str());
+            unpair_pending_.push_back(a);
+            kick();
+            return;
+        }
+        if (!store) {   // (a key the phone does not keep: nothing to remember; let go when the window closes)
             LOGI("bt-audio", "%s paired for this connection only", a.c_str());
             return;
         }
         keys_.erase(std::remove_if(keys_.begin(), keys_.end(),
                                    [&](const BtRadio::LinkKey& o) { return addr_text(o.addr) == a; }),
                     keys_.end());
-        keys_.push_back(k);
-        save_paired();
-        radio_.set_audio(name_, keys_);              // (the kernel has it already: for the next configure)
-        LOGI("bt-audio", "paired with %s (%s)", a.c_str(), names_[a].empty() ? "no name yet" : names_[a].c_str());
-        // the first phone to pair closes the window
-        if (pair_until_ms_) {
-            pair_until_ms_ = 1;                          // (tick() closes it)
+        if (keys_.size() >= MAX_PAIRED) {
+            const std::string old = addr_text(keys_.front().addr);
+            LOGI("bt-audio", "%zu phones paired: the oldest (%s) forgotten", MAX_PAIRED, old.c_str());
+            names_.erase(old);
+            keys_.erase(keys_.begin());
         }
+        keys_.push_back(k);
+        if (auto it = heard_.find(a); it != heard_.end()) {
+            names_[a] = it->second;
+            heard_.erase(it);
+        }
+        save_pending_ = radio_keys_pending_ = true;
+        auto nm = names_.find(a);
+        LOGI("bt-audio", "paired with %s (%s)", a.c_str(), nm == names_.end() || nm->second.empty() ? "no name yet" : nm->second.c_str());
+        // the first phone to pair closes the window
+        if (pair_until_ms_) pair_until_ms_ = 1;          // (the control thread closes it)
+        kick();
     };
     h.connected = [this](const uint8_t a[6], const std::string& nm) {
+        // (a connection is not yet authenticated: its name is kept aside until the phone gets past the sockets)
         std::lock_guard<std::mutex> l(mu_);
-        const std::string s = addr_text(a);
-        const bool known = std::any_of(keys_.begin(), keys_.end(), [&](const BtRadio::LinkKey& k) { return addr_text(k.addr) == s; });
-        if (!nm.empty() && (known || pair_until_ms_ > sl::mono_ms())) {   // (strangers' names not kept)
-            const std::string c = clean_name(nm);
-            if (names_[s] != c) {
-                names_[s] = c;
-                if (known) save_paired();
-            }
+        const std::string s = addr_text(a), c = clean_name(nm);
+        if (!c.empty()) {
+            if (heard_.size() >= HEARD_MAX && !heard_.count(s)) heard_.erase(heard_.begin());
+            heard_[s] = c;
         }
-        LOGI("bt-audio", "%s connected (%s)", s.c_str(), names_[s].empty() ? "no name" : names_[s].c_str());
+        LOGI("bt-audio", "%s connected (%s)", s.c_str(), c.empty() ? "no name" : c.c_str());
     };
     h.disconnected = [](const uint8_t a[6]) { LOGI("bt-audio", "%s disconnected", addr_text(a).c_str()); };
     h.auth_failed = [](const uint8_t a[6], uint8_t status) {
@@ -157,7 +170,94 @@ BtAudio::BtAudio(BtRadio& radio, std::string paired_path, Hooks hooks)
     radio_.set_hooks(h);
 }
 
-BtAudio::~BtAudio() { stop(); }
+BtAudio::~BtAudio() {
+    {
+        std::lock_guard<std::mutex> l(ctl_mu_);
+        ctl_quit_ = true;
+    }
+    ctl_cv_.notify_all();
+    if (ctl_thread_.joinable()) ctl_thread_.join();
+    stop();
+}
+
+void BtAudio::set_wanted(bool on, const std::string& name) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> l(ctl_mu_);
+        changed = on != want_on_ || name != want_name_;
+        want_on_ = on;
+        want_name_ = name;
+        if (!ctl_thread_.joinable() && on) ctl_thread_ = std::thread([this] { control(); });
+    }
+    if (changed) kick();
+}
+
+// The control thread: the radio up or down as wanted, then looked after while on
+void BtAudio::control() {
+    int64_t retry_ms = 0, next_health = 0;
+    std::unique_lock<std::mutex> l(ctl_mu_);
+    while (!ctl_quit_) {
+        const bool want = want_on_;
+        const std::string nm = want_name_;
+        l.unlock();
+        const int64_t now = sl::mono_ms();
+        if (want && !run_.load() && now >= retry_ms) {
+            if (!start(nm)) {
+                retry_ms = now + 30000;
+                LOGW("bt-audio", "did not start: tried again in 30 s");
+            }
+            next_health = now + 10000;
+        } else if (!want && run_.load()) {
+            stop();
+        }
+        if (run_.load()) look_after(sl::mono_ms(), &next_health);
+        l.lock();
+        if (!ctl_quit_) ctl_cv_.wait_for(l, std::chrono::milliseconds(500));
+    }
+}
+
+// The control thread, while on: the pairing window's end, what the hooks noted, the radio's health
+void BtAudio::look_after(int64_t now, int64_t* next_health) {
+    bool close_window = false, give_keys = false;
+    std::vector<std::string> unpair, drop;
+    std::vector<BtRadio::LinkKey> keys;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (pair_until_ms_ && pair_until_ms_ <= now) {
+            pair_until_ms_ = 0;
+            close_window = true;
+            // a guest of the window ("for this connection only") goes with it
+            if (!peer_.empty() && std::none_of(keys_.begin(), keys_.end(), [&](const BtRadio::LinkKey& k) { return addr_text(k.addr) == peer_; })) {
+                LOGI("bt-audio", "%s was paired for the window only: let go", peer_.c_str());
+                disconnect_pending_.push_back(peer_);
+                drop_peer(peer_);
+            }
+        }
+        if (save_pending_) {
+            save_paired();
+            save_pending_ = false;
+        }
+        give_keys = radio_keys_pending_;
+        radio_keys_pending_ = false;
+        keys = keys_;
+        unpair.swap(unpair_pending_);
+        drop.swap(disconnect_pending_);
+    }
+    if (close_window) {
+        radio_.set_pairable(0);
+        LOGI("bt-audio", "pairing closed");
+    }
+    if (give_keys) radio_.set_audio(name_, keys);   // (the kernel has them already: for the next configure)
+    for (const auto& a : unpair)
+        if (uint8_t b[6]; addr_parse(a, b)) radio_.unpair(b);
+    for (const auto& a : drop)
+        if (uint8_t b[6]; addr_parse(a, b)) radio_.disconnect(b, 0);   // (BDADDR_BREDR)
+    // the radio gone or hung: brought up again (every 10 s at most)
+    if (now >= *next_health) {
+        *next_health = now + 10000;
+        if (!radio_.healthy() || !radio_.powered()) radio_.want(BtRadio::AUDIO, true);
+    }
+}
 
 void BtAudio::load_paired() {
     // one line a phone: address, key type, link key (hex), PIN length, name (the rest of the line)
@@ -195,11 +295,19 @@ void BtAudio::save_paired() {
 bool BtAudio::start(const std::string& name) {
     if (run_.load()) return true;
     name_ = name;
+    std::vector<BtRadio::LinkKey> keys;
     {
         std::lock_guard<std::mutex> l(mu_);
-        radio_.set_audio(name_, keys_);
+        keys = keys_;
+        radio_keys_pending_ = false;
     }
+    radio_.set_audio(name_, keys);
     if (!radio_.want(BtRadio::AUDIO, true)) return false;
+    {
+        std::lock_guard<std::mutex> f(fifo_mu_);   // (what a stream before left)
+        fifo_fill_ = 0;
+        fifo_gen_++;
+    }
     listen_fd_[0] = listen_l2cap(PSM_SDP, 1, 0);           // BT_SECURITY_LOW (SDP: the kernel's own exception)
     listen_fd_[1] = listen_l2cap(PSM_AVDTP, 2, MEDIA_MTU); // BT_SECURITY_MEDIUM: encrypted, a link key
     listen_fd_[2] = listen_l2cap(PSM_AVCTP, 2, 0);
@@ -265,8 +373,9 @@ bool BtAudio::forget(const std::string& addr) {
         if (keys_.size() == before) return false;
         names_.erase(addr_text(a));
         save_paired();
-        radio_.set_audio(name_, keys_);
+        radio_keys_pending_ = true;
     }
+    kick();
     if (run_.load()) radio_.unpair(a);                 // the kernel's key gone, and the link if up
     LOGI("bt-audio", "forgot %s", addr_text(a).c_str());
     return true;
@@ -316,7 +425,10 @@ BtAudio::Status BtAudio::status() const {
     else s.state = "ready";
     if (sig_fd_.load() >= 0) {
         auto it = names_.find(peer_);
-        s.device = it != names_.end() && !it->second.empty() ? it->second : peer_;
+        auto h = heard_.find(peer_);
+        s.device = it != names_.end() && !it->second.empty() ? it->second
+                   : h != heard_.end()                       ? h->second
+                                                             : peer_;
         s.codec = avdtp_.describe();
     }
     for (const auto& k : keys_) {
@@ -330,24 +442,6 @@ BtAudio::Status BtAudio::status() const {
 
 bool BtAudio::tick() {
     if (!run_.load()) return false;
-    const int64_t now = sl::mono_ms();
-    bool close_window = false;
-    {
-        std::lock_guard<std::mutex> l(mu_);
-        if (pair_until_ms_ && pair_until_ms_ <= now) {
-            pair_until_ms_ = 0;
-            close_window = true;
-        }
-    }
-    if (close_window) {
-        radio_.set_pairable(0);
-        LOGI("bt-audio", "pairing closed");
-    }
-    // the radio gone or hung: brought up again (every 10 s at most)
-    if (now >= next_health_ms_) {
-        next_health_ms_ = now + 10000;
-        if (!radio_.healthy() || !radio_.powered()) radio_.want(BtRadio::AUDIO, true);
-    }
     const Status s = status();
     std::lock_guard<std::mutex> l(mu_);
     const std::string shown = s.state + "|" + s.device + "|" + std::to_string(s.paired.size()) + "|" +
@@ -360,12 +454,17 @@ bool BtAudio::tick() {
 // The sockets' thread: accept, read, answer
 void BtAudio::run() {
     uint8_t buf[4096];
+    int64_t accept_pause_until = 0;   // accept failing (no descriptors): the listeners rest a moment
     while (run_.load()) {
+        const int64_t now = sl::mono_ms();
         std::vector<pollfd> p;
         p.push_back({wake_fd_, POLLIN, 0});
-        for (int fd : listen_fd_) p.push_back({fd, POLLIN, 0});
+        for (int fd : listen_fd_) p.push_back({now >= accept_pause_until ? fd : -1, POLLIN, 0});
         {
             std::lock_guard<std::mutex> l(mu_);
+            // an SDP channel left open and quiet: closed (anyone may open one)
+            for (size_t i = conns_.size(); i-- > 0;)
+                if (conns_[i].kind == PSM_SDP && now - conns_[i].last_ms > SDP_IDLE_MS) close_conn(i);
             for (const auto& c : conns_) p.push_back({c.fd, POLLIN, 0});
         }
         if (poll(p.data(), p.size(), 1000) <= 0) continue;
@@ -375,44 +474,88 @@ void BtAudio::run() {
         }
         const int psms[3] = {PSM_SDP, PSM_AVDTP, PSM_AVCTP};
         for (int i = 0; i < 3; i++)
-            if (p[1 + i].fd >= 0 && (p[1 + i].revents & POLLIN)) accept_on(p[1 + i].fd, psms[i]);
+            if (p[1 + i].fd >= 0 && (p[1 + i].revents & POLLIN) && !accept_on(p[1 + i].fd, psms[i])) {
+                accept_pause_until = sl::mono_ms() + 1000;
+                LOGW("bt-audio", "accept: %s (the listeners rest 1 s)", sl::log::err().c_str());
+            }
         for (size_t k = 4; k < p.size(); k++) {
             if (!(p[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
-            const ssize_t n = ::recv(p[k].fd, buf, sizeof buf, MSG_DONTWAIT);
+            // (looked up first: a channel closed with another this turn has no number of ours to read any more)
             std::lock_guard<std::mutex> l(mu_);
             size_t i = 0;
             while (i < conns_.size() && conns_[i].fd != p[k].fd) i++;
             if (i == conns_.size()) continue;
+            const ssize_t n = ::recv(p[k].fd, buf, sizeof buf, MSG_DONTWAIT);
             if (n <= 0) {
                 if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
                 close_conn(i);
                 continue;
             }
+            conns_[i].last_ms = sl::mono_ms();
             on_packet(conns_[i], buf, static_cast<size_t>(n));
         }
     }
 }
 
-void BtAudio::accept_on(int lfd, int psm) {
+bool BtAudio::accept_on(int lfd, int psm) {
     sockaddr_l2 sa{};
     socklen_t sl = sizeof sa;
     const int fd = ::accept4(lfd, reinterpret_cast<sockaddr*>(&sa), &sl, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (fd < 0) return;
+    if (fd < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED;
     Conn c;
     c.fd = fd;
     c.kind = psm;
+    c.last_ms = sl::mono_ms();
     std::memcpy(c.addr, sa.bdaddr, 6);
     l2cap_options o{};
     socklen_t ol = sizeof o;
     if (::getsockopt(fd, SOL_L2CAP, L2CAP_OPTIONS, &o, &ol) == 0 && o.omtu) c.omtu = o.omtu;
     const std::string a = addr_text(c.addr);
     std::lock_guard<std::mutex> l(mu_);
-    if (psm != PSM_SDP) {
-        // a paired phone (or one pairing in the window); one phone at a time
-        if (!allowed(c.addr) || (!peer_.empty() && peer_ != a)) {
-            LOGI("bt-audio", "%s turned away (%s)", a.c_str(), !allowed(c.addr) ? "not paired" : "another phone streams");
+    if (conns_.size() >= CONNS_MAX) {
+        ::close(fd);
+        return true;
+    }
+    if (psm == PSM_SDP) {
+        // anyone may ask what the Link offers: a few channels at a time
+        size_t all = 0, theirs = 0;
+        for (const auto& o : conns_)
+            if (o.kind == PSM_SDP) {
+                all++;
+                if (std::memcmp(o.addr, c.addr, 6) == 0) theirs++;
+            }
+        if (all >= SDP_MAX || theirs >= SDP_MAX_PER_DEVICE) {
             ::close(fd);
-            return;
+            return true;
+        }
+    } else {
+        // a paired phone (or one pairing in the window); one phone at a time: one that streams keeps the Link, one
+        // that only sits connected makes way
+        if (!allowed(c.addr)) {
+            LOGI("bt-audio", "%s turned away (not paired)", a.c_str());
+            ::close(fd);
+            return true;
+        }
+        if (!peer_.empty() && peer_ != a) {
+            if (started_.load()) {
+                LOGI("bt-audio", "%s turned away (another phone streams)", a.c_str());
+                ::close(fd);
+                return true;
+            }
+            LOGI("bt-audio", "%s takes the place of %s (it did not stream)", a.c_str(), peer_.c_str());
+            disconnect_pending_.push_back(peer_);
+            drop_peer(peer_);
+            kick();
+        }
+        // past the gate: the name it gave is the paired phone's now
+        if (auto h = heard_.find(a); h != heard_.end() &&
+            std::any_of(keys_.begin(), keys_.end(), [&](const BtRadio::LinkKey& k) { return addr_text(k.addr) == a; })) {
+            if (names_[a] != h->second) {
+                names_[a] = h->second;
+                save_pending_ = true;
+                kick();
+            }
+            heard_.erase(h);
         }
         if (psm == PSM_AVDTP) {
             // the first channel is the signalling; one more once the stream is open is its media
@@ -432,12 +575,12 @@ void BtAudio::accept_on(int lfd, int psm) {
                      c.omtu);
             } else {
                 ::close(fd);
-                return;
+                return true;
             }
         } else {
             if (avctp_fd_.load() >= 0) {
                 ::close(fd);
-                return;
+                return true;
             }
             avctp_fd_.store(fd);
             avrcp_.reset();
@@ -446,6 +589,22 @@ void BtAudio::accept_on(int lfd, int psm) {
         }
     }
     conns_.push_back(c);
+    return true;
+}
+
+void BtAudio::drop_peer(const std::string& who) {
+    // a copy: who may be peer_, which closing its channels clears
+    const std::string addr = who;   // NOLINT(performance-unnecessary-copy-initialization)
+    for (bool found = true; found;) {
+        found = false;
+        for (size_t i = 0; i < conns_.size(); i++)
+            if (conns_[i].kind != PSM_SDP && addr_text(conns_[i].addr) == addr) {
+                close_conn(i);   // (it may close another: looked again from the start)
+                found = true;
+                break;
+            }
+    }
+    if (peer_ == addr) peer_.clear();
 }
 
 void BtAudio::close_conn(size_t i) {
@@ -482,8 +641,14 @@ void BtAudio::on_packet(Conn& c, const uint8_t* p, size_t n) {
         return;
     }
     if (c.kind == PSM_AVCTP) {
-        int vol = -1;
-        send_on(c.fd, avrcp_.handle(p, n, &vol));
+        int vol = -1, step = 0;
+        send_on(c.fd, avrcp_.handle(p, n, &vol, &step));
+        if (step && hooks_.volume) {
+            // volume up or down from a source without absolute volume: a step of 5
+            const int base = link_pct_ >= 0 ? link_pct_ : 50;
+            link_pct_ = std::clamp(base + 5 * step, 0, 100);
+            hooks_.volume(link_pct_);
+        }
         if (vol >= 0) {
             const int pct = static_cast<int>(std::lround(vol * 100 / 127.0));
             last_pct_ = pct;
@@ -563,6 +728,7 @@ void BtAudio::media(const uint8_t* p, size_t n) {
             fifo_fill_++;
         }
     }
+    fifo_seq_++;
     last_audio_ms_.store(sl::mono_ms());
     fifo_cv_.notify_one();
 }
@@ -577,22 +743,31 @@ void BtAudio::feed() {
     uint32_t gen_out = 0, gen_fifo = UINT32_MAX, rate = 0;
     bool prebuffer = true;
     double ema = -1;
+    // Each turn waits for a packet from the phone (or 20 ms) unless the last one wrote: never a turn that does nothing
+    // and comes straight back (at real-time priority that would hold a core)
+    bool wait = true;
+    uint64_t seen = 0;
+    int64_t configure_retry_ms = 0;
     while (run_.load()) {
         uint32_t fifo_rate, fgen;
         size_t fill;
         {
             std::unique_lock<std::mutex> l(fifo_mu_);
-            fifo_cv_.wait_for(l, std::chrono::milliseconds(20), [&] { return fifo_fill_ > 0 || !run_.load(); });
+            if (wait) fifo_cv_.wait_for(l, std::chrono::milliseconds(20), [&] { return fifo_seq_ != seen || !run_.load(); });
+            seen = fifo_seq_;
             fifo_rate = fifo_rate_;
             fgen = fifo_gen_;
             fill = fifo_fill_;
         }
+        wait = true;
         if (!run_.load()) break;
         const uint32_t granted = hooks_.granted ? hooks_.granted() : 0;
         if (!granted || !fifo_rate) {
-            // not ours: what arrives is dropped as it comes (kept short, so taking the output starts near now)
+            // not ours: what arrives is dropped as it comes (kept short, so taking the output starts near now; all
+            // of it once the phone stopped)
             std::lock_guard<std::mutex> l(fifo_mu_);
-            const size_t keep = static_cast<size_t>(fifo_rate_) * BUFFER_MS / 1000;
+            const size_t keep = sl::mono_ms() - last_audio_ms_.load() < STREAM_GAP_MS
+                                    ? static_cast<size_t>(fifo_rate_) * BUFFER_MS / 1000 : 0;
             if (fifo_fill_ > keep) {
                 const size_t cap = fifo_.size() / 2;
                 fifo_head_ = (fifo_head_ + fifo_fill_ - keep) % cap;
@@ -603,8 +778,9 @@ void BtAudio::feed() {
             continue;
         }
         if (granted != gen_out || fifo_rate != rate || fgen != gen_fifo) {
+            if (sl::mono_ms() < configure_retry_ms) continue;
             if (!hooks_.configure(fifo_rate)) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                configure_retry_ms = sl::mono_ms() + 1000;   // (an output that will not take it: not every packet)
                 continue;
             }
             gen_out = granted;
@@ -623,6 +799,7 @@ void BtAudio::feed() {
         if (ahead < 0) continue;
         if (ahead > static_cast<long>(rate) * OUT_AHEAD_MS / 1000) {
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            wait = false;
             continue;
         }
         // 10 ms a time; the drift: the buffer's level, smoothed over about 2 s, against its mark
@@ -652,6 +829,8 @@ void BtAudio::feed() {
                 LOGD("bt-audio", "the buffer ran dry");
             }
             prebuffer = true;
+        } else {
+            wait = false;   // (more may be waiting: the next turn looks at once)
         }
         out.resize(want * 2 + 64);
         const size_t made = rs.process(in.data(), want, out.data(), out.size() / 2);
