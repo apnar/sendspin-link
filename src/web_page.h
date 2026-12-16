@@ -35,6 +35,7 @@ input[type=range] { width:100%; max-width:320px; accent-color:var(--accent); }
 button { font:inherit; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:7px 14px; cursor:pointer; }
 @media (prefers-color-scheme: dark) { button { color:#0b2522; } }
 button.plain { background:transparent; color:var(--accent); }
+button:disabled { opacity:.4; cursor:not-allowed; }
 button.danger { border-color:var(--bad); background:transparent; color:var(--bad); }
 .msg { font-size:13.5px; }
 .msg.ok { color:var(--ok); } .msg.err { color:var(--bad); white-space:pre-line; } .msg.warn { color:var(--warn); }
@@ -593,6 +594,9 @@ function renderBt(b) {
   $("#bt-codec").textContent = b.codec || "none";
   $("#bt-pair").textContent = b.pairing_left ? "Stop pairing" : "Pair a phone";
   $("#bt-pair").disabled = !b.on;
+  $("#bt-pair").title = b.on ? "" : "Turn Bluetooth audio on (and save) first";
+  if (!b.on && !b.pairing_left) $("#bt-msg").textContent = "Bluetooth audio is off: turn it on and save to pair a phone";
+  else if ($("#bt-msg").textContent.startsWith("Bluetooth audio is off")) $("#bt-msg").textContent = "";
   let h = "";
   for (const p of b.paired)
     h += stat(p.name || "A phone", esc(p.addr) + ` <button type="button" class="bt-forget" data-addr="${esc(p.addr)}">Forget</button>`);

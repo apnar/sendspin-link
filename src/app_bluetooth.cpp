@@ -81,6 +81,7 @@ void App::bt_tick() {
     if (o != Owner::BLUETOOTH || !player_listener_.playing()) bt_block_stream_.store(false);
     if (!s) {
         bt_want_take_ = false;
+        out_yield_.store(false);
         if (o == Owner::BLUETOOTH) {
             std::unique_lock<std::mutex> l(out_mu_, std::try_to_lock);
             if (l.owns_lock() && owner_.load() == Owner::BLUETOOTH) {
@@ -102,6 +103,7 @@ void App::bt_tick() {
         }
         return;
     }
+    out_yield_.store(true);   // (the stream lets go of the lock at its next write: app.cpp)
     std::unique_lock<std::mutex> l(out_mu_, std::try_to_lock);   // (the next tick tries again)
     if (!l.owns_lock()) return;
     bt_take(owner_.load() == Owner::STREAM && player_listener_.playing());
@@ -123,6 +125,7 @@ void App::bt_take(bool pause_server) {
     owner_.store(Owner::BLUETOOTH);
     bt_grant_.fetch_add(1);
     bt_want_take_ = false;
+    out_yield_.store(false);
     LOGI("bt-audio", "the phone has the output");
 }
 

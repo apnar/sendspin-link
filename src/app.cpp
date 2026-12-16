@@ -118,6 +118,7 @@ void App::make_player() {
     Output* out = out_.get();
     // the stream takes the output from whoever has it (the monitor, the test tone: their buffered frames dropped)
     player_listener_.out = {[this, out](uint32_t r, uint8_t c, uint8_t b) {
+                                if (out_yield_.load()) return false;   // (a phone is taking it: bt_tick)
                                 std::lock_guard<std::mutex> l(out_mu_);
                                 const Owner was = owner_.load();
                                 // (a phone that started after this stream: the stream's chunks dropped until it
@@ -133,6 +134,9 @@ void App::make_player() {
                                 return out->configure(r, c, b);
                             },
                             [this, out](const uint8_t* d, size_t n, uint32_t t) {
+                                // (let go at once while a phone takes the output: the stream's writes hold the lock
+                                // nearly all the time, so the main loop's try would otherwise wait on luck)
+                                if (out_yield_.load()) return OutputFns::NOT_OURS;
                                 std::lock_guard<std::mutex> l(out_mu_);
                                 if (owner_.load() != Owner::STREAM) return OutputFns::NOT_OURS;
                                 return out->write(d, n, t);
@@ -142,6 +146,9 @@ void App::make_player() {
                                 if (owner_.load() == Owner::STREAM) out->clear();
                             }};
     player_listener_.volume = [this](uint8_t v, bool m) { hw_.set_volume(v, m); };
+    // a new stream from Music Assistant is newer than a phone that took the output from the old one (a live input
+    // has no pause, so the old one may still be flowing: its chunks stay dropped, the new one plays)
+    player_listener_.started = [this] { bt_block_stream_.store(false); };
     hw_.on_sub_trim = [out](int t) { out->set_sub_trim(t); };
     hw_.on_digital_att = [out](int a) { out->set_digital_att(a); };
     player_->set_listener(&player_listener_);

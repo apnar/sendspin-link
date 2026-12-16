@@ -217,6 +217,7 @@ private:
     std::string bluetooth_action(const std::map<std::string, std::string>& form);   // the page's /api/bluetooth
     std::atomic<uint32_t> bt_grant_{0};             // counts the output's grants to Bluetooth (bt_audio.h Hooks)
     std::atomic<bool> bt_block_stream_{false};
+    std::atomic<bool> out_yield_{false};   // a phone takes the output: the stream lets go of out_mu_ meanwhile
     std::atomic<int> bt_volume_req_{-1};            // the phone's volume, for the main loop to apply
     bool bt_prev_ = false, bt_want_take_ = false, bt_paused_phone_ = false;
     int bt_vol_sent_ = -1;

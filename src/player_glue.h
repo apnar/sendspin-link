@@ -40,7 +40,8 @@ struct Player : sendspin::PlayerRoleListener {
     std::atomic<uint8_t> vol{100};
     std::atomic<bool> muted{false};
     std::atomic<bool> shown{false};                 // a change to show on the LEDs (main loop)
-    int64_t retry_ms = 0;                           // a failed open of this format is tried again from then
+    std::atomic<int64_t> retry_ms{0};               // a failed open of this format is tried again from then
+    std::function<void()> started;                  // a new stream from the server (main loop)
 
     size_t on_audio_output(std::span<const uint8_t> pcm, const sendspin::AudioFormat& format, uint32_t timeout_ms) override {
         // first: playing() holds from the first chunk on, also while the output is handed over (the monitor and the
@@ -50,13 +51,13 @@ struct Player : sendspin::PlayerRoleListener {
             if (!open || format != fmt) {
                 // the same format that just failed: dropped until it is time to try again (not reopened, and logged,
                 // with every chunk)
-                if (!open && format == fmt && sl::mono_ms() < retry_ms) return pcm.size();
+                if (!open && format == fmt && sl::mono_ms() < retry_ms.load()) return pcm.size();
                 open = out.configure(format.sample_rate, format.channels, format.bits_per_sample);
                 fmt = format;
                 rate.store(format.sample_rate);
                 bits.store(format.bits_per_sample);
                 if (!open) {   // unplayable: drop rather than stall the sync task
-                    retry_ms = sl::mono_ms() + 2000;
+                    retry_ms.store(sl::mono_ms() + 2000);
                     return pcm.size();
                 }
             }
@@ -65,6 +66,11 @@ struct Player : sendspin::PlayerRoleListener {
             open = false;   // the monitor or the test tone had it meanwhile: taken back
         }
         return 0;
+    }
+    // a new stream: newer than whatever took the output meanwhile (a phone), and its format tried at once
+    void on_stream_start() override {
+        retry_ms.store(0);
+        if (started) started();
     }
     void on_stream_end() override { out.clear(); }
     void on_volume_changed(uint8_t v) override { vol.store(v); volume(v, muted.load()); shown.store(true); }
