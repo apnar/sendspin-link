@@ -19,40 +19,46 @@ The page shows the sync delay and points to Music Assistant for both. It does no
 
 ## The page
 
-- **Status**, refreshed every 2 s: Music Assistant connection and clock sync, what is playing (rate and bit depth),
-  volume, the selected input and its signal level, whether the input is streaming, headphones, the connection (on
-  Wi-Fi: network, WPA2 or WPA3, signal), sync delay, uptime and why the player last started, the kernel.
-- **Control**: the volume (a slider), mute, and previous / play-pause / next, as the knob and the button do them.
-- **System** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
-  supply voltage (the RT5738) with the range it may use, the SoC temperature with the point where the CPUs slow down
-  (85 °C) and where the kernel switches the Link off (115 °C), whether thermal throttling is active and the speed
-  it allows, and the load average. Read from sysfs only when the page asks (every 2 s).
-- **Player**: the name Music Assistant shows (saving restarts the daemon); the volume at start (the last one, or a
-  fixed level); a **maximum volume**: the player's 100 % plays at this level on the variable outputs.
-- **Inputs**: line-in streaming on or off (off: the source role is not offered at all; restarts the daemon); the
-  input (automatic, RCA, optical, coaxial); which digital input wins in automatic mode when both are plugged; the
-  signal threshold, shown next to the live level; how long the input must stay quiet before the signal counts as
-  gone (raise it for records: the gap between tracks, turning the record over). A digital input that carries no
-  linear PCM (its source off, or sending Dolby/DTS, which would be noise) is muted after 2 s, and the status says
-  so; in automatic mode, after 5 s of it, the other digital input (when it is plugged too) is tried for 5 s, then the
-  RCA jacks are used until the receiver hears PCM on the first again (the receiver hears one input at a time, so the
-  other is not watched meanwhile). The RCA
-  input is line level: a turntable needs a phono preamp (or one built into it) before it. Its **gain** (the ADC's,
-  -15 to +15 dB; +8, Amazon's, by default), with the line-in's peak beside it and a warning when it clips (a sample
-  at full scale in the last 2 s; Home Assistant has a *Line-in clipping* sensor); and the samples Music Assistant
-  gets, 24-bit (the default) or 16-bit (restarts the daemon).
-- **Play the input here** (the local monitor): the Link plays its own input straight to its outputs, about 60 ms
-  behind, as a preamp would, while the input has signal: only while no Music Assistant is connected (the network or
-  the server down), or whenever nothing else plays here (after 5 s of signal, so that Music Assistant starting the
-  input on the house comes first). A stream from Music Assistant takes the outputs over at once; the line-in still
-  streams to Music Assistant meanwhile.
-- **Bluetooth audio** (off by default): a phone, tablet or computer plays to the Link as to a Bluetooth speaker.
-  On, the radio stays on (sharing its antenna with Wi-Fi: on 2.4 GHz Wi-Fi the music may stutter). *Pair a phone*
-  opens pairing for 2 minutes (no code; the first phone to pair closes it), each paired phone is listed with a
-  *Forget* button, and *Now* says what it is doing (ready, pairing, connected, playing, with the phone's name) and
-  the stream (`SBC 44.1 kHz joint stereo, bitpool 2-53`). The phone's volume is the Link's; whichever starts last,
-  the phone or Music Assistant, has the outputs ([daemon.md](daemon.md#bluetooth-audio-bt_audiocpp)).
-- **Outputs**: the **highest rate** the player offers (up to 96 kHz: a hi-res track plays at its own 88.2 or
+Six tabs: **Home**, **Sound**, **Inputs**, **Device**, **Network** and **System**. The address's `#` names a tab
+(`/#sound`) or a field (`/#sub_delay` opens Sound, the folded *Advanced* part around it, and scrolls to it). On a
+phone the tabs wrap onto two lines; on a wide screen they are a menu on the left. A tab whose parts the build does
+not have (the PC build: no hardware, no network) is left out. Above the tabs, on any of them: the warning while the
+page has no password, the countdown while new network settings are on trial, and a pairing code or a server's
+request to pair while one waits. Rarely needed fields sit under *Advanced* at the end of their form and save with
+it.
+
+How the forms save:
+
+- Most forms have a **Save** button. A form with unsaved changes says so beside it, its tab gets a dot, and leaving
+  the page asks first. Settings that restart the player are marked *restarts* (the name, line-in streaming, its bit
+  depth, the maximum sample rate, the ring visualizer), and the button then reads *Save and restart*. Saving one
+  form reloads the others' values, but leaves a form with unsaved changes as it is.
+- Some fields **apply at once**, with no button: the input and the digital-input priority, everything in *Tone* and
+  *Subwoofer* (a slider when it is let go), and the light brightness. Each sends only that setting.
+- Everything except the settings marked *restarts* applies without interrupting playback.
+
+On the setup Wi-Fi network (the page at `http://10.94.173.1/`) only *Set up Wi-Fi* shows; the Link refuses
+everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
+
+### Home
+
+- **Now**: the volume (a slider), mute, and previous / play-pause / next, as the knob and the button do them. The status, refreshed every 2 s: Music Assistant's connection and clock sync, what is playing
+  (rate and bit depth), muted or not, the selected input and its signal level (with a warning when the RCA input
+  clips, or a digital input carries no PCM), whether the input is streaming, headphones, and the connection (on
+  Wi-Fi: network, WPA2 or WPA3, signal).
+- **Input**: the input (automatic, RCA, optical, coaxial), and which digital input wins in automatic mode when both
+  are plugged. Shown while line-in streaming is on.
+- **Bluetooth** (while Bluetooth audio is on): what it is doing and the stream, and *Pair a phone* / *Stop pairing*.
+  While Bluetooth audio is off it links to the setting instead.
+- **Name conflicts**: another device answering for the Link's host name or player name (two Links named alike, by
+  hand) shows in the status, and in the log; rename one of them.
+
+### Sound
+
+- **Volume**: the volume at start (the last one, or a fixed level), and a **maximum volume**: the player's 100 % plays
+  at this level on the variable outputs. The start-up volume applies at the first start after a boot, not when the
+  player restarts for new settings or an update.
+- **Outputs**: under *Advanced*, the **maximum sample rate** the player offers (up to 96 kHz: a hi-res track plays at its own 88.2 or
   96 kHz; or up to 48 kHz, for an S/PDIF receiver that cannot take more). The RCA outputs **volume-controlled** or at
   a **fixed line level** (for an amplifier with its own volume control: Music Assistant's volume then changes only
   the headphones), and that fixed level; optionally, **headphones plugged in silence the RCA outputs and the sub**
@@ -60,7 +66,8 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   always follow the volume and are silent while nothing is plugged in. **Optical and coax** carry the stream as it is
   (bit-exact, for a receiver with its own volume), or **volume-controlled** (for powered speakers or a soundbar:
   the volume in the samples, 24-bit with dither, the headphones' DAC held at its calibrated level so they are
-  attenuated once). Muting the player silences every output, fixed ones and optical/coax too. The **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
+  attenuated once). Muting the player silences every output, fixed ones and optical/coax too.
+- **Subwoofer** and **Tone**: the **sub out**: the Link's own crossover (a mono low-pass at the crossover frequency, 40-200 Hz,
   4th-order Linkwitz-Riley, Amazon's choice too), full range (mono), or off; its level (±12 dB against the RCA
   outputs), polarity and delay (0-10 ms, about 1 ms for each 34 cm the sub is nearer the listener than the main
   speakers); and optionally a matching high-pass on the RCA outputs, for small speakers with a sub (only while the
@@ -72,7 +79,37 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   S/PDIF stay full range. The filtered paths are 3 dB down in the samples, made up on the DAC (a filter raises
   some peaks, and the samples clip before the DAC's volume), and the sub level is the DAC's too; only a level
   above 0 dB near full volume is partly digital and can clip on loud bass.
-- **Knob, button and lights**: volume points per knob step, and whether the knob sets this player's volume or its
+
+### Inputs
+
+- **Line-in**: line-in streaming on or off (off: the source role is not offered at all, and the input's other
+  settings are hidden; restarts the player). The signal threshold, shown next to the live level; how long the input must stay quiet before the signal counts as
+  gone (raise it for records: the gap between tracks, turning the record over). A digital input that carries no
+  linear PCM (its source off, or sending Dolby/DTS, which would be noise) is muted after 2 s, and the status says
+  so; in automatic mode, after 5 s of it, the other digital input (when it is plugged too) is tried for 5 s, then the
+  RCA jacks are used until the receiver hears PCM on the first again (the receiver hears one input at a time, so the
+  other is not watched meanwhile). The RCA
+  input is line level: a turntable needs a phono preamp (or one built into it) before it. Its **gain** (the ADC's,
+  -15 to +15 dB; +8, Amazon's, by default), with the line-in's peak beside it and a warning when it clips (a sample
+  at full scale in the last 2 s; Home Assistant has a *Line-in clipping* sensor); and the samples Music Assistant
+  gets, 24-bit (the default) or 16-bit (restarts the player). The signal threshold, the quiet time and the bit
+  depth are under *Advanced*; the gain is hidden while the input is optical or coaxial.
+- **Play the input here** (the local monitor): the Link plays its own input straight to its outputs, about 60 ms
+  behind, as a preamp would, while the input has signal: only while no Music Assistant is connected (the network or
+  the server down), or whenever nothing else plays here (after 5 s of signal, so that Music Assistant starting the
+  input on the house comes first). A stream from Music Assistant takes the outputs over at once; the line-in still
+  streams to Music Assistant meanwhile.
+- **Bluetooth audio** (off by default): a phone, tablet or computer plays to the Link as to a Bluetooth speaker.
+  On, the radio stays on (sharing its antenna with Wi-Fi: on 2.4 GHz Wi-Fi the music may stutter). *Pair a phone*
+  opens pairing for 2 minutes (no code; the first phone to pair closes it), each paired phone is listed with a
+  *Forget* button, and *Now* says what it is doing (ready, pairing, connected, playing, with the phone's name) and
+  the stream (`SBC 44.1 kHz joint stereo, bitpool 2-53`). The phone's volume is the Link's; whichever starts last,
+  the phone or Music Assistant, has the outputs ([daemon.md](daemon.md#bluetooth-audio-bt_audiocpp)).
+
+### Device
+
+- **Name**: the name Music Assistant and Home Assistant show (saving restarts the player).
+- **Knob and button**, **Lights**: volume points per knob step, and whether the knob sets this player's volume or its
   whole group's (Music Assistant then sets each member's; turning it while muted unmutes); the action button
   (play/pause, mute, nothing); LED brightness; whether a volume change shows on the ring; the **ring visualizer**
   (off, the music's level as a bar, or a pulse on each beat: from Music Assistant, in time with what plays); the
@@ -82,27 +119,9 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   to the next track and three go back (when the server offers them), so a single press acts after 0.4 s. Play/pause
   while muted unmutes (and plays if the group is stopped). Music Assistant cannot pause a live input (the Link's own
   line-in, for one) though it says it can: when the group still plays 1.5 s after a pause, the Link mutes instead,
-  and the next press unmutes it. The start-up volume applies at the first start after a boot, not when the player
-  restarts for new settings or an update. Whatever the button does, holding it 10 s is the
+  and the next press unmutes it. Whatever the button does, holding it 10 s is the
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
-- **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
-  scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
-  or a static address, gateway, DNS, time servers, and IPv6 (on by default: the router's prefixes by SLAAC beside
-  IPv4, announced over mDNS as AAAA records; the page, Home Assistant's API and the player answer on both; off: IPv4
-  only). The status shows the IPv6 addresses. See *Wi-Fi* below.
-  Changes are tried first; see below.
-- **Setup from a phone** (Linux only): what the Bluetooth setup is doing, whether the Link offers it at all, and
-  whether it also offers its setup access point (*Setup Wi-Fi network*). While that is on, the page opens with a *Set
-  up Wi-Fi* form
-  ([setup-from-a-phone.md](setup-from-a-phone.md)).
-- **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
-  ([home-assistant.md](home-assistant.md)).
-- **Password**: optional, see *Security*.
-- **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
-  latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
-  (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
-- **Backup**: the settings as a file, and a restore from one. See *Backup* below.
-- **Pairing with Music Assistant**: whether the session is a paired one, and how the last attempt ended. Without Home
+- **Music Assistant**: whether the session is a paired one, and how the last attempt ended. Without Home
   Assistant (which hands Music Assistant the pairing token by itself), add the player in Music Assistant and choose
   pairing by code: the Link offers a six-digit code (Sendspin's dynamic pairing code), which this page shows while
   the attempt runs; a press of the action button opens the pairing window that admits it (the ring and the button
@@ -110,18 +129,42 @@ The page shows the sync delay and points to Music Assistant for both. It does no
   asks in 10 minutes are offered to the button, and while music plays here a press stays play/pause. Without a page
   password the code is on the open page too, so there the press is the whole protection. With a page password, the
   page also shows the pairing token, for Music Assistant's token pairing.
-- **Maintenance**: a syslog server the player's log also goes to (optional), the daemon's log, a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
-  passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon, reboot the Link (it restarts straight back into
+- **Home Assistant**: whether Home Assistant has set its key, its connections, and *Forget Home Assistant's key*
+  ([home-assistant.md](home-assistant.md)).
+
+### Network
+
+- **Network** (Linux only): the connection (automatic, Ethernet only, Wi-Fi only), the Wi-Fi network (with a
+  scan of what is in range, the password, *Test Wi-Fi*, and the Wi-Fi country), host name (also the mDNS name), DHCP
+  or a static address, gateway, DNS, time servers, and IPv6 (on by default: the router's prefixes by SLAAC beside
+  IPv4, announced over mDNS as AAAA records; the page, Home Assistant's API and the player answer on both; off: IPv4
+  only; Diagnostics lists the IPv6 addresses). See *Wi-Fi* below. Changes are tried first; see below. The Wi-Fi rows are hidden while the connection is Ethernet only; the Wi-Fi
+  country, IPv6 and the time servers are under *Advanced*.
+- **Time**: the Link's clock, what set it, and the time source; see *Time* below.
+- **Setup without a network** (Linux only): what the Bluetooth setup is doing, whether the Link offers it at all, and
+  whether it also offers its setup access point (*Setup Wi-Fi network*); a phone on that network gets only the *Set up
+  Wi-Fi* form ([setup-from-a-phone.md](setup-from-a-phone.md)).
+
+### System
+
+- **Password**: optional, see *Security*.
+- **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
+  latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
+  (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
+- **Backup**: the settings as a file, and a restore from one (asked first). See *Backup* below.
+- **Maintenance**: the daemon's log (shown and hidden again with the same button), a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
+  passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon (asked first), reboot the Link (it restarts straight back into
   sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
   Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log stay.
   `sendspin-link-run` does it at the next start, with the player stopped. The 10 s button hold is the hardware's
-  way back to this page (network and password); the page does the rest.
-- **Name conflicts**: another device answering for the Link's host name or player name (two Links named alike, by
-  hand) shows in the status, and in the log; rename one of them.
-
-Everything except the name and line-in on/off applies at once, without interrupting playback.
+  way back to this page (network and password); the page does the rest. Under *Advanced*: a syslog server the player's log also goes to (optional).
+- **Diagnostics** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
+  supply voltage (the RT5738) with the range it may use, the SoC temperature with the point where the CPUs slow down
+  (85 °C) and where the kernel switches the Link off (115 °C), whether thermal throttling is active and the speed
+  it allows, and the load average. Read from sysfs only when the page asks (every 2 s). Also the sync delay, the audio glitches since the player started, uptime and
+  why the player last started, the kernel, and the IPv6 addresses.
 
 ## Updates
 

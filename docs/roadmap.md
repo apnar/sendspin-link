@@ -417,3 +417,17 @@ commit except where noted.
 | low | link-net test timing margins; "at once" not timed; one dropped client logged once a message; a shutdown race on the API pointer; a capture could outlast its time; base64 not strict; two scripts outside shellcheck; snapshots without `disabled_by_default` | fixed |
 | nit | Stale `main.cpp` references, a dead status field, two dates, a misplaced comment, an ambiguous JSON overload, the waker's eventfd failure, warnings for successful Wi-Fi tests, an unpinned zig and ruff in CI | fixed |
 | note | `link-net`'s security: `*SAE*` (FT-SAE now WPA3) instead of `SAE*` | kept (intended) |
+
+## Settings page usability (review 2026-12-16)
+
+A review of the page found it crowded: 18 sections of equal weight in one column, 12 forms, about 1,800 words of
+help, diagnostics ahead of the settings, rare tuning beside everyday choices, and nothing to show unsaved changes.
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Bugs: a restart-save reloaded every form and wiped unsaved edits elsewhere; the setup network's join error was unstyled; the 2 s status refresh rewrote the Bluetooth list and took the focus off its *Forget* buttons. The setup network's phone now sees only *Set up Wi-Fi* | done |
+| 2 | Six tabs (Home, Sound, Inputs, Device, Network, System) with links by `#`; the pairing banner above them; Outputs split into Outputs, Tone and Subwoofer, Knob/button/lights into two; status split between Home (day to day) and System's Diagnostics; unsaved changes marked (a dot on the tab, the button, a warning on leaving) | done |
+| 3 | *Advanced* folds for ten rarely needed fields; every help text cut to about a line (the detail is in [settings.md](settings.md)) | done |
+| 4 | Tone, sub, input and brightness apply as they change; *restarts* marks and *Save and restart*; one rule for button styles; *Restart the player* and *Restore* ask first; no `alert()`; the log button toggles; 44 px buttons on touch screens; `role="status"`/`"alert"`, `<output>`; inline styles to classes; rows hidden that do nothing (the Wi-Fi rows on Ethernet only, the line-in's while it is off, the gain on a digital input) | done |
+| 5 | The tabs as a menu on the left from 1,000 px | done |
+| — | Hand check on a real phone: each tab, a deep link from the banner, a restart-save with another form unsaved, the captive portal | open (rendered and driven in headless Chromium against the Link's live data, on a phone's and a desktop's width) |

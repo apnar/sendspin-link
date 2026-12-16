@@ -27,8 +27,8 @@ Music Assistant is somebody's too, and a neighbour's phone must not move it onto
 mark is kept in the daemon's state folder (`been-online`); the 10-second hold, which clears the page's password,
 leaves it. So in practice only a Link that came up without a cable, with no network ever, is open to any phone.
 
-"No network" means no IPv4 address on Ethernet or Wi-Fi with a link up. The setting **Setup from a phone ›
-Offer the setup** on the settings page (`improv` in `settings.conf`) turns it off altogether; Bluetooth then
+"No network" means no IPv4 address on Ethernet or Wi-Fi with a link up. The setting **Network › Setup without a network ›
+Setup over Bluetooth** on the settings page (`improv` in `settings.conf`) turns it off altogether; Bluetooth then
 never comes on.
 
 What the ring shows meanwhile:

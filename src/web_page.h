@@ -1,5 +1,7 @@
 // sendspin-link: the settings page (web_ui.h serves it at /).  One file, no external resources: the Link may
-// have no route to the internet, and nothing should load from elsewhere.
+// have no route to the internet, and nothing should load from elsewhere.  Six tabs (the hash picks one; a hash naming
+// an element opens the tab that holds it); on the setup Wi-Fi network only "Set up Wi-Fi" shows.  The details of each
+// setting are in docs/settings.md: the help here stays to a line.
 #pragma once
 
 inline constexpr const char WEB_PAGE[] = R"HTML(<!doctype html>
@@ -19,33 +21,58 @@ header { padding:20px 20px 4px; max-width:860px; margin:auto; display:flex; alig
 header h1 { font-size:22px; margin:0; }
 header .sub { color:var(--mute); }
 main { max-width:860px; margin:auto; padding:8px 20px 40px; }
+#tabs { display:flex; flex-wrap:wrap; gap:4px; position:sticky; top:0; z-index:1; background:var(--bg); padding:8px 0 6px; border-bottom:1px solid var(--line); }
+#tabs a { padding:7px 12px; border-radius:6px; text-decoration:none; color:var(--fg); white-space:nowrap; }
+#tabs a[aria-current] { background:var(--card); color:var(--accent); font-weight:600; box-shadow:inset 0 -2px var(--accent); }
+#tabs a.dirty::after { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--warn); margin-left:6px; vertical-align:2px; }
+@media (min-width:1000px) {
+  header, main { max-width:1060px; }
+  #layout { display:flex; gap:20px; align-items:flex-start; }
+  #tabs { flex-direction:column; width:170px; flex:none; top:12px; border-bottom:0; margin-top:14px; }
+  #tabs a[aria-current] { box-shadow:inset 3px 0 var(--accent); }
+  #panes { flex:1; min-width:0; }
+}
 section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:14px 0; }
 section h2 { font-size:16px; margin:0 0 4px; }
-section > p.note { color:var(--mute); margin:0 0 12px; font-size:13.5px; }
-.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px 18px; }
+p.note { color:var(--mute); margin:0 0 12px; font-size:13.5px; }
+p.note.after { margin:8px 0 0; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px 18px; margin-bottom:6px; }
 .stat .k { color:var(--mute); font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; }
 .stat .v { font-size:16px; font-variant-numeric:tabular-nums; }
 .row { display:grid; grid-template-columns:220px 1fr; gap:6px 16px; align-items:start; padding:8px 0; border-top:1px solid var(--line); }
 .row:first-of-type { border-top:0; }
 .row label { font-weight:500; padding-top:6px; }
 .row .help { color:var(--mute); font-size:13px; margin-top:3px; }
+.rs { display:inline-block; font-weight:400; font-size:11.5px; color:var(--warn); border:1px solid var(--warn); border-radius:4px; padding:0 4px; margin-left:4px; vertical-align:1px; }
+details { border-top:1px solid var(--line); padding-top:6px; margin-top:4px; }
+summary { cursor:pointer; color:var(--accent); padding:4px 0; font-size:14px; }
+details .row:first-of-type { border-top:0; }
 input[type=text], input[type=number], input[type=password], select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; max-width:320px; }
+input.narrow { max-width:100px; }
+input.cc { max-width:70px; text-transform:uppercase; }
 input[type=range] { width:100%; max-width:320px; accent-color:var(--accent); }
+output { font-variant-numeric:tabular-nums; }
 .actions { display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+.actions.top0 { margin-top:0; }
 button { font:inherit; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:7px 14px; cursor:pointer; }
 @media (prefers-color-scheme: dark) { button { color:#0b2522; } }
 button.plain { background:transparent; color:var(--accent); }
 button:disabled { opacity:.4; cursor:not-allowed; }
 button.danger { border-color:var(--bad); background:transparent; color:var(--bad); }
+button.ml { margin-left:6px; }
+button.pick { display:block; margin:3px 0; text-align:left; width:100%; max-width:320px; }
+@media (pointer:coarse) { button { min-height:44px; } }
 .msg { font-size:13.5px; }
 .msg.ok { color:var(--ok); } .msg.err { color:var(--bad); white-space:pre-line; } .msg.warn { color:var(--warn); }
+.t-mute { color:var(--mute); } .t-bad { color:var(--bad); } .t-warn { color:var(--warn); }
 .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--mute); margin-right:6px; vertical-align:1px; }
 .dot.on { background:var(--ok); } .dot.off { background:var(--bad); }
-.banner { border:1px solid var(--warn); color:var(--warn); background:transparent; border-radius:10px; padding:12px 16px; margin:14px 0; display:none; }
+.banner { border:1px solid var(--warn); color:var(--warn); background:transparent; border-radius:10px; padding:12px 16px; margin:14px 0; }
 .banner b { color:var(--fg); }
 pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; max-height:420px; overflow:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
 a { color:var(--accent); }
-.hidden { display:none !important; }
+.hidden, .tab-off { display:none !important; }
+body.ap #layout, body.ap .banner { display:none !important; }
 @media (max-width:600px) { .row { grid-template-columns:1fr; } .row label { padding-top:0; } }
 </style>
 </head>
@@ -53,27 +80,28 @@ a { color:var(--accent); }
 <header><h1 id="title">Echo Link</h1><span class="sub" id="subtitle">sendspin-link</span></header>
 <main>
 
-<div class="banner" id="nopw-banner">
+<div class="banner hidden" id="nopw-banner" role="alert">
   <b>This page has no password.</b> Anyone on your network can change the Link's settings, its network and its
   updates. Set one under <a href="#web_password">Password</a>.
   <div class="actions"><button class="plain" id="nopw-hide">Hide this in this browser</button></div>
 </div>
 
-<div class="banner" id="confirm-banner">
+<div class="banner hidden" id="confirm-banner" role="alert">
   <b>New network settings are on trial.</b> They go back to the previous ones in <span id="confirm-left">?</span> s
   unless you confirm them from here.
-  <div class="actions"><button id="confirm-btn">Keep these settings</button></div>
+  <div class="actions"><button id="confirm-btn">Keep these settings</button><span class="msg" id="confirm-msg"></span></div>
 </div>
+
+<div class="banner hidden" id="pair-banner" role="alert"></div>
 
 <section id="ap-sec" class="hidden">
   <h2>Set up Wi-Fi</h2>
-  <p class="note">The Link has no network and offers this page on its own Wi-Fi network. Pick your Wi-Fi and give its
-  password: the Link joins it, and this network goes away a minute later. Then put your phone back on your Wi-Fi and
-  open the address shown below.</p>
+  <p class="note">The Link has no network and offers this page on its own Wi-Fi. Pick your Wi-Fi and give its
+  password: the Link joins it, and this network goes away a minute later. Then put your phone back on your Wi-Fi.</p>
   <form id="ap-form">
     <div class="row"><label for="ap_ssid">Wi-Fi network</label>
       <div><input type="text" id="ap_ssid" maxlength="32" autocomplete="off">
-        <button type="button" class="plain" id="ap-scan" style="margin-left:6px">Scan</button>
+        <button type="button" class="plain ml" id="ap-scan">Scan</button>
         <div id="ap-list" class="hidden"></div></div></div>
     <div class="row"><label for="ap_password">Password</label>
       <div><input type="password" id="ap_password" maxlength="63" autocomplete="off">
@@ -82,214 +110,250 @@ a { color:var(--accent); }
   </form>
 </section>
 
-<section>
-  <h2>Status</h2>
-  <div class="grid" id="status"></div>
-</section>
+<div id="layout">
+<nav id="tabs" aria-label="Settings">
+  <a href="#home">Home</a><a href="#sound">Sound</a><a href="#inputs">Inputs</a><a href="#device">Device</a><a href="#network">Network</a><a href="#system">System</a>
+</nav>
+<div id="panes">
 
-<section>
-  <h2>Control</h2>
+<!-- Home -->
+<section data-tab="home">
+  <h2>Now</h2>
   <div class="row"><label for="ctl-vol">Volume</label>
-    <div><input type="range" id="ctl-vol" min="0" max="100" step="1"> <span id="ctl-vol-n">?</span>%
-    <button type="button" class="plain" id="ctl-mute" style="margin-left:6px">Mute</button></div></div>
+    <div><input type="range" id="ctl-vol" min="0" max="100" step="1"> <output id="ctl-vol-n">?</output>%
+    <button type="button" class="plain ml" id="ctl-mute">Mute</button></div></div>
   <div class="row"><label>Playback</label>
     <div><button type="button" class="plain" id="ctl-prev">&#9198; Previous</button>
     <button type="button" class="plain" id="ctl-play">&#9199; Play / pause</button>
     <button type="button" class="plain" id="ctl-next">Next &#9197;</button> <span class="msg" id="ctl-msg"></span></div></div>
+  <div class="grid" id="status"></div>
 </section>
 
-<section id="system-sec" class="hidden">
-  <h2>System</h2>
-  <p class="note">Read-only. The CPU speed and its supply voltage follow the load; the CPUs slow down by themselves
-  when the chip gets hot, and the kernel switches the Link off before it could be damaged.</p>
-  <div class="grid" id="system"></div>
-</section>
-
-<section>
-  <h2>Player</h2>
-  <p class="note">Where the line-in plays when its signal appears, and the sync delay, are set in Music Assistant
-  (the player's settings: "Source autostart target" and the delay).</p>
+<section data-tab="home" class="hw" id="input-sec">
+  <h2>Input</h2>
   <form data-api="/api/settings">
-    <div class="row"><label for="name">Name</label>
-      <div><input type="text" id="name" name="name" maxlength="63">
-      <div class="help">As Music Assistant shows it. Saving restarts the player.</div></div></div>
-    <div class="row"><label for="startup_volume">Volume at start</label>
-      <div><select id="startup_volume_mode"><option value="last">The last volume</option><option value="fixed">A fixed volume</option></select>
-      <input type="number" id="startup_volume_n" min="0" max="100" style="max-width:90px" class="hidden"> <span id="startup_volume_pct" class="hidden">%</span>
-      <input type="hidden" id="startup_volume" name="startup_volume"></div></div>
-    <div class="row"><label for="max_volume">Maximum volume</label>
-      <div><input type="range" id="max_volume" name="max_volume" min="10" max="100" step="1"> <span data-show="max_volume"></span>%
-      <div class="help">The player's 100 % plays at this level. Protects speakers and ears on the variable outputs.</div></div></div>
-    <div class="actions"><button>Save</button><span class="msg"></span></div>
-  </form>
-</section>
-
-<section class="hw">
-  <h2>Inputs</h2>
-  <p class="note">The selected input is what the Link streams to Music Assistant as a Live Input.</p>
-  <form data-api="/api/settings">
-    <div class="row"><label for="line_in">Line-in streaming</label>
-      <div><select id="line_in" name="line_in"><option value="on">On</option><option value="off">Off</option></select>
-      <div class="help">Off: the Link is only a player, and Music Assistant sees no input. Saving restarts the player.</div></div></div>
     <div class="row"><label for="input">Input</label>
-      <div><select id="input" name="input">
+      <div><select id="input" name="input" data-live>
         <option value="auto">Automatic</option><option value="rca">RCA (analog)</option>
         <option value="optical">Optical</option><option value="coax">Coaxial</option></select>
-      <div class="help">Automatic uses a digital input as soon as its cable is plugged in, otherwise the RCA jacks (they
-      have no plug detection).</div></div></div>
+      <div class="help">Automatic: a digital input while its cable is in, otherwise RCA. Applies at once.</div></div></div>
     <div class="row" id="prio-row"><label for="auto_priority">With both digital inputs plugged</label>
-      <div><select id="auto_priority" name="auto_priority"><option value="optical">Optical first</option><option value="coax">Coaxial first</option></select></div></div>
-    <div class="row"><label for="line_in_gain">RCA input gain</label>
-      <div><input type="range" id="line_in_gain" name="line_in_gain" min="-15" max="15" step="1"> <span data-show="line_in_gain"></span> dB
-      <div class="help">The ADC's gain on the RCA jacks (+8 dB is Amazon's). Lower it when the status shows the line-in
-      clipping; raise it for a quiet source. The digital inputs are as they arrive. The RCA input is line level: a
-      turntable needs a phono preamp.</div></div></div>
-    <div class="row"><label for="monitor">Play the input here</label>
-      <div><select id="monitor" name="monitor"><option value="off">Off</option><option value="no_server">While Music Assistant is away</option><option value="idle">Whenever nothing else plays</option></select>
-      <div class="help">The Link plays its own input on its outputs directly, with little delay (a preamp), while the
-      input has signal: only while no Music Assistant is connected, or whenever nothing else plays here (after 5 s, so
-      Music Assistant's own start of the input comes first). A stream from Music Assistant takes over at once.</div></div></div>
-    <div class="row"><label for="line_in_bits">Samples to Music Assistant</label>
-      <div><select id="line_in_bits" name="line_in_bits"><option value="24">24-bit</option><option value="16">16-bit</option></select>
-      <div class="help">24-bit keeps the converter's full resolution (FLAC either way). Saving restarts the player.</div></div></div>
-    <div class="row"><label for="signal_threshold">Signal threshold</label>
-      <div><input type="range" id="signal_threshold" name="signal_threshold" min="-90" max="-10" step="1"> <span data-show="signal_threshold"></span> dBFS
-      <div class="help">Louder than this counts as a signal. Current level: <span id="level-now">?</span> dBFS.</div></div></div>
-    <div class="row"><label for="signal_hold">Silence before "stopped"</label>
-      <div><input type="number" id="signal_hold" name="signal_hold" min="1" max="600" style="max-width:110px"> s
-      <div class="help">How long the input must stay quiet before the signal counts as gone. Raise it for records, to
-      cover the gap between tracks or turning the record over.</div></div></div>
-    <div class="actions"><button>Save</button><span class="msg"></span></div>
+      <div><select id="auto_priority" name="auto_priority" data-live><option value="optical">Optical first</option><option value="coax">Coaxial first</option></select></div></div>
+    <div class="actions"><span class="msg"></span></div>
   </form>
 </section>
 
-<section class="hw" id="bt-sec">
-  <h2>Bluetooth audio</h2>
-  <p class="note">A phone, tablet or computer can play to the Link over Bluetooth, as to a Bluetooth speaker. Pair it
-  once: turn Bluetooth audio on, press <i>Pair a phone</i> (or the button in Home Assistant), then pick the Link in the
-  phone's Bluetooth settings within 2 minutes; no code is asked for. After that the phone connects whenever you choose
-  the Link. The newest wins: a phone that starts playing pauses Music Assistant here, and Music Assistant starting
-  again pauses the phone. The phone's volume is the Link's, and the action button plays, pauses and skips on the phone
-  while it is the phone's music that plays.</p>
+<section data-tab="home" class="hidden" id="bt-home">
+  <h2>Bluetooth</h2>
   <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="bt-now">?</div></div>
     <div class="stat"><div class="k">Stream</div><div class="v" id="bt-codec">none</div></div></div>
-  <form data-api="/api/settings">
-    <div class="row"><label for="bluetooth_audio">Bluetooth audio</label>
-      <div><select id="bluetooth_audio" name="bluetooth_audio"><option value="off">Off</option><option value="on">On</option></select>
-      <div class="help">On, the Link's Bluetooth radio stays on. It shares its antenna with Wi-Fi: on 2.4 GHz Wi-Fi
-      the music may stutter (Ethernet or 5 GHz Wi-Fi is best). Only phones paired here can connect; pairing is open
-      only for the 2 minutes after <i>Pair a phone</i>, and the first phone to pair closes it.</div></div></div>
-    <div class="actions"><button>Save</button><span class="msg"></span></div>
-  </form>
-  <div class="actions"><button type="button" id="bt-pair">Pair a phone</button><span class="msg" id="bt-msg"></span></div>
-  <div class="grid" id="bt-paired"></div>
+  <div class="actions"><button type="button" class="plain" id="bt-pair">Pair a phone</button><span class="msg" id="bt-msg"></span></div>
+  <p class="note after hidden" id="bt-off">Bluetooth audio is off: turn it on under <a href="#bluetooth_audio">Inputs</a> to pair a phone.</p>
 </section>
 
-<section class="hw">
+<!-- Sound -->
+<section data-tab="sound" class="hw">
+  <h2>Volume</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="max_volume">Maximum volume</label>
+      <div><input type="range" id="max_volume" name="max_volume" min="10" max="100" step="1"> <output data-show="max_volume"></output>%
+      <div class="help">The player's 100 % plays at this level on the volume-controlled outputs.</div></div></div>
+    <div class="row"><label for="startup_volume_mode">Volume at start</label>
+      <div><select id="startup_volume_mode"><option value="last">The last volume</option><option value="fixed">A fixed volume</option></select>
+      <input type="number" id="startup_volume_n" min="0" max="100" class="narrow hidden"> <span id="startup_volume_pct" class="hidden">%</span>
+      <input type="hidden" id="startup_volume" name="startup_volume"></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section data-tab="sound" class="hw">
   <h2>Outputs</h2>
-  <p class="note">The headphone jack always follows the volume, and is silent while nothing is plugged into it. Muting
-  the player silences every output, fixed ones too.</p>
+  <p class="note">The headphone jack follows the volume and plays only while plugged in. Muting silences every output.</p>
   <form data-api="/api/settings">
     <div class="row"><label for="line_out">RCA outputs</label>
       <div><select id="line_out" name="line_out"><option value="variable">Volume-controlled</option><option value="fixed">Fixed line level</option></select>
-      <div class="help">Fixed: for an amplifier or receiver that has its own volume control. Music Assistant's volume
-      then only changes the headphones.</div></div></div>
+      <div class="help">Fixed: for an amplifier with its own volume control.</div></div></div>
     <div class="row" id="level-row"><label for="line_out_level">Fixed level</label>
-      <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <span data-show="line_out_level"></span>%
-      <div class="help">100 % is the level Amazon's own software used (3 dB below the DAC's full scale).</div></div></div>
-    <div class="row"><label for="hires">Highest rate</label>
-      <div><select id="hires" name="hires"><option value="96">Up to 96 kHz (a hi-res track at its own rate)</option><option value="48">Up to 48 kHz</option></select>
-      <div class="help">Up to 96 kHz, a 88.2 or 96 kHz track plays at its rate; 48 kHz: Music Assistant converts it to 48 kHz
-      (for an optical or coax receiver that cannot take 96 kHz). Restarts the player.</div></div></div>
+      <div><input type="range" id="line_out_level" name="line_out_level" min="0" max="100" step="1"> <output data-show="line_out_level"></output>%
+      <div class="help">100 %: Amazon's own level (3 dB below full scale).</div></div></div>
     <div class="row"><label for="digital_out">Optical/coax outputs</label>
       <div><select id="digital_out" name="digital_out"><option value="fixed">As the stream is</option><option value="variable">Volume-controlled</option></select>
-      <div class="help">As the stream is: bit-exact, for a receiver or DAC with its own volume control. Volume-controlled:
-      for powered speakers or a soundbar without one; the volume is applied to the samples (24-bit, dithered).</div></div></div>
+      <div class="help">As the stream is: bit-exact, for a receiver or DAC with its own volume.</div></div></div>
     <div class="row"><label for="hp_mutes_rca">Headphones plugged in</label>
       <div><select id="hp_mutes_rca" name="hp_mutes_rca"><option value="off">The RCA outputs play on</option><option value="on">The RCA outputs and the sub go silent</option></select></div></div>
-    <div class="row"><label for="sub_out">Sub out</label>
-      <div><select id="sub_out" name="sub_out"><option value="lowpass">Low-pass (the Link's crossover)</option>
-        <option value="full">Full range (the sub filters)</option><option value="off">Off</option></select>
-      <div class="help">The SUB OUT jack: left and right mixed to mono. Its volume follows the RCA outputs.</div></div></div>
-    <div class="row sub-row"><label for="sub_crossover">Crossover</label>
-      <div><input type="range" id="sub_crossover" name="sub_crossover" min="40" max="200" step="5"> <span data-show="sub_crossover"></span> Hz
-      <div class="help">4th-order Linkwitz-Riley. Below it goes to the sub; with the high-pass on, above it to the RCA
-      outputs. 80 Hz suits most speakers; small speakers want a higher one.</div></div></div>
-    <div class="row sub-row"><label for="sub_level">Sub level</label>
-      <div><input type="range" id="sub_level" name="sub_level" min="-12" max="12" step="1"> <span data-show="sub_level"></span> dB
-      <div class="help">Against the RCA outputs, set on the DAC. Near full volume a level above 0 dB is partly
-      digital and loud bass can clip: prefer the sub's own gain.</div></div></div>
-    <div class="row sub-row"><label for="sub_polarity">Sub polarity</label>
-      <div><select id="sub_polarity" name="sub_polarity"><option value="normal">Normal</option><option value="inverted">Inverted</option></select>
-      <div class="help">Try both from the listening spot: keep the one with more bass around the crossover.</div></div></div>
-    <div class="row sub-row"><label for="sub_delay">Sub delay</label>
-      <div><input type="range" id="sub_delay" name="sub_delay" min="0" max="10" step="1"> <span data-show="sub_delay"></span> ms
-      <div class="help">Delays the sub alone, when it stands farther forward than the main speakers: about 1 ms for
-      each 34 cm it is nearer to you than they are. With the polarity, tune it by ear at the crossover.</div></div></div>
-    <div class="row sub-row"><label for="mains_highpass">RCA high-pass</label>
-      <div><select id="mains_highpass" name="mains_highpass"><option value="off">Off (full range)</option><option value="on">On, at the crossover</option></select>
-      <div class="help">Takes the deep bass off the RCA outputs, so small speakers play louder and cleaner. The
-      headphones and the optical / coaxial outputs stay full range. Only while the sub out is on (with it off,
-      nothing would play the bass).</div></div></div>
+    <details><summary>Advanced</summary>
+      <div class="row"><label for="hires">Maximum sample rate <span class="rs">restarts</span></label>
+        <div><select id="hires" name="hires" data-restart><option value="96">Up to 96 kHz (a hi-res track at its own rate)</option><option value="48">Up to 48 kHz</option></select>
+        <div class="help">48 kHz: for a digital receiver that cannot take 96 kHz.</div></div></div>
+    </details>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
-  <h3 style="margin:14px 0 4px">Tone (RCA outputs)</h3>
+</section>
+
+<section data-tab="sound" class="hw">
+  <h2>Tone</h2>
+  <p class="note">On the RCA outputs only. Each change applies at once.</p>
   <form data-api="/api/settings">
     <div class="row"><label for="bass">Bass</label>
-      <div><input type="range" id="bass" name="bass" min="-12" max="12" step="1"> <span data-show="bass"></span> dB</div></div>
+      <div><input type="range" id="bass" name="bass" min="-12" max="12" step="1" data-live> <output data-show="bass"></output> dB</div></div>
     <div class="row"><label for="treble">Treble</label>
-      <div><input type="range" id="treble" name="treble" min="-12" max="12" step="1"> <span data-show="treble"></span> dB
-      <div class="help">Shelves at 100 Hz and 8 kHz. A boost lowers the whole RCA level by as much first, so a loud
-      recording cannot clip: turn the volume up to make it up.</div></div></div>
+      <div><input type="range" id="treble" name="treble" min="-12" max="12" step="1" data-live> <output data-show="treble"></output> dB
+      <div class="help">Shelves at 100 Hz and 8 kHz; a boost lowers the level first so nothing clips.</div></div></div>
     <div class="row"><label for="balance">Balance</label>
-      <div><input type="range" id="balance" name="balance" min="-100" max="100" step="5"> <span data-show="balance"></span>
+      <div><input type="range" id="balance" name="balance" min="-100" max="100" step="5" data-live> <output data-show="balance"></output>
       <div class="help">-100: left only; 100: right only.</div></div></div>
     <div class="row"><label for="rca_mono">Mono</label>
-      <div><select id="rca_mono" name="rca_mono"><option value="off">Stereo</option><option value="on">Mono (both outputs the same)</option></select>
-      <div class="help">For one speaker, or speakers in different rooms. The headphones and the optical / coaxial
-      outputs stay as the stream is.</div></div></div>
-    <div class="actions"><button>Save</button><span class="msg"></span></div>
+      <div><select id="rca_mono" name="rca_mono" data-live><option value="off">Stereo</option><option value="on">Mono (both outputs the same)</option></select></div></div>
+    <div class="actions"><span class="msg"></span></div>
+  </form>
+</section>
+
+<section data-tab="sound" class="hw">
+  <h2>Subwoofer</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="sub_out">Sub out</label>
+      <div><select id="sub_out" name="sub_out" data-live><option value="lowpass">Low-pass (the Link's crossover)</option>
+        <option value="full">Full range (the sub filters)</option><option value="off">Off</option></select>
+      <div class="help">Left and right mixed to mono; its volume follows the RCA outputs. Each change applies at once.</div></div></div>
+    <div class="row sub-row"><label for="sub_crossover">Crossover</label>
+      <div><input type="range" id="sub_crossover" name="sub_crossover" min="40" max="200" step="5" data-live> <output data-show="sub_crossover"></output> Hz
+      <div class="help">80 Hz suits most speakers; small speakers want more.</div></div></div>
+    <div class="row sub-row"><label for="sub_level">Sub level</label>
+      <div><input type="range" id="sub_level" name="sub_level" min="-12" max="12" step="1" data-live> <output data-show="sub_level"></output> dB
+      <div class="help">Above 0 dB loud bass can clip near full volume: prefer the sub's own gain.</div></div></div>
+    <div class="row sub-row"><label for="mains_highpass">RCA high-pass</label>
+      <div><select id="mains_highpass" name="mains_highpass" data-live><option value="off">Off (full range)</option><option value="on">On, at the crossover</option></select>
+      <div class="help">Takes the deep bass off the RCA outputs, for small speakers.</div></div></div>
+    <details class="sub-row"><summary>Advanced</summary>
+      <div class="row"><label for="sub_polarity">Sub polarity</label>
+        <div><select id="sub_polarity" name="sub_polarity" data-live><option value="normal">Normal</option><option value="inverted">Inverted</option></select>
+        <div class="help">Keep the one with more bass at the crossover.</div></div></div>
+      <div class="row"><label for="sub_delay">Sub delay</label>
+        <div><input type="range" id="sub_delay" name="sub_delay" min="0" max="10" step="1" data-live> <output data-show="sub_delay"></output> ms
+        <div class="help">About 1 ms for each 34 cm the sub is nearer to you than the speakers.</div></div></div>
+    </details>
+    <div class="actions"><span class="msg"></span></div>
   </form>
   <div class="actions"><button type="button" class="plain" id="tone-btn">Play a test tone</button>
     <span class="msg" id="tone-msg"></span></div>
-  <p class="note">While nothing plays: 1.5 s on the left, 1.5 s on the right, then 2 s of a 50 Hz tone the sub should
-  play, at the player's volume.</p>
+  <p class="note after">While nothing plays: left, right, then 50 Hz for the sub, at the player's volume.</p>
 </section>
 
-<section class="hw">
-  <h2>Knob, button and lights</h2>
+<!-- Inputs -->
+<section data-tab="inputs" class="hw">
+  <h2>Line-in</h2>
+  <p class="note">The input picked on <a href="#input">Home</a> streams to Music Assistant as a Live Input. Where it
+  plays and its sync delay are set in Music Assistant.</p>
   <form data-api="/api/settings">
-    <div class="row"><label for="knob_step">Knob sensitivity</label>
-      <div><input type="range" id="knob_step" name="knob_step" min="1" max="10" step="1"> <span data-show="knob_step"></span>
-      <div class="help">Volume points per step of the knob.</div></div></div>
-    <div class="row"><label for="knob_target">Knob sets</label>
-      <div><select id="knob_target" name="knob_target"><option value="player">This player's volume</option><option value="group">The whole group's volume</option></select></div></div>
-    <div class="row"><label for="button">Action button</label>
-      <div><select id="button" name="button"><option value="play_pause">Play / pause</option><option value="mute">Mute / unmute</option><option value="none">Nothing</option></select></div></div>
-    <p class="note">Two presses in a row skip to the next track, three go back. A live input (the line-in) cannot be paused: the button mutes it instead.</p>
-    <div class="row"><label for="visualizer">Ring visualizer</label>
-      <div><select id="visualizer" name="visualizer"><option value="off">Off</option><option value="level">The level (a bar)</option><option value="beat">The beat (a pulse)</option></select>
-      <div class="help">The music on the ring while the Link plays, in time with it (Music Assistant works it out).
-      Muting, no network and the button's wait still show over it. Saving restarts the player.</div></div></div>
-    <div class="row"><label for="led_brightness">Light brightness</label>
-      <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1"> <span data-show="led_brightness"></span>%</div></div>
-    <div class="row"><label for="led_volume">Show the volume</label>
-      <div><select id="led_volume" name="led_volume"><option value="on">On the ring, for 2 s after a change</option><option value="off">Never (keep the ring dark)</option></select></div></div>
-    <div class="row"><label for="status_light">Status light</label>
-      <div><select id="status_light" name="status_light"><option value="off">Off (the button dark when idle)</option><option value="on">On: the button dim green while all is well</option></select>
-      <div class="help">All is well: Music Assistant connected and its clock synced. The other lights still show over it.</div></div></div>
-    <div class="row"><label for="button_color">Button colour</label>
-      <div><select id="button_color" name="button_color"><option value="off">Off</option><option value="on">The music's colour while it plays</option></select>
-      <div class="help">The dominant colour of what plays, from its cover art (Music Assistant's colour role), as dim as
-      the status light; when nothing plays, the status light (or dark) again.</div></div></div>
+    <div class="row"><label for="line_in">Line-in streaming <span class="rs">restarts</span></label>
+      <div><select id="line_in" name="line_in" data-restart><option value="on">On</option><option value="off">Off</option></select>
+      <div class="help">Off: the Link is only a player.</div></div></div>
+    <div class="row li-row" id="gain-row"><label for="line_in_gain">RCA input gain</label>
+      <div><input type="range" id="line_in_gain" name="line_in_gain" min="-15" max="15" step="1"> <output data-show="line_in_gain"></output> dB
+      <div class="help">+8 dB is Amazon's. Lower it when Home shows clipping. A turntable needs a phono preamp.</div></div></div>
+    <div class="row li-row"><label for="monitor">Play the input here</label>
+      <div><select id="monitor" name="monitor"><option value="off">Off</option><option value="no_server">While Music Assistant is away</option><option value="idle">Whenever nothing else plays</option></select>
+      <div class="help">Plays the input on the Link's outputs directly, with little delay; Music Assistant takes over at once.</div></div></div>
+    <details class="li-row"><summary>Advanced</summary>
+      <div class="row"><label for="line_in_bits">Line-in bit depth <span class="rs">restarts</span></label>
+        <div><select id="line_in_bits" name="line_in_bits" data-restart><option value="24">24-bit</option><option value="16">16-bit</option></select></div></div>
+      <div class="row"><label for="signal_threshold">Signal threshold</label>
+        <div><input type="range" id="signal_threshold" name="signal_threshold" min="-90" max="-10" step="1"> <output data-show="signal_threshold"></output> dBFS
+        <div class="help">Louder counts as a signal. Now: <span id="level-now">?</span> dBFS.</div></div></div>
+      <div class="row"><label for="signal_hold">Silence before "stopped"</label>
+        <div><input type="number" id="signal_hold" name="signal_hold" min="1" max="600" class="narrow"> s
+        <div class="help">Raise it for records, to cover the gaps between tracks.</div></div></div>
+    </details>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
 
-<section class="net">
+<section data-tab="inputs" class="hw" id="bt-sec">
+  <h2>Bluetooth audio</h2>
+  <p class="note">A phone plays to the Link as to a Bluetooth speaker. Pair it once from <a href="#bt-pair">Home</a>;
+  the newest wins between the phone and Music Assistant.</p>
+  <form data-api="/api/settings">
+    <div class="row"><label for="bluetooth_audio">Bluetooth audio</label>
+      <div><select id="bluetooth_audio" name="bluetooth_audio"><option value="off">Off</option><option value="on">On</option></select>
+      <div class="help">On 2.4 GHz Wi-Fi the music may stutter; Ethernet or 5 GHz is best.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+  <div class="grid" id="bt-paired"></div>
+  <span class="msg" id="bt-forget-msg"></span>
+</section>
+
+<!-- Device -->
+<section data-tab="device">
+  <h2>Name</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="name">Name <span class="rs">restarts</span></label>
+      <div><input type="text" id="name" name="name" maxlength="63" data-restart>
+      <div class="help">As Music Assistant and Home Assistant show it.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section data-tab="device" class="hw">
+  <h2>Knob and button</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="knob_step">Knob sensitivity</label>
+      <div><input type="range" id="knob_step" name="knob_step" min="1" max="10" step="1"> <output data-show="knob_step"></output>
+      <div class="help">Volume points per step.</div></div></div>
+    <div class="row"><label for="knob_target">Knob sets</label>
+      <div><select id="knob_target" name="knob_target"><option value="player">This player's volume</option><option value="group">The whole group's volume</option></select></div></div>
+    <div class="row"><label for="button">Action button</label>
+      <div><select id="button" name="button"><option value="play_pause">Play / pause</option><option value="mute">Mute / unmute</option><option value="none">Nothing</option></select>
+      <div class="help">Two presses skip to the next track, three go back. A live input mutes instead of pausing.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section data-tab="device" class="hw">
+  <h2>Lights</h2>
+  <form data-api="/api/settings">
+    <div class="row"><label for="led_brightness">Brightness</label>
+      <div><input type="range" id="led_brightness" name="led_brightness" min="0" max="100" step="1" data-live> <output data-show="led_brightness"></output>%
+      <div class="help">Applies at once.</div></div></div>
+    <div class="row"><label for="led_volume">Show the volume</label>
+      <div><select id="led_volume" name="led_volume"><option value="on">On the ring, for 2 s after a change</option><option value="off">Never (keep the ring dark)</option></select></div></div>
+    <div class="row"><label for="status_light">Status light</label>
+      <div><select id="status_light" name="status_light"><option value="off">Off (the button dark when idle)</option><option value="on">On: the button dim green while all is well</option></select></div></div>
+    <div class="row"><label for="button_color">Button colour</label>
+      <div><select id="button_color" name="button_color"><option value="off">Off</option><option value="on">The music's colour while it plays</option></select>
+      <div class="help">From the cover art, as dim as the status light.</div></div></div>
+    <div class="row"><label for="visualizer">Ring visualizer <span class="rs">restarts</span></label>
+      <div><select id="visualizer" name="visualizer" data-restart><option value="off">Off</option><option value="level">The level (a bar)</option><option value="beat">The beat (a pulse)</option></select>
+      <div class="help">The music on the ring while the Link plays.</div></div></div>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
+</section>
+
+<section data-tab="device">
+  <h2>Music Assistant</h2>
+  <p class="note">With Home Assistant, Music Assistant pairs by itself. Without it, add the player in Music Assistant and
+  choose pairing by code: the code shows at the top of this page, and a press of the Link's action button allows it.</p>
+  <div class="grid"><div class="stat"><div class="k">Paired session</div><div class="v" id="pair-state">?</div></div>
+    <div class="stat"><div class="k">Last attempt</div><div class="v" id="pair-last">none</div></div></div>
+  <div class="row hidden" id="pair-token-row"><label for="pair-token">Pairing token</label>
+    <div><input type="text" id="pair-token" readonly>
+    <div class="help">A secret: whoever has it can pair a server with this Link.</div></div></div>
+</section>
+
+<section data-tab="device" id="ha-card" class="hidden">
+  <h2>Home Assistant</h2>
+  <p class="note">The Link shows up in Home Assistant as an ESPHome device (<span id="ha-node"></span>): add it under
+  Settings, Devices &amp; services. Music Assistant then pairs with it by itself.</p>
+  <div class="grid"><div class="stat"><div class="k">Adopted</div><div class="v" id="ha-key">?</div></div>
+    <div class="stat"><div class="k">Connections</div><div class="v" id="ha-clients">?</div></div></div>
+  <div class="actions"><button class="danger" id="ha-forget">Forget Home Assistant's key</button><span class="msg" id="ha-msg"></span></div>
+  <p class="note after">So a Home Assistant can adopt the Link again, for example after it was removed there.</p>
+</section>
+
+<!-- Network -->
+<section data-tab="network" class="net">
   <h2>Network</h2>
-  <p class="note">Changes are tried first: they go back to the previous settings after 90 seconds unless you open the
-  page at the new address and keep them.</p>
+  <p class="note">Changes are on trial: they go back after 90 seconds unless you open the page at the new address and
+  keep them.</p>
   <form data-api="/api/network" id="net-form">
     <div class="row"><label for="hostname">Host name</label>
       <div><input type="text" id="hostname" name="hostname" maxlength="63">
@@ -298,25 +362,20 @@ a { color:var(--accent); }
       <div><select id="connection" name="connection">
         <option value="auto">Automatic</option>
         <option value="ethernet">Ethernet only</option><option value="wifi">Wi-Fi only</option></select>
-      <div class="help">Automatic uses Ethernet while its cable is plugged in and Wi-Fi otherwise, switching within
-      seconds. The address settings below are the connection's in use.</div></div></div>
-    <div class="row"><label for="wifi_ssid">Wi-Fi network</label>
+      <div class="help">Automatic: Ethernet while its cable is in, Wi-Fi otherwise.</div></div></div>
+    <div class="row wifi-row"><label for="wifi_ssid">Wi-Fi network</label>
       <div><input type="text" id="wifi_ssid" name="wifi_ssid" maxlength="32" autocomplete="off">
-        <button type="button" class="plain" id="wifi-scan" style="margin-left:6px">Scan</button>
-        <div id="wifi-list" class="hidden" style="margin-top:6px"></div>
-        <div class="help">WPA2, WPA3 or open. Leave it empty for no Wi-Fi.</div></div></div>
-    <div class="row"><label for="wifi_open">Security</label>
+        <button type="button" class="plain ml" id="wifi-scan">Scan</button>
+        <div id="wifi-list" class="hidden"></div>
+        <div class="help">WPA2, WPA3 or open. Empty: no Wi-Fi.</div></div></div>
+    <div class="row wifi-row"><label for="wifi_open">Security</label>
       <div><select id="wifi_open" name="wifi_open"><option value="off">Password (WPA2 / WPA3)</option><option value="on">Open network</option></select></div></div>
-    <div class="row" id="wifi-pw-row"><label for="wifi_password">Wi-Fi password</label>
-      <div><input type="password" id="wifi_password" name="wifi_password" maxlength="64" autocomplete="new-password">
-        <div class="help">Kept on the Link only (WPA3 needs the password itself; WPA2 a key derived from it).</div></div></div>
-    <div class="row"><label for="wifi_country">Wi-Fi country</label>
-      <div><input type="text" id="wifi_country" name="wifi_country" maxlength="2" style="max-width:70px;text-transform:uppercase" autocomplete="off">
-      <div class="help">Two letters (ISO 3166, such as US or DE): which channels and transmit power the Wi-Fi may use.</div></div></div>
-    <div class="row"><label>Check</label>
+    <div class="row wifi-row" id="wifi-pw-row"><label for="wifi_password">Wi-Fi password</label>
+      <div><input type="password" id="wifi_password" name="wifi_password" maxlength="64" autocomplete="new-password"></div></div>
+    <div class="row wifi-row"><label>Test</label>
       <div><button type="button" class="plain" id="wifi-test">Test Wi-Fi</button> <span class="msg" id="wifi-test-msg"></span>
-        <div class="help">Joins the network beside the connection in use and asks for an address, without switching over.</div></div></div>
-    <div class="row"><label for="mode">Address</label>
+        <div class="help">Joins it beside the connection in use, without switching over.</div></div></div>
+    <div class="row"><label for="mode">IP settings</label>
       <div><select id="mode" name="mode"><option value="dhcp">Automatic (DHCP)</option><option value="static">Static</option></select></div></div>
     <div class="static-only">
       <div class="row"><label for="address">Address / prefix</label>
@@ -326,21 +385,22 @@ a { color:var(--accent); }
       <div class="row"><label for="dns">DNS server</label>
         <div><input type="text" id="dns" name="dns" placeholder="the gateway"></div></div>
     </div>
-    <div class="row"><label for="ipv6">IPv6</label>
-      <div><select id="ipv6" name="ipv6"><option value="on">On</option><option value="off">Off (IPv4 only)</option></select>
-      <div class="help">On: addresses from the router's IPv6 prefixes beside IPv4, announced over mDNS; the page,
-      Home Assistant's API and the player answer on both.</div></div></div>
-    <div class="row"><label for="ntp">Time servers</label>
-      <div><input type="text" id="ntp" name="ntp">
-      <div class="help">Separated by spaces. Used while Home Assistant does not keep the clock (see Time).</div></div></div>
-    <div class="actions"><button>Apply</button><span class="msg"></span></div>
+    <details><summary>Advanced</summary>
+      <div class="row"><label for="wifi_country">Wi-Fi country</label>
+        <div><input type="text" id="wifi_country" name="wifi_country" maxlength="2" class="cc" autocomplete="off">
+        <div class="help">Two letters, such as US or DE: the channels and power Wi-Fi may use.</div></div></div>
+      <div class="row"><label for="ipv6">IPv6</label>
+        <div><select id="ipv6" name="ipv6"><option value="on">On</option><option value="off">Off (IPv4 only)</option></select></div></div>
+      <div class="row"><label for="ntp">Time servers</label>
+        <div><input type="text" id="ntp" name="ntp">
+        <div class="help">Separated by spaces; used while Home Assistant does not keep the clock.</div></div></div>
+    </details>
+    <div class="actions"><button>Apply (on trial)</button><span class="msg"></span></div>
   </form>
 </section>
 
-<section class="net">
+<section data-tab="network" class="net">
   <h2>Time</h2>
-  <p class="note">The Link's clock is for its logs and the time of day; playback keeps its own clock with Music
-  Assistant either way.</p>
   <div class="grid"><div class="stat"><div class="k">Now on the Link</div><div class="v" id="clock-now">?</div></div>
     <div class="stat"><div class="k">Set by</div><div class="v" id="clock-src">?</div></div></div>
   <form data-api="/api/settings">
@@ -348,82 +408,46 @@ a { color:var(--accent); }
       <div><select id="time_source" name="time_source">
         <option value="auto">Automatic</option>
         <option value="ntp">Time servers (NTP) only</option><option value="ha">Home Assistant only</option></select>
-      <div class="help">Automatic takes the time and timezone from Home Assistant once it has adopted the Link, and
-      uses the time servers in the network settings when Home Assistant has been away for 10 minutes. Home
-      Assistant gives whole seconds; time servers are more precise.</div></div></div>
+      <div class="help">Automatic: Home Assistant's time once it adopted the Link, the time servers while it is away.</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
 
-<section class="net">
-  <h2>Setup from a phone</h2>
-  <p class="note">A Link without a network offers its setup over Bluetooth (Improv Wi-Fi): in the Home Assistant app,
-  Settings, Devices &amp; services, Add device, pick the Link, then your Wi-Fi and its password. A Link that Home
-  Assistant has adopted, that has a password here, or that has been on a network before, waits 10 minutes without a network first, and then takes a
-  new network only after a press of its action button, made while the app asks for it. The setup is not
-  offered at other times (and Bluetooth is off, unless <i>Bluetooth audio</i> is on).</p>
+<section data-tab="network" class="net">
+  <h2>Setup without a network</h2>
+  <p class="note">How a Link with no network gets onto your Wi-Fi again. A Link that was set up before waits
+  10 minutes first, and takes a new network only with a press of its action button.</p>
   <div class="grid"><div class="stat"><div class="k">Now</div><div class="v" id="improv-now">?</div></div></div>
   <form data-api="/api/settings">
     <div class="row"><label for="setup_ap">Setup Wi-Fi network</label>
       <div><select id="setup_ap" name="setup_ap"><option value="on">When there is no network</option>
         <option value="off">Never</option></select>
-      <div class="help">Without a network (20 s for a new Link, 10 minutes for one that was set up) the Link also
-      offers an open Wi-Fi network, "&lt;its name&gt; Setup &lt;id&gt;", whose page (http://10.94.173.1/, which a phone
-      opens by itself) joins your Wi-Fi. A Link that was set up takes it only with a press of its action button.
-      Only the setup is served there, and nothing asks for this page's password.</div></div></div>
-    <div class="row"><label for="improv">Offer the setup</label>
+      <div class="help">An open network, "&lt;name&gt; Setup &lt;id&gt;", whose page a phone opens by itself.</div></div></div>
+    <div class="row"><label for="improv">Setup over Bluetooth</label>
       <div><select id="improv" name="improv"><option value="on">When there is no network</option>
         <option value="off">Never (Bluetooth stays off)</option></select>
-      <div class="help">Off, a Link that loses its network can only be reached again with an Ethernet cable (the
-      action button held 10 s resets the network to automatic).</div></div></div>
+      <div class="help">Improv Wi-Fi, from the Home Assistant app (Add device).</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
+  <p class="note after">With both off, a Link that loses its network needs an Ethernet cable (holding the action button
+  10 s resets the network to automatic).</p>
 </section>
 
-<section>
-  <h2>Pairing with Music Assistant</h2>
-  <p class="note">With Home Assistant, Music Assistant pairs by itself (below). Without it, add the player in Music
-  Assistant (its Sendspin player settings) and choose pairing by code: the code shows here, and a press of the
-  Link's action button (the ring and the button blink) allows it. With a page password, the pairing token below works
-  too.</p>
-  <div class="banner" id="pair-banner" style="display:none"></div>
-  <div class="grid"><div class="stat"><div class="k">Paired session</div><div class="v" id="pair-state">?</div></div>
-    <div class="stat"><div class="k">Last attempt</div><div class="v" id="pair-last">none</div></div></div>
-  <div class="row hidden" id="pair-token-row"><label for="pair-token">Pairing token</label>
-    <div><input type="text" id="pair-token" readonly>
-    <div class="help">A secret: whoever has it can pair a server with this Link. Shown only while the page has a password.</div></div></div>
-</section>
-
-<section id="ha-card" class="hidden">
-  <h2>Home Assistant</h2>
-  <p class="note">The Link appears in Home Assistant as an ESPHome device (<span id="ha-node"></span>): open Settings,
-  Devices &amp; services, and add it where Home Assistant offers it. Home Assistant then sets its own encryption key,
-  and Music Assistant pairs with the player by itself.</p>
-  <div class="grid"><div class="stat"><div class="k">Adopted</div><div class="v" id="ha-key">?</div></div>
-    <div class="stat"><div class="k">Connections</div><div class="v" id="ha-clients">?</div></div></div>
-  <div class="actions"><button class="plain" id="ha-forget">Forget Home Assistant's key</button><span class="msg" id="ha-msg"></span></div>
-  <p class="note" style="margin-top:8px">Forgetting the key lets a Home Assistant adopt the Link again, for example
-  after the device was removed there while the Link was off.</p>
-</section>
-
-<section>
+<!-- System -->
+<section data-tab="system">
   <h2>Password</h2>
   <p class="note" id="pw-state">This page has no password.</p>
   <form data-api="/api/settings" id="pw-form">
     <div class="row"><label for="web_password">New password</label>
       <div><input type="password" id="web_password" name="web_password" maxlength="64" autocomplete="new-password">
-      <div class="help">Leave it empty and save to remove the password. Your browser asks for it next time (any user
-      name). It protects the page from casual use on the LAN; the connection itself is not encrypted.</div></div></div>
+      <div class="help">Empty and saved: no password. Any user name. The connection itself is not encrypted.</div></div></div>
     <div class="actions"><button>Save</button><span class="msg"></span></div>
   </form>
 </section>
 
-<section id="update-sec" class="hidden">
+<section data-tab="system" id="update-sec" class="hidden">
   <h2>Updates</h2>
-  <p class="note">Updates of the player itself (the kernel and the Linux root are updated by hand). A new version runs
-  on trial: if it stops three times within its first minute, or its parts (this page, Home Assistant's connection, the
-  sound card) are not up after 5 minutes, the previous one comes back by itself. A version that needs a newer Linux
-  root than this Link's is refused.</p>
+  <p class="note">A new version runs on trial: if it does not come up, the previous one comes back by itself.</p>
   <div class="grid">
     <div class="stat"><div class="k">This version</div><div class="v" id="upd-version">?</div></div>
     <div class="stat"><div class="k">Last change</div><div class="v" id="upd-last">-</div></div>
@@ -439,15 +463,14 @@ a { color:var(--accent); }
     <input type="file" id="upd-file">
     <button class="plain" id="upd-upload">Install this file</button>
   </div>
-  <p class="note" style="margin-top:8px">Checking asks GitHub (only when you press the button) for the project's latest
-  release. A file: the <code>sendspin-link-armv7</code> binary of a release, or one you built.</p>
+  <p class="note after">Checking asks GitHub for the latest release, only when you press it. A file: the
+  <code>sendspin-link-armv7</code> binary of a release, or one you built.</p>
 </section>
 
-<section>
+<section data-tab="system">
   <h2>Backup</h2>
-  <p class="note">The settings as a file, to keep or to set up another Link the same way. The device's identity (its
-  pairing with Music Assistant, Home Assistant's key) is not in it, and restored onto another Link the player name,
-  host name and address stay that Link's own.</p>
+  <p class="note">The settings as a file. Not in it: the pairings and Home Assistant's key; restored onto another Link,
+  the name, host name and address stay that Link's own.</p>
   <div class="actions">
     <button class="plain" id="backup-btn">Download a backup</button>
     <label id="backup-secrets-l" class="hidden"><input type="checkbox" id="backup-secrets"> with the passwords</label>
@@ -458,20 +481,12 @@ a { color:var(--accent); }
     <button class="plain" id="restore-btn">Restore</button>
     <span class="msg" id="restore-msg"></span>
   </div>
-  <p class="note" style="margin-top:8px">The passwords (this page's, the Wi-Fi's) can go in only while this page has a
-  password itself. Restored without them, Wi-Fi keeps the key the Link has for the same network.</p>
+  <p class="note after">Passwords go in only while this page has a password itself.</p>
 </section>
 
-<section>
+<section data-tab="system">
   <h2>Maintenance</h2>
-  <form data-api="/api/settings">
-    <div class="row"><label for="syslog">Syslog server</label>
-      <div><input type="text" id="syslog" name="syslog" maxlength="100" placeholder="none">
-      <div class="help">A host name or address (:port, 514 by default): the player's log also goes there over UDP.
-      Empty: off.</div></div></div>
-    <div class="actions"><button>Save</button><span class="msg"></span></div>
-  </form>
-  <div class="actions" style="margin-top:0">
+  <div class="actions top0">
     <button class="plain" id="log-btn">Show the log</button>
     <button class="plain" id="diag-btn">Download diagnostics</button>
     <button class="plain" id="restart-btn">Restart the player</button>
@@ -480,14 +495,32 @@ a { color:var(--accent); }
     <span class="msg" id="maint-msg"></span>
   </div>
   <pre id="log" class="hidden"></pre>
+  <form data-api="/api/settings">
+    <details><summary>Advanced</summary>
+      <div class="row"><label for="syslog">Syslog server</label>
+        <div><input type="text" id="syslog" name="syslog" maxlength="100" placeholder="none">
+        <div class="help">Host or address (:port, 514 by default): the log also goes there over UDP. Empty: off.</div></div></div>
+      <div class="actions"><button>Save</button><span class="msg"></span></div>
+    </details>
+  </form>
 </section>
 
+<section data-tab="system">
+  <h2>Diagnostics</h2>
+  <p class="note">The CPUs slow down by themselves when the chip gets hot.</p>
+  <div class="grid" id="diag"></div>
+</section>
+
+</div>
+</div>
 </main>
 <script>
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-let caps = {}, confirmTimer = null;
+const SETUP_ADDR = "10.94.173.1";   // the setup Wi-Fi network's page (sl::net::SETUP_AP_ADDR; a test checks they agree)
+const TABS = ["home", "sound", "inputs", "device", "network", "system"];
+let caps = {}, ap = false;
 
 async function post(url, data) {
   const r = await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
@@ -496,12 +529,15 @@ async function post(url, data) {
   return r.json();
 }
 function msg(el, text, kind) { el.textContent = text; el.className = "msg " + (kind || ""); }
+// innerHTML only when it changed: the status comes every 2 s, and rewriting it would take the focus off its buttons
+function setHTML(el, h) { if (el._h !== h) { el.innerHTML = h; el._h = h; } }
+const show = (el, on) => el.classList.toggle("hidden", !on);
 // Without a page password the Link asks for a press of its action button before it hands itself over (an update, a
 // factory reset, forgetting Home Assistant's key): wait for it, then the action's own answer.  r: the first answer
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 async function viaButton(r, m) {
   if (r.job && !r.press) {   // (with a password: running already, its answer comes in the status)
-    msg(m, "Working\u2026", "warn");
+    msg(m, "Working…", "warn");
     const end = Date.now() + 240000;
     let lost = 0;
     while (Date.now() < end) {
@@ -523,44 +559,133 @@ async function viaButton(r, m) {
     try { d = await (await fetch("/api/status")).json(); lost = 0; }
     catch (e) { if (pressed && ++lost > 2) return { ok: true, restarting: true }; continue; }   // (restarting into it)
     if (d.press_done && d.press_done.id === r.id) return d.press_done.result;
-    if (d.press_busy === r.id) { if (!pressed) msg(m, "Pressed; working\u2026", "warn"); pressed = true; continue; }
+    if (d.press_busy === r.id) { if (!pressed) msg(m, "Pressed; working…", "warn"); pressed = true; continue; }
     if (d.press && d.press.id === r.id) { if (Date.now() < end) continue; }
     return { ok: false, errors: "The button was not pressed in time (or another request came in): nothing was done." };
   }
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
+// Tabs: the hash names a tab, or an element whose tab then opens (and its <details>), scrolled to
+const tabLink = t => $(`#tabs a[href="#${t}"]`);
+function showTab(scroll) {
+  const h = decodeURIComponent(location.hash.slice(1));
+  let tab = TABS.includes(h) ? h : "", target = null;
+  if (!tab && h) {
+    target = document.getElementById(h);
+    const s = target && target.closest("[data-tab]");
+    if (s) tab = s.dataset.tab; else target = null;
+  }
+  if (!tab || tabLink(tab).classList.contains("hidden")) tab = "home";
+  $$("[data-tab]").forEach(s => s.classList.toggle("tab-off", s.dataset.tab !== tab));
+  $$("#tabs a").forEach(a => { if (a.hash === "#" + tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  if (target && scroll) {
+    const d = target.closest("details");
+    if (d) d.open = true;
+    target.scrollIntoView({ block: "center" });
+    if (target.focus) target.focus({ preventScroll: true });
+  }
+}
+function syncTabs() {   // a tab whose sections are all hidden here (no hardware, no network) loses its link
+  let changed = false;
+  for (const t of TABS) {
+    const a = tabLink(t), on = $$(`[data-tab="${t}"]`).some(s => !s.classList.contains("hidden"));
+    if (a.classList.contains("hidden") === on) { show(a, on); changed = true; }
+  }
+  if (changed) showTab(false);
+}
+window.addEventListener("hashchange", () => showTab(true));
+document.addEventListener("click", ev => {   // (the same hash again fires no hashchange)
+  const a = ev.target.closest('a[href^="#"]');
+  if (a && a.hash === location.hash) showTab(true);
+});
+
 function syncShown() {
   $$("[data-show]").forEach(s => { const i = $("#" + s.dataset.show); if (i) s.textContent = i.value; });
-  $("#level-row").classList.toggle("hidden", $("#line_out").value !== "fixed");
-  $$(".sub-row").forEach(r => r.classList.toggle("hidden", $("#sub_out").value === "off"));
-  $("#prio-row").classList.toggle("hidden", $("#input").value !== "auto");
-  $$(".static-only").forEach(e => e.classList.toggle("hidden", $("#mode").value !== "static"));
-  $("#wifi-pw-row").classList.toggle("hidden", $("#wifi_open").value === "on");
+  show($("#level-row"), $("#line_out").value === "fixed");
+  $$(".sub-row").forEach(r => show(r, $("#sub_out").value !== "off"));
+  show($("#prio-row"), $("#input").value === "auto");
+  const li = $("#line_in").value !== "off";   // (off: no capture at all, so the input's settings do nothing)
+  $$(".li-row").forEach(r => show(r, li));
+  show($("#gain-row"), li && ($("#input").value === "auto" || $("#input").value === "rca"));
+  if (caps.hw) show($("#input-sec"), li);
+  $$(".static-only").forEach(e => show(e, $("#mode").value === "static"));
+  const wifi = $("#connection").value !== "ethernet";
+  $$(".wifi-row").forEach(e => show(e, wifi));
+  if (wifi) show($("#wifi-pw-row"), $("#wifi_open").value !== "on");
   const fixed = $("#startup_volume_mode").value === "fixed";
-  $("#startup_volume_n").classList.toggle("hidden", !fixed);
-  $("#startup_volume_pct").classList.toggle("hidden", !fixed);
+  show($("#startup_volume_n"), fixed);
+  show($("#startup_volume_pct"), fixed);
   $("#startup_volume").value = fixed ? ($("#startup_volume_n").value || "30") : "last";
   $("#mdns-name").textContent = ($("#hostname").value || "?") + ".local";
 }
 
+// Unsaved changes: a dot on the form's tab, "Unsaved changes" beside its button ("Save and restart" when one of them
+// restarts the player), and a warning on leaving the page.  Reloading the settings leaves such a form as it is
+const saveBtn = f => $("button:not([type])", f);
+function setDirty(f, on, el) {
+  const b = saveBtn(f);
+  if (!b) return;
+  if (!b.dataset.label) b.dataset.label = b.textContent;
+  if (on) {
+    f.dataset.dirty = "1";
+    if (el && el.hasAttribute("data-restart")) f.dataset.restart = "1";
+    msg($(".msg", f), "Unsaved changes", "warn");
+  } else { delete f.dataset.dirty; delete f.dataset.restart; }
+  b.textContent = f.dataset.restart ? "Save and restart" : b.dataset.label;
+  const s = f.closest("[data-tab]");
+  if (s) tabLink(s.dataset.tab).classList.toggle("dirty", $$(`[data-tab="${s.dataset.tab}"] form[data-dirty]`).length > 0);
+}
+const kept = el => el.form && el.form.dataset.dirty;
+window.addEventListener("beforeunload", ev => { if ($("form[data-dirty]")) { ev.preventDefault(); ev.returnValue = ""; } });
+
+// A field marked data-live applies as soon as it changes (a slider on release): just its key, none that restarts
+async function applyLive(el) {
+  const m = $(".msg", el.form);
+  msg(m, "Applying…");
+  try {
+    const r = await post(el.form.dataset.api, { [el.name]: el.value });
+    msg(m, r.ok ? "Applied." : (r.errors || "Not applied"), r.ok ? "ok" : "err");
+  } catch (e) { msg(m, "Not applied: " + e.message, "err"); }
+}
+function onEdit(ev) {
+  syncShown();
+  const el = ev.target, f = el.form;
+  if (!f || !f.dataset.api) return;
+  if (el.hasAttribute("data-live")) { if (ev.type === "change") applyLive(el); return; }
+  setDirty(f, true, el);
+}
+document.addEventListener("input", onEdit);
+document.addEventListener("change", onEdit);
+
+// The setup Wi-Fi network: only "Set up Wi-Fi" (the Link refuses everything else there; hiding it is for the eye)
+function enterAp() {
+  ap = true;
+  document.body.classList.add("ap");
+  show($("#ap-sec"), true);
+}
+
 async function loadSettings() {
-  const d = await (await fetch("/api/settings")).json();
+  const resp = await fetch("/api/settings");
+  if (resp.status === 403) { enterAp(); return; }
+  const d = await resp.json();
   caps = d.caps;
-  $$(".hw").forEach(e => e.classList.toggle("hidden", !caps.hw));
-  $$(".net").forEach(e => e.classList.toggle("hidden", !caps.network));
-  $$(".hw-linux").forEach(e => e.classList.toggle("hidden", !caps.network));
-  for (const [k, v] of Object.entries(d.settings)) { const el = $("#" + k); if (el && el.name) el.value = v; }
+  $$(".hw").forEach(e => show(e, caps.hw));
+  $$(".net").forEach(e => show(e, caps.network));
+  $$(".hw-linux").forEach(e => show(e, caps.network));
+  for (const [k, v] of Object.entries(d.settings)) { const el = $("#" + k); if (el && el.name && !kept(el)) el.value = v; }
   const sv = d.settings.startup_volume;
-  $("#startup_volume_mode").value = sv === "last" ? "last" : "fixed";
-  if (sv !== "last") $("#startup_volume_n").value = sv;
-  $("#web_password").value = "";
+  if (!kept($("#startup_volume"))) {
+    $("#startup_volume_mode").value = sv === "last" ? "last" : "fixed";
+    if (sv !== "last") $("#startup_volume_n").value = sv;
+  }
+  if (!kept($("#web_password"))) $("#web_password").value = "";
   $("#pw-state").textContent = d.settings.password_set ? "This page is protected by a password." : "This page has no password.";
-  $("#backup-secrets-l").classList.toggle("hidden", !d.settings.password_set);
-  $("#nopw-banner").style.display = d.settings.password_set || localStorage.getItem("nopw-hidden") ? "none" : "block";
-  $("#update-sec").classList.toggle("hidden", !caps.update);
-  $("#factory-btn").classList.toggle("hidden", !caps.factory_reset);
-  $("#pair-token-row").classList.toggle("hidden", !d.pairing_token);
+  show($("#backup-secrets-l"), d.settings.password_set);
+  show($("#nopw-banner"), !d.settings.password_set && !localStorage.getItem("nopw-hidden"));
+  show($("#update-sec"), caps.update);
+  show($("#factory-btn"), caps.factory_reset);
+  show($("#pair-token-row"), d.pairing_token);
   $("#pair-token").value = d.pairing_token || "";
   if (caps.update && d.update) {
     $("#upd-version").textContent = caps.version;
@@ -568,10 +693,10 @@ async function loadSettings() {
     $("#upd-root").textContent = "level " + d.update.root + (d.update.root < d.update.root_needed ?
       " (this player needs " + d.update.root_needed + ": update the root)" : "");
     const back = $("#upd-back");
-    back.classList.toggle("hidden", !d.update.prev);
+    show(back, d.update.prev);
     back.textContent = "Go back to " + (d.update.prev_version || "the previous version");
   }
-  if (d.network) {
+  if (d.network && !$("#net-form").dataset.dirty) {
     for (const [k, v] of Object.entries(d.network)) { const el = $("#" + k); if (el && typeof v === "string") el.value = v; }
     $("#wifi_open").value = d.network.wifi_open ? "on" : "off";
     $("#wifi_password").value = "";
@@ -579,119 +704,123 @@ async function loadSettings() {
       d.network.wifi_wpa3 ? "saved: leave empty to keep it" : "saved for WPA2 only: enter it again for WPA3";
   }
   syncShown();
+  syncTabs();
 }
 
 let btState = {};
 function renderBt(b) {
-  $("#bt-sec").classList.toggle("hidden", !b);
+  show($("#bt-sec"), b && caps.hw);
+  show($("#bt-home"), b);
   if (!b) return;
   btState = b;
   const names = { off: "Off", ready: "Ready (no phone connected)", pairing: "Pairing open", connected: "Connected", playing: "Playing" };
-  let now = names[b.state] || b.state;
+  let now = esc(names[b.state] || b.state);
   if (b.device) now += ": " + esc(b.device);
-  if (b.pairing_left) now += ` <span style="color:var(--mute)">pairing open, ${b.pairing_left} s left</span>`;
-  $("#bt-now").innerHTML = now;
+  if (b.pairing_left) now += sub(`pairing open, ${b.pairing_left} s left`);
+  setHTML($("#bt-now"), now);
   $("#bt-codec").textContent = b.codec || "none";
   $("#bt-pair").textContent = b.pairing_left ? "Stop pairing" : "Pair a phone";
-  $("#bt-pair").disabled = !b.on;
-  $("#bt-pair").title = b.on ? "" : "Turn Bluetooth audio on (and save) first";
-  if (!b.on && !b.pairing_left) $("#bt-msg").textContent = "Bluetooth audio is off: turn it on and save to pair a phone";
-  else if ($("#bt-msg").textContent.startsWith("Bluetooth audio is off")) $("#bt-msg").textContent = "";
+  show($("#bt-pair"), b.on || b.pairing_left);
+  show($("#bt-off"), !b.on && !b.pairing_left);
   let h = "";
   for (const p of b.paired)
-    h += stat(p.name || "A phone", esc(p.addr) + ` <button type="button" class="bt-forget" data-addr="${esc(p.addr)}">Forget</button>`);
-  $("#bt-paired").innerHTML = h || stat("Paired", "none yet");
+    h += stat(p.name || "A phone", esc(p.addr) + ` <button type="button" class="danger bt-forget" data-addr="${esc(p.addr)}">Forget</button>`);
+  setHTML($("#bt-paired"), h || stat("Paired", "none yet"));
 }
 
 function mhz(khz) { return Math.round(khz / 1000) + " MHz"; }
 function volts(uv) { return (uv / 1e6).toFixed(2) + " V"; }
-function renderSystem(s, temp) {
-  $("#system-sec").classList.toggle("hidden", !s);
-  if (!s) return;
-  const sub = t => ` <span style="color:var(--mute)">${t}</span>`;
-  let h = stat("CPU speed", mhz(s.cpu_khz) + sub(`range ${mhz(s.cpu_min_khz)}\u2013${mhz(s.cpu_max_khz)}, ${esc(s.governor)}`));
+function sub(t) { return ` <span class="t-mute">${t}</span>`; }
+function systemTiles(s, temp) {
+  if (!s) return "";
+  let h = stat("CPU speed", mhz(s.cpu_khz) + sub(`range ${mhz(s.cpu_min_khz)}–${mhz(s.cpu_max_khz)}, ${esc(s.governor)}`));
   if (s.vproc_uv > 0)
-    h += stat("CPU voltage", volts(s.vproc_uv) + sub(`allowed ${volts(s.vproc_min_uv)}\u2013${volts(s.vproc_max_uv)}`));
+    h += stat("CPU voltage", volts(s.vproc_uv) + sub(`allowed ${volts(s.vproc_min_uv)}–${volts(s.vproc_max_uv)}`));
   if (temp !== undefined)
-    h += stat("SoC temperature", temp.toFixed(1) + " \u00b0C" +
-      sub((s.throttle_mc ? `slows down at ${s.throttle_mc / 1000} \u00b0C` : "") +
-          (s.critical_mc ? `, switches off at ${s.critical_mc / 1000} \u00b0C` : "")));
+    h += stat("SoC temperature", temp.toFixed(1) + " °C" +
+      sub((s.throttle_mc ? `slows down at ${s.throttle_mc / 1000} °C` : "") +
+          (s.critical_mc ? `, switches off at ${s.critical_mc / 1000} °C` : "")));
   const capped = s.cap_khz > 0 && s.cap_khz < s.cpu_max_khz;
   if (s.cooling_state !== undefined || capped)
     h += stat("Thermal throttling", s.cooling_state > 0 || capped ?
       `<span class="dot off"></span>Active: limited to ${mhz(s.cap_khz)}` + (s.cooling_state > 0 ? sub(`step ${s.cooling_state} of ${s.cooling_max}`) : "") :
       `<span class="dot on"></span>None` + sub(`up to ${mhz(s.cpu_max_khz)} allowed`));
   if (s.load !== undefined) h += stat("Load", s.load.toFixed(2) + sub("average of the last minute, 4 cores"));
-  $("#system").innerHTML = h;
+  return h;
 }
 function stat(k, v) { return `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`; }
 function dot(on, yes, no) { return `<span class="dot ${on ? "on" : "off"}"></span>${esc(on ? yes : no)}`; }
 function dur(s) { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; }
 
+let ctlState = {};
 async function loadStatus() {
   let d;
-  try { d = await (await fetch("/api/status")).json(); } catch (e) { $("#status").innerHTML = stat("Status", "not reachable"); return; }
+  try { d = await (await fetch("/api/status")).json(); } catch (e) { setHTML($("#status"), stat("Status", "not reachable")); return; }
   $("#title").textContent = d.name;
   document.title = d.name + " · sendspin-link";
   $("#subtitle").textContent = `sendspin-link ${d.version} · ${d.hostname}${d.ip ? " · " + d.ip : ""}`;
+  if (ap) return;
+  // Home: what matters day to day
   let h = stat("Music Assistant", dot(d.connected, d.synced ? "Connected" : "Connected, syncing", "Not connected"));
-  if (d.mdns_conflict) h += stat("Name conflict", `<span style="color:var(--bad)">${esc(d.mdns_conflict)}</span>` +
-    ` <span style="color:var(--mute)">rename one of them (Player name, or the host name under Network)</span>`);
+  if (d.mdns_conflict) h += stat("Name conflict", `<span class="t-bad">${esc(d.mdns_conflict)}</span>` +
+    sub("rename one of them (the name under Device, or the host name under Network)"));
   h += stat("Playing", d.playing ? esc(d.format) : "Idle");
-  h += stat("Volume", d.muted ? "Muted" : d.volume + " %");
+  if (d.muted) h += stat("Volume", "Muted");
   ctlState = d;
   if (document.activeElement !== $("#ctl-vol")) { $("#ctl-vol").value = d.volume; $("#ctl-vol-n").textContent = d.volume; }
   $("#ctl-mute").textContent = d.muted ? "Unmute" : "Mute";
   if (caps.hw) {
     h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : "") +
-      (d.no_pcm ? ` <span style="color:var(--warn)">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
-    h += stat("Input signal", dot(d.signal, "Present", "None") + ` <span style="color:var(--mute)">${d.level.toFixed(0)} dBFS, peak ${d.peak.toFixed(0)} dBFS</span>` +
-      (d.clipping ? ` <span style="color:var(--bad)">clipping: lower the RCA input gain (or the source)</span>` : ""));
+      (d.no_pcm ? ` <span class="t-warn">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
+    h += stat("Input signal", dot(d.signal, "Present", "None") + sub(`${d.level.toFixed(0)} dBFS, peak ${d.peak.toFixed(0)} dBFS`) +
+      (d.clipping ? ` <span class="t-bad">clipping: lower the <a href="#line_in_gain">RCA input gain</a> (or the source)</span>` : ""));
     h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
-    "Wi-Fi \u00b7 " + esc(d.wifi_ssid || "") + (d.wifi_security ? " \u00b7 " + esc(d.wifi_security) : "") +
-    (d.wifi_signal ? " \u00b7 " + d.wifi_signal + " dBm" : "") : "Ethernet");
-  if (d.ip6 && d.ip6.length) h += stat("IPv6", d.ip6.map(esc).join("<br>"));
-  h += stat("Sync delay", d.delay_ms + " ms");
+    "Wi-Fi · " + esc(d.wifi_ssid || "") + (d.wifi_security ? " · " + esc(d.wifi_security) : "") +
+    (d.wifi_signal ? " · " + d.wifi_signal + " dBm" : "") : "Ethernet");
+  setHTML($("#status"), h);
+  // System: diagnostics
+  let g = systemTiles(d.system, d.soc_temp);
+  g += stat("Sync delay", d.delay_ms + " ms");
   if (caps.hw) {
     const glitches = (n, what) => n + " " + what + (n === 1 ? "" : "s");
-    let a = glitches(d.underruns, "underrun") + (d.out_stalls ? ", " + glitches(d.out_stalls, "stall") : "");
-    let c = glitches(d.overruns, "overrun") + (d.in_stalls ? ", " + glitches(d.in_stalls, "stall") : "");
-    h += stat("Audio glitches", "Output: " + a + ` <span style="color:var(--mute)">line-in: ${c}; since the player started</span>`);
+    const a = glitches(d.underruns, "underrun") + (d.out_stalls ? ", " + glitches(d.out_stalls, "stall") : "");
+    const c = glitches(d.overruns, "overrun") + (d.in_stalls ? ", " + glitches(d.in_stalls, "stall") : "");
+    g += stat("Audio glitches", "Output: " + a + sub(`line-in: ${c}; since the player started`));
   }
-  h += stat("Up", dur(d.uptime) + (d.last_restart ? ` <span style="color:var(--mute)">player started: ${esc(d.last_restart)}</span>` : ""));
-  if (caps.kernel) h += stat("Kernel", esc(caps.kernel));
-  $("#status").innerHTML = h;
-  $("#ap-sec").classList.toggle("hidden", !d.setup_ap);
+  g += stat("Up", dur(d.uptime) + (d.last_restart ? sub("player started: " + esc(d.last_restart)) : ""));
+  if (caps.kernel) g += stat("Kernel", esc(caps.kernel));
+  if (d.ip6 && d.ip6.length) g += stat("IPv6", d.ip6.map(esc).join("<br>"));
+  setHTML($("#diag"), g);
   renderBt(d.bluetooth);
-  renderSystem(d.system, d.soc_temp);
   $("#level-now").textContent = d.level.toFixed(0);
   if (d.clock_text) {
     $("#clock-now").textContent = d.clock_text;
-    if ($("#improv-now")) $("#improv-now").textContent = d.improv ? d.improv[0].toUpperCase() + d.improv.slice(1) : "?";
+    $("#improv-now").textContent = d.improv ? d.improv[0].toUpperCase() + d.improv.slice(1) : "?";
     $("#clock-src").textContent = d.clock_source === "Home Assistant" && d.clock_set ?
       "Home Assistant (" + Math.max(0, Math.round((d.clock - d.clock_set) / 60)) + " min ago)" : (d.clock_source || "?");
   }
   const pr = d.pairing || {};
-  $("#pair-state").innerHTML = dot(pr.paired, "Yes", "No");
+  setHTML($("#pair-state"), dot(pr.paired, "Yes", "No"));
   $("#pair-last").textContent = pr.last || "none";
   const pb = $("#pair-banner");
-  if (pr.window) { pb.style.display = "block"; pb.innerHTML = "<b>A server asks to pair.</b> Press the Link's action button to allow it (only if you started it)."; }
-  else if (pr.code) { pb.style.display = "block"; pb.innerHTML = "<b>Pairing code: " + esc(pr.code) + "</b> &mdash; type it into Music Assistant."; }
-  else pb.style.display = "none";
-  $("#ha-card").classList.toggle("hidden", !d.ha_api);
+  show(pb, pr.window || pr.code);
+  if (pr.window) setHTML(pb, "<b>A server asks to pair.</b> Press the Link's action button to allow it (only if you started it).");
+  else if (pr.code) setHTML(pb, "<b>Pairing code: " + esc(pr.code) + "</b> &mdash; type it into Music Assistant.");
+  show($("#ha-card"), d.ha_api);
   if (d.ha_api) {
     $("#ha-node").textContent = d.ha_node;
-    $("#ha-key").innerHTML = dot(d.ha_key, "Yes, key set", "Not yet");
+    setHTML($("#ha-key"), dot(d.ha_key, "Yes, key set", "Not yet"));
     $("#ha-clients").textContent = d.ha_clients;
   }
   const left = d.net_pending || 0;
-  $("#confirm-banner").style.display = left > 0 ? "block" : "none";
+  show($("#confirm-banner"), left > 0);
   $("#confirm-left").textContent = left;
+  syncTabs();
 }
 
-$$("form").forEach(f => f.addEventListener("submit", async ev => {
+$$("form[data-api]").forEach(f => f.addEventListener("submit", async ev => {
   ev.preventDefault();
   syncShown();
   const m = $(".msg", f), data = {};
@@ -701,7 +830,8 @@ $$("form").forEach(f => f.addEventListener("submit", async ev => {
   try {
     let r = await post(f.dataset.api, data);
     if (r.press) r = await viaButton(r, m);   // (the first page password waits for the Link's button)
-    if (!r.ok) { msg(m, r.errors || "Not saved", "err"); return; }
+    if (!r.ok) { $$("details", f).forEach(x => { x.open = true; }); msg(m, r.errors || "Not saved", "err"); return; }
+    setDirty(f, false);
     if (f.id === "net-form") { netApplied(m, r); return; }
     if (r.restart) { msg(m, "Saved. The player restarts…", "warn"); waitBack(m); }
     else msg(m, "Saved.", "ok");
@@ -718,28 +848,28 @@ function netApplied(m, r) {
 }
 
 async function waitBack(m) {
-  await new Promise(r => setTimeout(r, 2500));
+  await sleep(2500);
   for (let i = 0; i < 30; i++) {
     try { const r = await fetch("/api/status"); if (r.ok) { msg(m, "Saved; the player is back.", "ok"); loadSettings(); return; } } catch (e) {}
-    await new Promise(r => setTimeout(r, 1000));
+    await sleep(1000);
   }
   msg(m, "The player has not come back yet. Reload the page in a moment.", "err");
 }
 
 $("#nopw-hide").addEventListener("click", () => {
   localStorage.setItem("nopw-hidden", "1");
-  $("#nopw-banner").style.display = "none";
+  show($("#nopw-banner"), false);
 });
 $("#confirm-btn").addEventListener("click", async () => {
-  try { await post("/api/network/confirm", {}); $("#confirm-banner").style.display = "none"; loadSettings(); }
-  catch (e) { alert("Not confirmed: " + e.message); }
+  try { await post("/api/network/confirm", {}); show($("#confirm-banner"), false); loadSettings(); }
+  catch (e) { msg($("#confirm-msg"), "Not confirmed: " + e.message, "err"); }
 });
 // The setup access point's join: a press of the button first (a set-up Link without a password), or a job at once;
 // either way the answer comes in the status (press_done)
 async function viaJob(r, m) {
   if (r.press) return viaButton(r, m);
   if (!r.job) return r;
-  msg(m, "Joining (this can take up to two minutes)\u2026", "warn");
+  msg(m, "Joining (this can take up to two minutes)…", "warn");
   const end = Date.now() + 180000;
   while (Date.now() < end) {
     await sleep(1000);
@@ -757,54 +887,38 @@ $("#ap-form").addEventListener("submit", async ev => {
     let r = await post("/api/setup/join", { wifi_ssid: $("#ap_ssid").value, wifi_password: $("#ap_password").value });
     r = await viaJob(r, m);
     if (r.ok) msg(m, "Joined. Put your phone back on that Wi-Fi and open " + (r.url || "the Link's address") + " .", "ok");
-    else msg(m, "Not joined: " + (r.errors || "?"), "bad");
-  } catch (e) { msg(m, "Not joined: " + e.message, "bad"); }
+    else msg(m, "Not joined: " + (r.errors || "?"), "err");
+  } catch (e) { msg(m, "Not joined: " + e.message, "err"); }
 });
-$("#ap-scan").addEventListener("click", async () => {
-  const box = $("#ap-list"), b = $("#ap-scan");
-  b.disabled = true; b.textContent = "Scanning\u2026";
+// Scan for Wi-Fi networks; a click on one fills the form (pick)
+async function scan(btn, box, pick) {
+  btn.disabled = true; btn.textContent = "Scanning…";
   try {
     const d = await post("/api/wifi/scan", {});
     box.innerHTML = "";
     if (!d.networks || !d.networks.length) box.textContent = d.errors || "No networks found.";
     for (const n of d.networks || []) {
       const r = document.createElement("button");
-      r.type = "button"; r.className = "plain";
-      r.style.cssText = "display:block;margin:3px 0;text-align:left;width:100%;max-width:320px";
-      r.textContent = n.ssid + "   " + n.signal + " dBm";
-      r.addEventListener("click", () => { $("#ap_ssid").value = n.ssid; box.classList.add("hidden"); $("#ap_password").focus(); });
+      r.type = "button"; r.className = "plain pick";
+      r.textContent = n.ssid + "   " + n.signal + " dBm" + (n.freq ? " · " + (n.freq >= 5000 ? "5" : "2.4") + " GHz" : "") +
+                      (n.security ? " · " + (n.security === "open" ? "open" : n.security.toUpperCase()) : "");
+      r.addEventListener("click", () => { box.classList.add("hidden"); pick(n); });
       box.appendChild(r);
     }
-    box.classList.remove("hidden");
-  } catch (e) { box.textContent = "Scan failed: " + e.message; box.classList.remove("hidden"); }
-  b.disabled = false; b.textContent = "Scan";
-});
-$("#wifi-scan").addEventListener("click", async () => {
-  const box = $("#wifi-list"), b = $("#wifi-scan");
-  b.disabled = true; b.textContent = "Scanning\u2026";
-  try {
-    const d = await post("/api/wifi/scan", {});
-    box.innerHTML = "";
-    if (!d.networks || !d.networks.length) box.textContent = d.errors || "No networks found.";
-    for (const n of d.networks || []) {
-      const r = document.createElement("button");
-      r.type = "button"; r.className = "plain";
-      r.style.cssText = "display:block;margin:3px 0;text-align:left;width:100%;max-width:320px";
-      r.textContent = n.ssid + "   " + n.signal + " dBm \u00b7 " + (n.freq >= 5000 ? "5" : "2.4") + " GHz \u00b7 " +
-                      (n.security === "open" ? "open" : n.security.toUpperCase());
-      r.addEventListener("click", () => {
-        $("#wifi_ssid").value = n.ssid; $("#wifi_open").value = n.security === "open" ? "on" : "off";
-        box.classList.add("hidden"); syncShown(); $("#wifi_password").focus();
-      });
-      box.appendChild(r);
-    }
-    box.classList.remove("hidden");
-  } catch (e) { box.textContent = "Scan failed: " + e.message; box.classList.remove("hidden"); }
-  b.disabled = false; b.textContent = "Scan";
-});
+  } catch (e) { box.textContent = "Scan failed: " + e.message; }
+  box.classList.remove("hidden");
+  btn.disabled = false; btn.textContent = "Scan";
+}
+$("#ap-scan").addEventListener("click", () => scan($("#ap-scan"), $("#ap-list"), n => {
+  $("#ap_ssid").value = n.ssid; $("#ap_password").focus();
+}));
+$("#wifi-scan").addEventListener("click", () => scan($("#wifi-scan"), $("#wifi-list"), n => {
+  $("#wifi_ssid").value = n.ssid; $("#wifi_open").value = n.security === "open" ? "on" : "off";
+  setDirty($("#net-form"), true); syncShown(); $("#wifi_password").focus();
+}));
 $("#wifi-test").addEventListener("click", async () => {
   const m = $("#wifi-test-msg");
-  msg(m, "Testing\u2026 (up to a minute)");
+  msg(m, "Testing… (up to a minute)");
   try {
     const r = await post("/api/wifi/test", { wifi_ssid: $("#wifi_ssid").value, wifi_password: $("#wifi_password").value,
                                             wifi_open: $("#wifi_open").value });
@@ -823,7 +937,6 @@ $("#ha-forget").addEventListener("click", async () => {
   catch (e) { msg(m, e.message, "err"); }
 });
 // Control: as the knob and the button do (the Link's main loop carries it out)
-let ctlState = {};
 async function control(data) {
   try {
     const r = await post("/api/control", data);
@@ -855,30 +968,33 @@ $("#bt-pair").addEventListener("click", async () => {
 $("#bt-paired").addEventListener("click", async (ev) => {
   const b = ev.target.closest(".bt-forget");
   if (!b || !confirm("Forget " + b.dataset.addr + "? It must be paired again to play here.")) return;
+  const m = $("#bt-forget-msg");
   try {
     const r = await post("/api/bluetooth", { action: "forget", addr: b.dataset.addr });
-    msg($("#bt-msg"), r.ok ? "Forgotten (forget the Link on the phone too)" : (r.errors || "Not done"), r.ok ? "ok" : "err");
+    msg(m, r.ok ? "Forgotten (forget the Link on the phone too)" : (r.errors || "Not done"), r.ok ? "ok" : "err");
     setTimeout(loadStatus, 300);
-  } catch (e) { msg($("#bt-msg"), e.message, "err"); }
+  } catch (e) { msg(m, e.message, "err"); }
 });
-// Backup and restore
-$("#backup-btn").addEventListener("click", async () => {
-  // fetched with the page's header (another site cannot have a browser fetch it), then saved as a file
-  try {
-    const r = await fetch("/api/backup" + ($("#backup-secrets").checked ? "?secrets=1" : ""), { headers: { "X-Sendspin-Link": "1" } });
-    if (!r.ok) throw new Error(r.status + " " + (await r.text()));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await r.blob());
-    a.download = "sendspin-link-backup.txt";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (e) { msg($("#restore-msg"), "No backup: " + e.message, "err"); }
-});
+// A file from the Link (fetched with the page's header, so another site cannot have a browser fetch it), then saved
+async function download(url, name) {
+  const r = await fetch(url, { headers: { "X-Sendspin-Link": "1" } });
+  if (!r.ok) throw new Error(r.status + " " + (await r.text()));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await r.blob());
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+$("#backup-btn").addEventListener("click", () =>
+  download("/api/backup" + ($("#backup-secrets").checked ? "?secrets=1" : ""), "sendspin-link-backup.txt")
+    .catch(e => msg($("#restore-msg"), "No backup: " + e.message, "err")));
 $("#restore-btn").addEventListener("click", async () => {
   const m = $("#restore-msg"), f = $("#restore-file").files[0];
   if (!f) { msg(m, "Choose a backup file first.", "err"); return; }
   if (f.size > 5000) { msg(m, "That is not a backup (too large).", "err"); return; }
-  msg(m, "Restoring\u2026");
+  if (!confirm("Restore " + f.name + "?\n\nIts settings replace the Link's current ones" +
+               ($("#restore-net").checked ? ", the network's too (on trial)." : "."))) return;
+  msg(m, "Restoring…");
   try {
     const r = await post("/api/restore", { backup: await f.text(), network: $("#restore-net").checked ? "on" : "off" });
     if (!r.ok) { msg(m, r.errors || "Not restored", "err"); return; }
@@ -887,6 +1003,7 @@ $("#restore-btn").addEventListener("click", async () => {
       (r.password_skipped ? " The backup's page password was not taken: give the page a password under Password (the Link's button confirms it)." : "");
     if (r.network && !r.network.ok) t += " The network settings were not applied: " + (r.network.errors || "?");
     msg(m, t, r.network && !r.network.ok ? "warn" : "ok");
+    $$("form[data-dirty]").forEach(x => setDirty(x, false));   // (the backup's values replace any unsaved ones)
     if (r.network && r.network.ok && !r.network.unchanged) netApplied($("#restore-msg"), r.network);
     if (r.restart) waitBack(m); else loadSettings();
   } catch (e) { msg(m, "Not restored: " + e.message, "err"); }
@@ -896,7 +1013,7 @@ $("#restore-btn").addEventListener("click", async () => {
 let updLatest = "";
 $("#upd-check").addEventListener("click", async () => {
   const m = $("#upd-msg"), b = $("#upd-install");
-  msg(m, "Asking GitHub\u2026");
+  msg(m, "Asking GitHub…");
   b.classList.add("hidden");
   try {
     const r = await post("/api/update/check", {});
@@ -909,13 +1026,13 @@ $("#upd-check").addEventListener("click", async () => {
 });
 async function updAction(url, what, body) {
   const m = $("#upd-msg");
-  msg(m, what + "\u2026 (the player restarts into it)");
+  msg(m, what + "… (the player restarts into it)");
   try {
     let r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
       "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
     r = await viaButton(r, m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
-    msg(m, (r.version ? r.version + " is in place; restarting" : "Restarting") + "\u2026", "warn");
+    msg(m, (r.version ? r.version + " is in place; restarting" : "Restarting") + "…", "warn");
     waitBack(m);
   } catch (e) { msg(m, e.message, "err"); }
 }
@@ -932,24 +1049,18 @@ $("#upd-upload").addEventListener("click", () => {
     updAction("/api/update/upload", "Uploading " + f.name, f);
 });
 
-$("#diag-btn").addEventListener("click", async () => {
-  try {
-    const r = await fetch("/api/diagnostics", { headers: { "X-Sendspin-Link": "1" } });
-    if (!r.ok) throw new Error(r.status + " " + (await r.text()));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await r.blob());
-    a.download = "sendspin-link-diagnostics.txt";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  } catch (e) { msg($("#maint-msg"), "No diagnostics: " + e.message, "err"); }
-});
+$("#diag-btn").addEventListener("click", () =>
+  download("/api/diagnostics", "sendspin-link-diagnostics.txt").catch(e => msg($("#maint-msg"), "No diagnostics: " + e.message, "err")));
 $("#log-btn").addEventListener("click", async () => {
-  const p = $("#log");
-  p.classList.remove("hidden");
-  p.textContent = await (await fetch("/api/log")).text();
+  const p = $("#log"), b = $("#log-btn");
+  if (!p.classList.contains("hidden")) { show(p, false); b.textContent = "Show the log"; return; }
+  try { p.textContent = await (await fetch("/api/log")).text(); }
+  catch (e) { msg($("#maint-msg"), "No log: " + e.message, "err"); return; }
+  show(p, true); b.textContent = "Hide the log";
   p.scrollTop = p.scrollHeight;
 });
 $("#restart-btn").addEventListener("click", async () => {
+  if (!confirm("Restart the player?\n\nThe music stops for a few seconds.")) return;
   const m = $("#maint-msg");
   try { await post("/api/restart", {}); msg(m, "Restarting…", "warn"); waitBack(m); } catch (e) { msg(m, e.message, "err"); }
 });
@@ -976,10 +1087,10 @@ $("#reboot-btn").addEventListener("click", async () => {
   const m = $("#maint-msg");
   try { await post("/api/reboot", {}); msg(m, "Rebooting.", "warn"); } catch (e) { msg(m, e.message, "err"); }
 });
-document.addEventListener("input", syncShown);
-document.addEventListener("change", syncShown);
 
-loadSettings().then(loadStatus);
+$$(".msg").forEach(e => e.setAttribute("role", "status"));
+if (location.hostname === SETUP_ADDR) { enterAp(); loadStatus(); }   // (the settings may be refused there)
+else { showTab(true); loadSettings().then(loadStatus); }
 setInterval(loadStatus, 2000);
 </script>
 </body>

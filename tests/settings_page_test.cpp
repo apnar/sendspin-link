@@ -7,6 +7,7 @@
 #include <string>
 
 #include "ha_keys.h"
+#include "util/netinfo.h"
 #include "settings.h"
 #include "web_page.h"
 
@@ -110,6 +111,31 @@ int main() {
         for (auto n = std::sregex_iterator(body.begin(), body.end(), name_re); n != std::sregex_iterator(); ++n)
             check(keys.count((*n)[1].str()) == 1, std::string("page field ") + (*n)[1].str() + ": a setting");
     }
+    // the layout: every section but the setup network's sits in a tab the menu links to; each field name once; the
+    // page knows the setup network's address (it shows only the setup there)
+    std::set<std::string> tabs;
+    std::regex link_re("<nav id=\"tabs\"[\\s\\S]*?</nav>"), href_re("href=\"#([a-z]+)\"");
+    std::smatch nav;
+    check(std::regex_search(page, nav, link_re), "the page has its tab menu");
+    std::string navs = nav.str();
+    for (auto it = std::sregex_iterator(navs.begin(), navs.end(), href_re); it != std::sregex_iterator(); ++it)
+        tabs.insert((*it)[1].str());
+    check(tabs.size() == 6, "six tabs");
+    std::regex sec_re("<section([^>]*)>");
+    for (auto it = std::sregex_iterator(page.begin(), page.end(), sec_re); it != std::sregex_iterator(); ++it) {
+        std::string a = (*it)[1].str();
+        if (a.find("id=\"ap-sec\"") != std::string::npos) {
+            check(a.find("data-tab") == std::string::npos, "the setup network's section is outside the tabs");
+            continue;
+        }
+        std::string t = attr(a, "data-tab");
+        check(tabs.count(t) == 1, "a section in tab \"" + t + "\"" + a);
+    }
+    std::set<std::string> names;
+    for (auto it = std::sregex_iterator(page.begin(), page.end(), name_re); it != std::sregex_iterator(); ++it)
+        check(names.insert((*it)[1].str()).second, "field " + (*it)[1].str() + ": named once");
+    check(page.find(std::string("SETUP_ADDR = \"") + sl::net::SETUP_AP_ADDR + "\"") != std::string::npos,
+          "the page's setup address is the access point's");
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }
