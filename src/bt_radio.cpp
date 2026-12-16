@@ -218,7 +218,8 @@ void BtRadio::dispatch(uint16_t ev, const uint8_t* p, size_t n) {
             if (n >= 8 && hooks_.auth_failed) hooks_.auth_failed(p, p[7]);
             break;
         case EV_USER_CONFIRM_REQUEST:
-            // (with no input or output on our side the kernel answers "just works" itself; asked anyway: the hook)
+            // (with no input or output on our side the kernel answers "just works" itself, and asks only when a key
+            // for the address exists already: so the hook is no gate for a new device; BtAudio's list is)
             if (n >= 7) send(hooks_.confirm && hooks_.confirm(p) ? OP_USER_CONFIRM_REPLY : OP_USER_CONFIRM_NEG_REPLY, p, 7);
             break;
         case EV_USER_PASSKEY_REQUEST:
@@ -292,6 +293,8 @@ bool BtRadio::configure() {
     const bool audio = users_.load() & AUDIO;
     cmd(OP_SET_POWERED, &off, 1);
     own_address();
+    // not on the chip's placeholder address while the unit's own is still to be set (tried again: want())
+    if (!address_done_.load()) return false;
     if (!cmd(OP_SET_LE, &on, 1)) return false;
     if (audio) {
         if (!cmd(OP_SET_BREDR, &on, 1)) return false;
@@ -364,6 +367,7 @@ bool BtRadio::want(User u, bool on) {
         return true;
     }
     // the driver, the first time (the modules stay: the kernel cannot unload them)
+    if (!have_controller()) address_done_.store(false);   // (the driver loads it anew: the chip's address)
     if (!have_controller() && !link_bt_up()) {
         LOGW("bluetooth", "no controller (link-bt up failed)");
         users_.store(next & ~static_cast<unsigned>(u));
@@ -416,7 +420,10 @@ bool BtRadio::set_pairable(int seconds) {
     // discoverable (general) with the kernel's own timeout, and bondable while it lasts (closed by the caller)
     const uint8_t d[3] = {on, static_cast<uint8_t>(seconds & 0xff), static_cast<uint8_t>((seconds >> 8) & 0xff)};
     const uint8_t off = 0;
-    if (on && !cmd(OP_SET_BONDABLE, &on, 1)) return false;
+    if (on && !cmd(OP_SET_BONDABLE, &on, 1)) {
+        cmd(OP_SET_BONDABLE, &off, 1);   // (unanswered is not untaken)
+        return false;
+    }
     const bool ok = cmd(OP_SET_DISCOVERABLE, d, 3);
     // closing, or the window did not open: bondable off (never left on with nothing to close it); a close that is
     // not answered is tried once more

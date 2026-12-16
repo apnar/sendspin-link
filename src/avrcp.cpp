@@ -61,7 +61,7 @@ std::string Avrcp::handle(const uint8_t* p, size_t n, int* volume, int* step) {
     }
     if (opcode == PASS_THROUGH) {
         // a speaker's keys (category 2): volume up and down, acted on when pressed; the rest not implemented
-        if (olen < 2 || ctype != CONTROL) return echo(REJECTED);
+        if (olen < 2 || ctype != CONTROL || subunit != PANEL) return echo(REJECTED);
         const uint8_t id = op[0] & 0x7f;
         if (id != Key::VOLUME_UP && id != Key::VOLUME_DOWN) return echo(NOT_IMPLEMENTED);
         if (step && !(op[0] & 0x80)) *step = id == Key::VOLUME_UP ? 1 : -1;

@@ -107,7 +107,13 @@ private:
     void stop();                                    // the phone let go, the radio's audio off (control thread)
     void control();                                 // the control thread
     void look_after(int64_t now, int64_t* next_health);   // its work while on: window, keys, saves, health
-    void kick() { ctl_cv_.notify_one(); }
+    void kick() {                                   // (any thread, any lock held: ctl_mu_ is only ever the last)
+        {
+            std::lock_guard<std::mutex> l(ctl_mu_);
+            ctl_gen_++;
+        }
+        ctl_cv_.notify_one();
+    }
     void run();                                     // the sockets' thread
     void feed();                                    // the output's
     bool accept_on(int lfd, int psm);               // false: accept failed for a reason other than "none waiting"
@@ -118,7 +124,8 @@ private:
     void send_on(int fd, const std::string& msg);
     bool allowed(const uint8_t addr[6]);
     void load_paired();
-    void save_paired();                             // mu_ held
+    std::string paired_text() const;                // mu_ held: the list as the file has it
+    void save_paired(const std::string& text);      // (not under mu_: it syncs)
     void send_delay_report();                       // mu_ held
 
     BtRadio& radio_;
@@ -136,6 +143,7 @@ private:
     std::vector<std::string> unpair_pending_;       // keys the kernel took that are not to be kept
     std::vector<std::string> disconnect_pending_;   // links to drop (a window guest after the window)
     std::string peer_;                              // the phone streaming (its address), "" none
+    int64_t peer_since_ms_ = 0;                     // when it connected (not displaced in its first 10 s)
     std::string device_name_;
     int64_t pair_until_ms_ = 0;
     int pair_secs_shown_ = -1;
@@ -170,6 +178,7 @@ private:
     std::mutex ctl_mu_;
     std::condition_variable ctl_cv_;
     bool want_on_ = false, ctl_quit_ = false;
+    uint64_t ctl_gen_ = 0;                          // kicks: none lost while the thread works
     std::string want_name_;
     std::thread ctl_thread_;
 };

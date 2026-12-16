@@ -198,8 +198,8 @@ static void test_avdtp_cycles() {
     const B setconf = {0x40, 0x03, 0x04, 0x0c, 0x01, 0x00, 0x07, 0x06, 0x00, 0x00, 0x21, 0x15, 0x02, 53, 0x08, 0x00};
     B r32 = setconf;
     r32[10] = 0x41;   // 32 kHz joint stereo
-    check(av(r32) == str({0x43, 0x03, 0x07, 0xc3}) && a.state() == AvdtpSink::State::IDLE,
-          "AVDTP: 32 kHz (not offered): INVALID_SAMPLING_FREQUENCY");
+    check(av(r32) == str({0x43, 0x03, 0x07, 0xc4}) && a.state() == AvdtpSink::State::IDLE,
+          "AVDTP: 32 kHz (not offered): NOT_SUPPORTED_SAMPLING_FREQUENCY");
     check(av({0x44, 0x03, 0x02, 0x04}).empty(), "AVDTP: a fragment's start: dropped, no answer");
     check(av({0x48, 0x00}).empty(), "AVDTP: a fragment's continuation: dropped");
     check(av(setconf) == str({0x42, 0x03}) && av({0x50, 0x06, 0x04}) == str({0x52, 0x06}), "AVDTP: configured, open");

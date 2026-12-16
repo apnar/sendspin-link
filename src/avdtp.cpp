@@ -22,6 +22,7 @@ enum : uint8_t {
     BAD_SERV_CATEGORY = 0x17, BAD_PAYLOAD_FORMAT = 0x18, NOT_SUPPORTED_COMMAND = 0x19, INVALID_CAPABILITIES = 0x1a,
     BAD_STATE = 0x31,
     INVALID_CODEC_TYPE = 0xc1, NOT_SUPPORTED_CODEC_TYPE = 0xc2, INVALID_SAMPLING_FREQUENCY = 0xc3,
+    NOT_SUPPORTED_SAMPLING_FREQUENCY = 0xc4,
     INVALID_CHANNEL_MODE = 0xc5, INVALID_SUBBANDS = 0xc7, INVALID_ALLOCATION_METHOD = 0xc9,
     INVALID_MINIMUM_BITPOOL = 0xca, INVALID_MAXIMUM_BITPOOL = 0xcb, INVALID_BLOCK_LENGTH = 0xdd,
 };
@@ -88,7 +89,8 @@ std::string AvdtpSink::set_configuration(const uint8_t* c, size_t n, uint8_t* ba
             if (len != 6) { *bad_category = cat; *err = BAD_PAYLOAD_FORMAT; return "bad"; }
             for (int i = 0; i < 4; i++) sbc[i] = v[2 + i];
             *bad_category = cat;
-            if (!one_bit(sbc[0] & 0xf0) || !(sbc[0] & SBC_CAPS[0] & 0xf0)) { *err = INVALID_SAMPLING_FREQUENCY; return "bad"; }
+            if (!one_bit(sbc[0] & 0xf0)) { *err = INVALID_SAMPLING_FREQUENCY; return "bad"; }
+            if (!(sbc[0] & SBC_CAPS[0] & 0xf0)) { *err = NOT_SUPPORTED_SAMPLING_FREQUENCY; return "bad"; }
             if (!one_bit(sbc[0] & 0x0f)) { *err = INVALID_CHANNEL_MODE; return "bad"; }
             if (!one_bit(sbc[1] & 0xf0)) { *err = INVALID_BLOCK_LENGTH; return "bad"; }
             if (!one_bit(sbc[1] & 0x0c)) { *err = INVALID_SUBBANDS; return "bad"; }

@@ -285,7 +285,7 @@ authenticated). SDP answers anyone, as on every Bluetooth device: at most 4 chan
 after 10 s idle. The list, with each phone's link key and name: `<state>/bluetooth-paired` (0600, at most 16
 phones: the oldest goes); a factory reset removes it, a backup never holds it, and *Forget* removes a phone from
 it and from the kernel. One phone at a time: a paired phone that connects takes the place of one that only sits
-connected, not of one that streams.
+connected (after its first 10 s), not of one that streams.
 
 **Threads.** The radio's bring-up (the driver, the controller's setup, the factory address, the configuration),
 its shutdown, the pairing window's end and the radio's health check run on a control thread of their own: the main

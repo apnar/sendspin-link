@@ -106,7 +106,7 @@ void App::bt_take(bool pause_server) {
         bt_block_stream_.store(true);   // (first: a stream/start after the pause is newer, and clears it)
         if (controller_listener_.can(C::PAUSE)) controller_->send_command({.command = C::PAUSE});
         else if (controller_listener_.can(C::STOP)) controller_->send_command({.command = C::STOP});
-        LOGI("bt-audio", "a phone plays: Music Assistant paused here");
+        LOGI("bt-audio", "a phone plays: Music Assistant paused (this Link's group)");
     }
     const Owner o = owner_.load();
     if (o == Owner::MONITOR) LOGI("monitor", "a phone plays over Bluetooth: the input off this Link's outputs");

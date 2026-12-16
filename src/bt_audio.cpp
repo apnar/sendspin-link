@@ -136,6 +136,7 @@ BtAudio::BtAudio(BtRadio& radio, std::string paired_path, Hooks hooks)
             LOGI("bt-audio", "%zu phones paired: the oldest (%s) forgotten", MAX_PAIRED, old.c_str());
             names_.erase(old);
             keys_.erase(keys_.begin());
+            unpair_pending_.push_back(old);
         }
         keys_.push_back(k);
         if (auto it = heard_.find(a); it != heard_.end()) {
@@ -153,13 +154,19 @@ BtAudio::BtAudio(BtRadio& radio, std::string paired_path, Hooks hooks)
         // (a connection is not yet authenticated: its name is kept aside until the phone gets past the sockets)
         std::lock_guard<std::mutex> l(mu_);
         const std::string s = addr_text(a), c = clean_name(nm);
-        if (!c.empty()) {
+        if (c.empty()) {
+            heard_.erase(s);   // (no name this time: none from before taken for it)
+        } else {
             if (heard_.size() >= HEARD_MAX && !heard_.count(s)) heard_.erase(heard_.begin());
             heard_[s] = c;
         }
         LOGI("bt-audio", "%s connected (%s)", s.c_str(), c.empty() ? "no name" : c.c_str());
     };
-    h.disconnected = [](const uint8_t a[6]) { LOGI("bt-audio", "%s disconnected", addr_text(a).c_str()); };
+    h.disconnected = [this](const uint8_t a[6]) {
+        std::lock_guard<std::mutex> l(mu_);
+        heard_.erase(addr_text(a));   // (a name is the connection's)
+        LOGI("bt-audio", "%s disconnected", addr_text(a).c_str());
+    };
     h.auth_failed = [](const uint8_t a[6], uint8_t status) {
         LOGI("bt-audio", "%s: pairing or authentication failed (0x%02x)", addr_text(a).c_str(), status);
     };
@@ -196,7 +203,9 @@ void BtAudio::set_wanted(bool on, const std::string& name) {
 void BtAudio::control() {
     int64_t retry_ms = 0, next_health = 0;
     std::unique_lock<std::mutex> l(ctl_mu_);
+    uint64_t seen = 0;
     while (!ctl_quit_) {
+        seen = ctl_gen_;
         const bool want = want_on_;
         const std::string nm = want_name_;
         l.unlock();
@@ -212,17 +221,19 @@ void BtAudio::control() {
         }
         if (run_.load()) look_after(sl::mono_ms(), &next_health);
         l.lock();
-        if (!ctl_quit_) ctl_cv_.wait_for(l, std::chrono::milliseconds(500));
+        if (!ctl_quit_) ctl_cv_.wait_for(l, std::chrono::milliseconds(500), [&] { return ctl_quit_ || ctl_gen_ != seen; });
     }
 }
 
 // The control thread, while on: the pairing window's end, what the hooks noted, the radio's health
 void BtAudio::look_after(int64_t now, int64_t* next_health) {
-    bool close_window = false, give_keys = false;
+    bool close_window = false, give_keys = false, save = false;
+    std::string text;
     std::vector<std::string> unpair, drop;
     std::vector<BtRadio::LinkKey> keys;
     {
         std::lock_guard<std::mutex> l(mu_);
+        // (ended by time, by the first phone to pair, or by hand: pair(0))
         if (pair_until_ms_ && pair_until_ms_ <= now) {
             pair_until_ms_ = 0;
             close_window = true;
@@ -234,7 +245,8 @@ void BtAudio::look_after(int64_t now, int64_t* next_health) {
             }
         }
         if (save_pending_) {
-            save_paired();
+            text = paired_text();
+            save = true;
             save_pending_ = false;
         }
         give_keys = radio_keys_pending_;
@@ -243,9 +255,14 @@ void BtAudio::look_after(int64_t now, int64_t* next_health) {
         unpair.swap(unpair_pending_);
         drop.swap(disconnect_pending_);
     }
+    if (save) save_paired(text);
     if (close_window) {
-        radio_.set_pairable(0);
-        LOGI("bt-audio", "pairing closed");
+        if (radio_.set_pairable(0)) {
+            LOGI("bt-audio", "pairing closed");
+        } else {
+            std::lock_guard<std::mutex> l(mu_);   // (the close tried again at the next turn)
+            if (!pair_until_ms_) pair_until_ms_ = 1;
+        }
     }
     if (give_keys) radio_.set_audio(name_, keys);   // (the kernel has them already: for the next configure)
     for (const auto& a : unpair)
@@ -255,7 +272,8 @@ void BtAudio::look_after(int64_t now, int64_t* next_health) {
     // the radio gone or hung: brought up again (every 10 s at most)
     if (now >= *next_health) {
         *next_health = now + 10000;
-        if (!radio_.healthy() || !radio_.powered()) radio_.want(BtRadio::AUDIO, true);
+        // (also when a failed bring-up left the radio to the phone setup alone: LE only, no audio)
+        if (!radio_.healthy() || !radio_.powered() || !(radio_.users() & BtRadio::AUDIO)) radio_.want(BtRadio::AUDIO, true);
     }
 }
 
@@ -277,19 +295,24 @@ void BtAudio::load_paired() {
         k.key_type = static_cast<uint8_t>(kt);
         k.pin_len = static_cast<uint8_t>(pin);
         keys_.push_back(k);
-        names_[addr] = clean_name(sl::trim(name));
+        names_[addr_text(k.addr)] = clean_name(sl::trim(name));   // (the spelling everything else uses)
     }
 }
 
-void BtAudio::save_paired() {
+std::string BtAudio::paired_text() const {
     std::string out;
     for (const auto& k : keys_) {
         const std::string a = addr_text(k.addr);
         char b[96];
         std::snprintf(b, sizeof b, "%s %u %s %u ", a.c_str(), k.key_type, hex(k.val, 16).c_str(), k.pin_len);
-        out += b + names_[a] + "\n";
+        auto it = names_.find(a);
+        out += b + (it != names_.end() ? it->second : std::string()) + "\n";
     }
-    if (!sl::fs::write_atomic(path_, out, 0600)) LOGW("bt-audio", "the paired phones were not saved");
+    return out;
+}
+
+void BtAudio::save_paired(const std::string& text) {
+    if (!sl::fs::write_atomic(path_, text, 0600)) LOGW("bt-audio", "the paired phones were not saved");
 }
 
 bool BtAudio::start(const std::string& name) {
@@ -300,6 +323,7 @@ bool BtAudio::start(const std::string& name) {
         std::lock_guard<std::mutex> l(mu_);
         keys = keys_;
         radio_keys_pending_ = false;
+        pair_until_ms_ = 0;   // (a window from before a stop is not one now)
     }
     radio_.set_audio(name_, keys);
     if (!radio_.want(BtRadio::AUDIO, true)) return false;
@@ -321,7 +345,7 @@ bool BtAudio::start(const std::string& name) {
     run_.store(true);
     io_thread_ = std::thread([this] { run(); });
     feed_thread_ = std::thread([this] { feed(); });
-    LOGI("bt-audio", "on as \"%s\", %zu phone%s paired", name_.c_str(), keys_.size(), keys_.size() == 1 ? "" : "s");
+    LOGI("bt-audio", "on as \"%s\", %zu phone%s paired", name_.c_str(), keys.size(), keys.size() == 1 ? "" : "s");
     return true;
 }
 
@@ -354,10 +378,25 @@ bool BtAudio::allowed(const uint8_t addr[6]) {
 
 bool BtAudio::pair(int seconds) {
     if (!run_.load()) return false;
-    if (!radio_.set_pairable(seconds)) return false;
-    std::lock_guard<std::mutex> l(mu_);
-    pair_until_ms_ = seconds > 0 ? sl::mono_ms() + seconds * 1000LL : 0;
-    LOGI("bt-audio", seconds > 0 ? "pairing open for %d s" : "pairing closed", seconds);
+    if (seconds <= 0) {
+        // closed by the control thread, as at the window's end (the radio, and a guest of the window let go)
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (pair_until_ms_) pair_until_ms_ = 1;
+        }
+        kick();
+        return true;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);   // (open before the radio is: the control thread cannot close it between)
+        pair_until_ms_ = sl::mono_ms() + seconds * 1000LL;
+    }
+    if (!radio_.set_pairable(seconds)) {
+        std::lock_guard<std::mutex> l(mu_);
+        pair_until_ms_ = 0;
+        return false;
+    }
+    LOGI("bt-audio", "pairing open for %d s", seconds);
     return true;
 }
 
@@ -372,8 +411,7 @@ bool BtAudio::forget(const std::string& addr) {
                     keys_.end());
         if (keys_.size() == before) return false;
         names_.erase(addr_text(a));
-        save_paired();
-        radio_keys_pending_ = true;
+        save_pending_ = radio_keys_pending_ = true;
     }
     kick();
     if (run_.load()) radio_.unpair(a);                 // the kernel's key gone, and the link if up
@@ -537,7 +575,8 @@ bool BtAudio::accept_on(int lfd, int psm) {
             return true;
         }
         if (!peer_.empty() && peer_ != a) {
-            if (started_.load()) {
+            // (a phone that just connected keeps its place a moment: two idle phones do not take turns)
+            if (started_.load() || sl::mono_ms() - peer_since_ms_ < 10000) {
                 LOGI("bt-audio", "%s turned away (another phone streams)", a.c_str());
                 ::close(fd);
                 return true;
@@ -561,6 +600,7 @@ bool BtAudio::accept_on(int lfd, int psm) {
             // the first channel is the signalling; one more once the stream is open is its media
             if (sig_fd_.load() < 0) {
                 sig_fd_.store(fd);
+                if (peer_ != a) peer_since_ms_ = sl::mono_ms();
                 peer_ = a;
                 avdtp_.reset();
             } else if (avdtp_.state() == AvdtpSink::State::OPEN && media_fd_.load() < 0) {
@@ -585,6 +625,7 @@ bool BtAudio::accept_on(int lfd, int psm) {
             avctp_fd_.store(fd);
             avrcp_.reset();
             if (link_pct_ >= 0) avrcp_.set_volume(static_cast<uint8_t>(std::lround(link_pct_ * 127 / 100.0)));
+            if (peer_ != a) peer_since_ms_ = sl::mono_ms();
             peer_ = a;
         }
     }
@@ -648,6 +689,9 @@ void BtAudio::on_packet(Conn& c, const uint8_t* p, size_t n) {
             const int base = link_pct_ >= 0 ? link_pct_ : 50;
             link_pct_ = std::clamp(base + 5 * step, 0, 100);
             hooks_.volume(link_pct_);
+            // (and the phone's volume notification, if it registered: the Link's volume moved)
+            last_pct_ = -1;
+            send_on(c.fd, avrcp_.volume_changed(static_cast<uint8_t>(std::lround(link_pct_ * 127 / 100.0))));
         }
         if (vol >= 0) {
             const int pct = static_cast<int>(std::lround(vol * 100 / 127.0));
@@ -709,6 +753,7 @@ void BtAudio::media(const uint8_t* p, size_t n) {
         const size_t used = r > 0 ? static_cast<size_t>(r) : f.length;
         frames += used;
         len -= used;
+        if (r > 0 && f.rate != avdtp_.rate()) continue;   // (frames at a rate other than the one configured: dropped)
         if (f.rate != fifo_rate_) {
             // a new rate: the buffer starts over at it (1 s of room)
             fifo_rate_ = f.rate;
@@ -753,7 +798,9 @@ void BtAudio::feed() {
         size_t fill;
         {
             std::unique_lock<std::mutex> l(fifo_mu_);
-            if (wait) fifo_cv_.wait_for(l, std::chrono::milliseconds(20), [&] { return fifo_seq_ != seen || !run_.load(); });
+            // (nothing buffered and the output not ours: no reason to look before the next packet)
+            const auto most = std::chrono::milliseconds(fifo_fill_ == 0 && gen_out == 0 ? 500 : 20);
+            if (wait) fifo_cv_.wait_for(l, most, [&] { return fifo_seq_ != seen || !run_.load(); });
             seen = fifo_seq_;
             fifo_rate = fifo_rate_;
             fgen = fifo_gen_;

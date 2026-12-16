@@ -1,5 +1,5 @@
 // sendspin-link: AVDTP, the stream setup of Bluetooth audio (A2DP), as a sink with one stream endpoint: SBC
-// (sbc_decoder.h) at 16 to 48 kHz, any channel mode, and delay reporting (the phone delays its video by what the Link
+// (sbc_decoder.h) at 44.1 or 48 kHz, any channel mode, and delay reporting (the phone delays its video by what the Link
 // holds back).  The phone drives it on L2CAP PSM 25: it discovers the endpoint, reads its capabilities, sets a
 // configuration, opens the stream (a second L2CAP channel on the same PSM: the media), starts and suspends it.
 //
