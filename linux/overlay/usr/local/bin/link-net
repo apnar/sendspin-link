@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck disable=SC2086  # every unquoted expansion here is a path of this script's own ($R and the fixed names
 #                              under it: no spaces), a number or an interface name
-# link-net: the Echo Link's network, from /data/sendspin-linux/network.conf (on userdata, so a new rootfs keeps it)
+# link-net: the Echo Link's network, from /data/sendspin-link/config/network.conf (on userdata, so a new rootfs keeps it)
 #
 #   link-net up              the interface, its address, the host name and the time servers as the file says
 #   link-net watch           (link-boot, in the background) "automatic": Ethernet while its cable has link, else
@@ -41,9 +41,9 @@
 #   WIFI_COUNTRY=US                                           regulatory country (ISO 3166 alpha-2); default US
 #
 # Wi-Fi is the MT7668 on SDIO with MediaTek's gen4 driver as lidar-mainline and pinna ported it (kernel/, built with
-# the kernel and carried in the boot image, whose initramfs copies it to /data/sendspin-linux/mainline/wifi).  Its
+# the kernel and carried in the boot image, whose initramfs copies it to /data/sendspin-link/system/modules).  Its
 # firmware is Amazon's (not ours to distribute): copied once from Fire OS's system partition, which the Link still
-# has, to /data/sendspin-linux/wifi/firmware.  Loaded only when Wi-Fi is wanted (or scanned for), never unloaded.
+# has, to /data/sendspin-link/system/wifi/firmware.  Loaded only when Wi-Fi is wanted (or scanned for), never unloaded.
 # Alpine's wpa_supplicant joins with it: WPA2-PSK and WPA3 (SAE, with PMF); with the passphrase known a network is
 # offered both ways and wpa_supplicant takes the strongest the access point allows.
 export PATH=${LINK_NET_PATH:+$LINK_NET_PATH:}/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -57,8 +57,8 @@ if [ -n "$R" ]; then
         case "$(command -v $t)" in "$LINK_NET_PATH"/*) ;; *) echo "link-net: a test root, but $t is not a stub" >&2; exit 3 ;; esac
     done
 fi
-C=$R/data/sendspin-linux/network.conf
-W=$R/data/sendspin-linux/wifi
+C=$R/data/sendspin-link/config/network.conf
+W=$R/data/sendspin-link/system/wifi
 PENDING=$R/run/link-net.pending      # the uptime second the trial ends at, while one runs (the daemon shows it)
 CONFIRMED=$R/run/link-net.confirm    # "link-net confirm" renames PENDING to this; the trial's end time inside
 REVERTING=$R/run/link-net.reverting  # the trial renames PENDING to this when it goes back (confirm can no longer win)
@@ -151,7 +151,7 @@ wifi_load() {
     wifi_files || return 1
     mkdir -p $R/lib/firmware
     for f in "$W"/firmware/*; do ln -sf "$f" $R/lib/firmware/; done
-    M=$R/data/sendspin-linux/mainline/wifi/wlan_mt76x8_sdio.ko
+    M=$R/data/sendspin-link/system/modules/wlan_mt76x8_sdio.ko
     [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
     # the driver cannot change its address once up, and would use a placeholder shared by every unit: the unit's
     # own (IDME mac_addr, the one Fire OS uses) goes in through wifi.cfg
@@ -345,7 +345,7 @@ ipv6_set() {
 # driver's rings reset) and set up again.  Still silent 5 min later: a reboot, at most one in 6 h; otherwise
 # the interface restarted again every 10 min.  Not during a trial, without a carrier (the watcher's own business), or
 # in the first 2 min after boot.
-EVIDENCE=$R/data/local/sendspin-link
+EVIDENCE=$R/data/sendspin-link
 NETCHECK=$R/run/link-net.netcheck    # "<failed checks in a row> <received-packet count at the last check>"
 netcheck() {
     ifc=$1

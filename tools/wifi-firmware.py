@@ -11,8 +11,8 @@ operation's data, the partition's result) and copies the Wi-Fi files out of it w
 
 then on the Link (SSH, or the USB gadget's 10.217.46.2):
 
-    mkdir -p /data/sendspin-linux/wifi/firmware
-    scp -O OUTDIR/* root@<link>:/data/sendspin-linux/wifi/firmware/
+    mkdir -p /data/sendspin-link/system/wifi/firmware
+    scp -O OUTDIR/* root@<link>:/data/sendspin-link/system/wifi/firmware/
 
 Needs Python 3.8+ and debugfs; nothing else (no protobuf module: the few fields used are read by hand).  The
 system image is written to a temporary file (about 1 GiB, sparse) and deleted.  Only full OTAs: an incremental one
@@ -199,7 +199,7 @@ def main():
             f.write(f"ota {os.path.basename(ota)}\n")
     for n in pick:
         print(f"  {n}  {os.path.getsize(os.path.join(outdir, n))} bytes")
-    print("Copy them to the Link's /data/sendspin-linux/wifi/firmware/ (see this script's head).")
+    print("Copy them to the Link's /data/sendspin-link/system/wifi/firmware/ (see this script's head).")
 
 
 if __name__ == "__main__":

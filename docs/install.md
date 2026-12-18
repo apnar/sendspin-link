@@ -59,7 +59,7 @@ Wi-Fi firmware from one: below).
 
 ## 4. First boot and the Linux root
 
-The Linux root goes on userdata, into the folder of the slot that boots (`/data/sendspin-linux/root-a` as a
+The Linux root goes on userdata, into the folder of the slot that boots (`/data/sendspin-link/system/root-a` as a
 rule). Without one, the boot image's initramfs stays put
 after mounting userdata, with a root shell on the USB gadget's serial port (`/dev/ttyACM*` on the computer) and the
 USB network at 10.217.46.2.
@@ -73,18 +73,18 @@ USB network at 10.217.46.2.
 3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
    ```sh
    S=$(link-slot current)                    # the slot that booted: a, as a rule
-   mkdir -p /data/sendspin-linux/root-$S
-   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root-$S
+   mkdir -p /data/sendspin-link/system/root-$S
+   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-link/system/root-$S
    sync
    ```
 4. For SSH from the first boot, your public key into the Link's own key file (the only place SSH keys live; the
    settings page's *System: SSH keys* edits the same file, so this can also wait until the page is up):
    ```sh
-   mkdir -p /data/sendspin-linux/ssh && chmod 700 /data/sendspin-linux/ssh
-   wget -O /data/sendspin-linux/ssh/authorized_keys http://10.217.46.1:8000/id_ed25519.pub   # (copied next to rootfs.tar)
-   chmod 600 /data/sendspin-linux/ssh/authorized_keys
+   mkdir -p /data/sendspin-link/config/ssh && chmod 700 /data/sendspin-link/config/ssh
+   wget -O /data/sendspin-link/config/ssh/authorized_keys http://10.217.46.1:8000/id_ed25519.pub   # (copied next to rootfs.tar)
+   chmod 600 /data/sendspin-link/config/ssh/authorized_keys
    ```
-   Optionally also `/data/sendspin-linux/network.conf` for a static address from the first boot; everything else
+   Optionally also `/data/sendspin-link/config/network.conf` for a static address from the first boot; everything else
    can be set on the settings page afterwards ([settings.md](settings.md)).
 5. `cat /sys/class/net/eth0/address` shows the MAC the Link will have on Ethernet (its last three bytes name it:
    below), then `reboot -f` on the console.
@@ -97,7 +97,7 @@ The action button pulses blue while the kernel starts; the knob's ring shows "re
 Assistant connects (all the lights: the README's *The lights*). Then:
 
 ```sh
-ssh root@echo-link-xxxxxx.local 'tail /data/local/sendspin-link/log'
+ssh root@echo-link-xxxxxx.local 'tail /data/sendspin-link/log'
 ```
 
 (`xxxxxx`: the last six hex digits of the Link's Wi-Fi MAC, which its Ethernet MAC is made from
@@ -129,8 +129,8 @@ project was built against is Fire OS 6.5.6.4 (`NS6564`, build 10705249156), on A
 curl -fLO https://d1s31zyz7dcc2d.cloudfront.net/2024/8/24/0b1471f8-0398-4f58-8ccc-599eccf00594/update-kindle-sapphire-NS6564_user_5411_0010705249156.bin
 md5sum update-kindle-sapphire-NS6564_user_5411_0010705249156.bin    # a1c2ae55fb83fd72c34b9eb3f7fe8f26 (341 MB)
 python3 tools/wifi-firmware.py update-kindle-sapphire-NS6564_user_5411_0010705249156.bin wifi-fw/   # needs debugfs
-ssh root@<link> mkdir -p /data/sendspin-linux/wifi/firmware
-scp -O wifi-fw/*7668* wifi-fw/*76x8* wifi-fw/wifi.cfg root@<link>:/data/sendspin-linux/wifi/firmware/
+ssh root@<link> mkdir -p /data/sendspin-link/system/wifi/firmware
+scp -O wifi-fw/*7668* wifi-fw/*76x8* wifi-fw/wifi.cfg root@<link>:/data/sendspin-link/system/wifi/firmware/
 ```
 
 `tools/wifi-firmware.py` rebuilds the system partition from the update's payload, checks it against the hashes the
@@ -162,4 +162,4 @@ one by itself if it does not come up.
 ## Undo
 
 Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes (it writes both slots); then
-remove `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe in TWRP does it).
+remove `/data/sendspin-link/system` and `/data/sendspin-link` (a data wipe in TWRP does it).

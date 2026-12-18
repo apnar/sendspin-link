@@ -162,7 +162,7 @@ Details in [kernel.md](kernel.md). What cost time:
   its own, refuses Music Assistant's unpaired connection, and Music Assistant then does not dial it again (it keeps
   the refusal until its Sendspin provider reloads), so Home Assistant's token is never asked for. Found re-adopting
   a Link. Way out: drop the Link's pairing (a factory reset, or the `rec_*` entries of
-  `/data/local/sendspin-link/sendspin.state` with the player stopped) and reload Music Assistant's Sendspin
+  `/data/sendspin-link/config/sendspin.state` with the player stopped) and reload Music Assistant's Sendspin
   provider; it then pairs again through Home Assistant. Noted in [upstream.md](upstream.md).
 
 ## Tools used

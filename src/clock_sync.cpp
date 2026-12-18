@@ -13,7 +13,7 @@
 
 namespace {
 constexpr const char* TIME_HA_FLAG = "/run/time-ha";                       // link-net starts no ntpd while it exists
-constexpr const char* TZ_SAVED = "/data/sendspin-linux/localtime";        // the zone file, kept on userdata (link-boot copies it)
+constexpr const char* TZ_SAVED = "/data/sendspin-link/config/localtime";        // the zone file, kept on userdata (link-boot copies it)
 constexpr int64_t HA_GONE_MS = 10 * 60 * 1000;
 }  // namespace
 

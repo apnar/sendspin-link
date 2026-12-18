@@ -1,7 +1,7 @@
 #!/bin/sh
 # A Link's Home Assistant entities and page shapes against tests/snapshots (update: rewrite them).
 #   tests/link-snapshots.sh ADDRESS KEYFILE [update]     KEYFILE: a copy of the Link's
-#   /data/local/sendspin-link/esphome-key (when Home Assistant has set one; "" otherwise); needs aioesphomeapi
+#   /data/sendspin-link/config/esphome-key (when Home Assistant has set one; "" otherwise); needs aioesphomeapi
 set -eu
 cd "$(dirname "$0")/.."
 PY=${PY:-python3}

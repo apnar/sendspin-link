@@ -16,7 +16,7 @@ while true; do
     [ $((now - started)) -lt 60 ] && continue
     beat=$(cat $F 2>/dev/null || echo 0)
     if [ $((now - beat)) -gt 60 ]; then
-        echo "link-alive: sendspin-link $pid silent for $((now - beat)) s: restarted" | tee /dev/kmsg >> /data/local/sendspin-link/log
+        echo "link-alive: sendspin-link $pid silent for $((now - beat)) s: restarted" | tee /dev/kmsg >> /data/sendspin-link/log
         kill -9 "$pid"
     fi
 done

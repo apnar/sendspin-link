@@ -1,5 +1,5 @@
 // sendspin-link: the SSH keys that may log in as root (dropbear's authorized_keys), for the settings page.  The file
-// lives on userdata beside the rest of the unit's own state (/data/sendspin-linux/ssh/authorized_keys; link-boot
+// lives on userdata beside the rest of the unit's own state (/data/sendspin-link/config/ssh/authorized_keys; link-boot
 // points the root at it), so both slots share it and an update leaves it alone.
 //
 // Only plain public keys go in from the page: a known type, its base64 (whose first field must name that type), and

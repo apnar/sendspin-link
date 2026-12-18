@@ -48,7 +48,7 @@ uint8_t volume_load(const std::string& path, uint8_t dflt) {
 void App::quit() { g_quit.store(true); }
 
 App::App(Options o)
-    : opt_(std::move(o)), settings_path_(opt_.state + "/settings.conf"), vol_path_(opt_.state + "/volume"),
+    : opt_(std::move(o)), settings_path_(opt_.state + "/config/settings.conf"), vol_path_(opt_.state + "/config/volume"),
       net_(ON_LINK, opt_.netconf, opt_.mdns_host, opt_.web_port), hw_(opt_.verbose) {}
 
 App::~App() {
@@ -195,7 +195,7 @@ void App::make_player() {
 
 bool App::start_client() {
     client_->set_network_provider(&net_provider_);
-    persist_ = std::make_unique<sendspin::FilePersistenceProvider>(opt_.state + "/sendspin.state");
+    persist_ = std::make_unique<sendspin::FilePersistenceProvider>(opt_.state + "/config/sendspin.state");
     client_->set_persistence_provider(persist_.get());
     if (!client_->start()) {
         LOGW("main", "client start failed");
@@ -203,11 +203,11 @@ bool App::start_client() {
     }
     client_id_ = std::string(client_->client_id());
     LOGI("main", "client id %s", client_id_.c_str());
-    // The pairing token (client id + Pairing PSK) is a secret: a 0600 file in the state folder, never the log.  Music
+    // The pairing token (client id + Pairing PSK) is a secret: a 0600 file in the configuration, never the log.  Music
     // Assistant pairs with it (tools/ma-pair.py reads it on stdin)
     if (auto tok = client_->client_pairing_token()) {
         pairing_token_.assign(tok->data(), tok->size());
-        std::string path = opt_.state + "/pairing-token";
+        std::string path = opt_.state + "/config/pairing-token";
         int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         if (fd >= 0) {
             (void)!::write(fd, tok->data(), tok->size());
@@ -221,6 +221,7 @@ bool App::start_client() {
 
 int App::run() {
     mkdir(opt_.state.c_str(), 0700);
+    mkdir((opt_.state + "/config").c_str(), 0700);   // the unit's own configuration (settings, identity, pairing)
     load_settings();
     // Warnings only by default: at INFO the library logs the Pairing PSK it provisions on first boot
     SendspinClient::set_log_level(opt_.verbose >= 2 ? LogLevel::DEBUG : opt_.verbose ? LogLevel::INFO : LogLevel::WARN);

@@ -64,8 +64,8 @@ shell and no SSH (dropbear comes with the root): fastboot and TWRP bring it back
 The kernel carries an initramfs of its own ([`kernel/initramfs/init`](../kernel/initramfs/init), built in with
 `CONFIG_INITRAMFS_SOURCE`: lk boots `boot_a`/`boot_b` without handing over a ramdisk; [boot-chain.md](boot-chain.md))
 with busybox, e2fsck and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module to
-`/data/sendspin-linux/mainline/` when it differs (so it always matches the kernel that booted), and
-switches to the running slot's Alpine root, `/data/sendspin-linux/root-a` or `root-b` ([linux.md](linux.md)).
+`/data/sendspin-link/system/modules/` when it differs (so it always matches the kernel that booted), and
+switches to the running slot's Alpine root, `/data/sendspin-link/system/root-a` or `root-b` ([linux.md](linux.md)).
 
 Development: [`kernel/dev/`](../kernel/dev/README.md) has the tools used while porting: `kexec-into.sh` starts a
 freshly built kernel on a running Link through kexec, `watch-mainline.sh` captures the USB gadget's console on the

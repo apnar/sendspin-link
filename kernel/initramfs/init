@@ -1,13 +1,13 @@
 #!/bin/busybox sh
 # shellcheck shell=sh
 # Echo Link: the boot image's initramfs.  Brings up what a blind boot needs to be seen, checks and mounts userdata,
-# then hands over to the Alpine root of the running slot (/data/sendspin-linux/root-a or root-b).
+# then hands over to the Alpine root of the running slot (/data/sendspin-link/system/root-a or root-b).
 #   - the USB gadget (CDC ACM + ECM, built into the kernel) on the internal micro-USB: a root shell on ttyGS0 and
 #     10.217.46.2/30 on usb0 for the computer at the other end (SSH there too once the Alpine root's dropbear runs)
 #   - eth0 with a MAC of the unit's own: its Wi-Fi MAC, locally administered (below: lk's is the same on every Link
 #     seen)
-#   - its log into /data/sendspin-linux/init.log once userdata is mounted (TWRP reads it when nothing else answers)
-# Holding /data/sendspin-linux/mainline-stay (or "link.stay" on the command line) keeps it here, with the shells.
+#   - its log into /data/sendspin-link/system/init.log once userdata is mounted (TWRP reads it when nothing else answers)
+# Holding /data/sendspin-link/system/stay (or "link.stay" on the command line) keeps it here, with the shells.
 # The shell on ttyGS0 is a bring-up aid: an image made with DEBUG=0 (kernel/mkfull.sh: no /etc/sl-debug) has none.
 /bin/busybox --install -s /bin
 export PATH=/bin
@@ -94,7 +94,7 @@ unfeed() { [ -z "$WD" ] || { kill "$WD" 2>/dev/null; wait "$WD" 2>/dev/null; WD=
 # Staying here: fed on a good slot; on trial too when userdata holds no root for either slot (a first install: there
 # is nothing to go back to, and resets would cut the root's download)
 stay() {
-    if [ $TRIAL = 1 ] && mountpoint -q /data && [ ! -d /data/sendspin-linux/root-a ] && [ ! -d /data/sendspin-linux/root-b ]; then
+    if [ $TRIAL = 1 ] && mountpoint -q /data && [ ! -d /data/sendspin-link/system/root-a ] && [ ! -d /data/sendspin-link/system/root-b ]; then
         feed
     fi
     [ -z "$WD" ] || wait "$WD"
@@ -104,8 +104,8 @@ stay() {
 save_log() {
     mountpoint -q /data || return
     { cat $LOG; echo "== cmdline"; cat /proc/cmdline; echo "== ip"; ip addr; echo "== dmesg"; dmesg; } \
-        > /data/sendspin-linux/init.log.new 2>&1 &&
-        mv /data/sendspin-linux/init.log.new /data/sendspin-linux/init.log && sync
+        > /data/sendspin-link/system/init.log.new 2>&1 &&
+        mv /data/sendspin-link/system/init.log.new /data/sendspin-link/system/init.log && sync
 }
 # again later, with the network's outcome in it
 save_later() { ( sleep 15; save_log; sleep 45; save_log ) & }
@@ -138,22 +138,24 @@ if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
     stay
 fi
 log "userdata mounted"
-mkdir -p /data/sendspin-linux
-
-LX=/data/sendspin-linux
+# Ours on userdata: /data/sendspin-link, the unit's own configuration in config/, the software (the slots' roots, the
+# update folder, the Wi-Fi firmware and module, the boot logs) in system/
+mkdir -p /data/sendspin-link/system /data/sendspin-link/config
+LX=/data/sendspin-link/system
+CF=/data/sendspin-link/config
 RT=$LX/root-$SLOT     # this slot's root
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
 # loads, is refreshed when it differs, so it always matches the kernel that booted
 for m in /lib/modules/*.ko; do
     [ -f "$m" ] || continue
-    d=$LX/mainline/wifi/${m##*/}
+    d=$LX/modules/${m##*/}
     [ -f "$d" ] && [ "$(md5sum < "$m")" = "$(md5sum < "$d")" ] && continue
     mkdir -p "${d%/*}" && cp "$m" "$d.new" && chmod 755 "$d.new" && mv "$d.new" "$d" && log "${m##*/} refreshed"
 done
-if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x "$RT"/bin/busybox ]; then
-    log "staying in the initramfs (link.stay, $LX/mainline-stay, or no root)"
+if grep -q link.stay /proc/cmdline || [ -e $LX/stay ] || [ ! -x "$RT"/bin/busybox ]; then
+    log "staying in the initramfs (link.stay, $LX/stay, or no root)"
     # the network settings' static address if there is one (only the plain KEY=value lines), else DHCP
-    conf() { sed -n "s/^$1=//p" $LX/network.conf 2>/dev/null | tr -d '"'"'"; }
+    conf() { sed -n "s/^$1=//p" $CF/network.conf 2>/dev/null | tr -d '"'"'"; }
     ADDRESS=$(conf ADDRESS); GATEWAY=$(conf GATEWAY)
     if [ -n "$ADDRESS" ]; then
         ip addr add "$ADDRESS" dev eth0 && { [ -z "$GATEWAY" ] || ip route add default via "$GATEWAY"; } && log "eth0 $ADDRESS"
@@ -162,16 +164,16 @@ if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x "$RT"/b
         udhcpc -i eth0 -b -S 2>/dev/null &
     fi
     # SSH as on the Alpine side: its dropbear in a chroot, keys only, with the unit's own keys from userdata
-    # ($LX/ssh, as link-boot; the root's authorized_keys links there).  (The USB link also has the ttyGS0 shell)
+    # ($CF/ssh, as link-boot; the root's authorized_keys links there).  (The USB link also has the ttyGS0 shell)
     if [ -x "$RT"/usr/sbin/dropbear ]; then
-        mkdir -p "$LX"/ssh && chmod 700 "$LX"/ssh
+        mkdir -p "$CF"/ssh && chmod 700 "$CF"/ssh
         HK=""
         # shellcheck disable=SC2086
         mount --bind /dev "$RT"/dev && mount --bind /dev/pts "$RT"/dev/pts && mount -t proc proc "$RT"/proc &&
             mount --bind /data "$RT"/data && {
-            ls "$LX"/ssh/dropbear_*_host_key > /dev/null 2>&1 ||
-                chroot "$RT" /usr/bin/dropbearkey -t ed25519 -f "$LX"/ssh/dropbear_ed25519_host_key > /dev/null 2>&1
-            for k in "$LX"/ssh/dropbear_*_host_key; do [ -s "$k" ] && HK="$HK -r $k"; done
+            ls "$CF"/ssh/dropbear_*_host_key > /dev/null 2>&1 ||
+                chroot "$RT" /usr/bin/dropbearkey -t ed25519 -f "$CF"/ssh/dropbear_ed25519_host_key > /dev/null 2>&1
+            for k in "$CF"/ssh/dropbear_*_host_key; do [ -s "$k" ] && HK="$HK -r $k"; done
             chroot "$RT" /usr/sbin/dropbear $HK -s -p 22 && log "dropbear (keys only) from the Alpine root"; }
     fi
     save_log; save_later

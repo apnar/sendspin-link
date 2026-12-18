@@ -43,8 +43,8 @@ kernel takes 16.4 MiB in memory with it, well within lk's 28 MiB.
 
 The initramfs brings up the USB gadget (a root shell on its serial port in a debug image, and 10.217.46.2/30 on
 its network), Ethernet, checks and mounts userdata, and switches to the running slot's Alpine root,
-`/data/sendspin-linux/root-a` or `root-b` ([linux.md](linux.md)). Its log goes to `/data/sendspin-linux/init.log`,
-and the Alpine root's 30-second health check to `/data/sendspin-linux/boot-diag.txt`: both readable from TWRP when
+`/data/sendspin-link/system/root-a` or `root-b` ([linux.md](linux.md)). Its log goes to `/data/sendspin-link/system/init.log`,
+and the Alpine root's 30-second health check to `/data/sendspin-link/system/boot-diag.txt`: both readable from TWRP when
 nothing else answers (both hold the kernel command line, with the unit's serial number: keep them out of public
 reports). When userdata does not mount there is no log on it: the kernel log then reaches only the USB serial shell
 of a debug image.
@@ -52,7 +52,7 @@ of a debug image.
 ## Two slots, and updates through them
 
 The Link is an A/B device: two boot partitions (`boot_a`, `boot_b`) and, for each, a root of our own on userdata
-(`/data/sendspin-linux/root-a`, `root-b`).
+(`/data/sendspin-link/system/root-a`, `root-b`).
 Which slot boots is kept in the misc partition's boot control block (at 0x360: the magic `\0ABB`, then one byte a
 slot: priority, tries left, "successful"). lk boots the slot with the higher priority; for a slot not marked
 successful it takes a try at each boot, and when that try would leave none it boots the other slot instead (the
@@ -63,7 +63,7 @@ An update never writes the running slot ([settings.md](settings.md#updates), `li
 
 1. a release's system bundle (the boot image and a root with the player) goes into the other slot: its image into the
    other boot partition, read back, its root into the other root folder. Nothing of the unit's own is in a root:
-   settings, identity, network settings and SSH keys (`/data/sendspin-linux/ssh`) are on userdata and shared by
+   settings, identity, network settings and SSH keys (`/data/sendspin-link/config/ssh`) are on userdata and shared by
    both slots. An uploaded player instead makes the other slot a copy of the running one with
    that player in it;
 2. that slot gets priority 15, 4 tries (3 starts) and not successful (the running slot keeps 14, still bootable), and
@@ -105,8 +105,8 @@ through the bootloader, which boots the active slot's image: on Ethernet the Lin
   at power-up, above), then `fastboot flash boot_a` (and `boot_b`) with a working image. The bootloader comes before
   `boot_a`, so this always works.
 - What happened on a boot that did not reach the network: `fastboot reboot recovery`, then from TWRP
-  `adb shell cat /data/sendspin-linux/init.log` (and `boot-diag.txt`).
+  `adb shell cat /data/sendspin-link/system/init.log` (and `boot-diag.txt`).
 - Back to Fire OS: the stock update through TWRP, as the unlock's thread describes; then remove
-  `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe does it). A stock update writes both slots and
+  `/data/sendspin-link/system` and `/data/sendspin-link` (a data wipe does it). A stock update writes both slots and
   marks them as Fire OS wants.
 - Keep a backup of the unit's own partitions (the thread's tools can read them) before changing anything.

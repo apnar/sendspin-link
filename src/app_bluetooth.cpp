@@ -27,7 +27,7 @@ void App::start_bluetooth() {
     h.volume = [this](int pct) { bt_volume_req_.store(pct); };   // (the main loop applies it: bt_tick)
     // the output's DMA (4 periods of 10 ms) and the DAC's own
     h.output_latency_ms = 40 + static_cast<int64_t>(opt_.latency_ms);
-    bt_ = std::make_unique<BtAudio>(*radio_, opt_.state + "/bluetooth-paired", h);
+    bt_ = std::make_unique<BtAudio>(*radio_, opt_.state + "/config/bluetooth-paired", h);
     radio_->off_if_left_on();
 }
 

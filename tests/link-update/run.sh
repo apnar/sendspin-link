@@ -47,7 +47,7 @@ head -c 1048576 /dev/zero > "$P/boot_b"; dd if="$W/fireos.img" of="$P/boot_b" co
 
 # / and slot a's root (the unit's own SSH files in it)
 R=$W/root
-LX=$R/data/sendspin-linux
+LX=$R/data/sendspin-link/system
 U=$LX/update
 mkroot() {   # mkroot DIR PLAYER LEVEL
     mkdir -p "$1/usr/local/bin" "$1/etc/sendspin-link" "$1/etc/dropbear" "$1/root/.ssh" "$1/tmp"

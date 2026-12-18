@@ -24,7 +24,7 @@ point*): join it from any phone or laptop and the setup page opens by itself.
 
 "Set up" includes a Link that has once been on a network, with or without Home Assistant: a Link used only with
 Music Assistant is somebody's too, and a neighbour's phone must not move it onto their Wi-Fi after an outage. The
-mark is kept in the daemon's state folder (`been-online`); the 10-second hold, which clears the page's password,
+mark is kept in the unit's configuration folder (`config/been-online`); the 10-second hold, which clears the page's password,
 leaves it. So in practice only a Link that came up without a cable, with no network ever, is open to any phone.
 
 "No network" means no IPv4 address on Ethernet or Wi-Fi with a link up. The setting **Network › Setup without a network ›
@@ -178,7 +178,7 @@ Tests use two files on the Link, which only root can make: `/run/sendspin-link.i
 offline to the setup alone, and `/run/sendspin-link.improv-press` stands for a press of the button;
 `/run/sendspin-link.improv-times` (read at the daemon's start) shortens the times: `"<oobe> <lost> <auth>
 <provisioned> <online> <wait> <identify> [<link> <held>]"` seconds, by default `20 600 60 60 60 120 60 600 300`.
-To try the open setup on a Link that has been on a network, also remove `been-online` from the state folder.
+To try the open setup on a Link that has been on a network, also remove `/data/sendspin-link/config/been-online`.
 
 `tests/improv_test.cpp` runs the rules with a stand-in radio (built with the fuzzers: `build-fuzz/tests/improv_test`,
 about 25 s): the open and button-gated setups, the press, the time limits, a failed switch, and the GATT

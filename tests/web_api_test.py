@@ -199,7 +199,7 @@ def main(state):
     # button, as the rollback above)
     blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
     A = {**X, **auth("s3cret-pw")}
-    keys = os.path.join(state, "authorized_keys")
+    keys = os.path.join(state, "config", "ssh", "authorized_keys")
     s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s owner@pc\n" % blob), A)
     r = json.loads(t)
     check(s == 200 and r.get("job") and wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5),

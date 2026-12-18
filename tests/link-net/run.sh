@@ -19,16 +19,16 @@ trap cleanup EXIT
 fresh() {
     R=$(mktemp -d)
     ROOTS="$ROOTS $R"
-    mkdir -p "$R/data/sendspin-linux" "$R/run" "$R/proc" "$R/etc" "$R/stub" "$R/sys/class/net/eth0" "$R/sys/class/net/wlan0"
+    mkdir -p "$R/data/sendspin-link/system" "$R/data/sendspin-link/config" "$R/run" "$R/proc" "$R/etc" "$R/stub" "$R/sys/class/net/eth0" "$R/sys/class/net/wlan0"
     ln -s /proc/uptime "$R/proc/uptime"
     echo 1 > "$R/sys/class/net/eth0/carrier"
     echo 0 > "$R/sys/class/net/wlan0/carrier"
     printf 'HOSTNAME=old-name\nADDRESS=192.0.2.50/24\nGATEWAY=192.0.2.1\nCONNECTION=ethernet\nWIFI_SSID=6e6574\n' \
-        > "$R/data/sendspin-linux/network.conf"
+        > "$R/data/sendspin-link/config/network.conf"
     printf 'HOSTNAME=new-name\nCONNECTION=auto\n' > "$R/new.conf"
     export LINK_NET_ROOT="$R" LINK_NET_PATH="$HERE/stubs" LINK_NET_WAIT=8
 }
-conf() { cat "$R/data/sendspin-linux/network.conf"; }
+conf() { cat "$R/data/sendspin-link/config/network.conf"; }
 markers() { for m in pending confirm reverting revert; do [ -e "$R/run/link-net.$m" ] && printf 'link-net.%s ' $m; done; }
 settle() { i=0; while [ $i -lt 100 ] && [ -n "$(markers)" ]; do sleep 0.1; i=$((i + 1)); done; sleep 0.3; }
 
@@ -37,14 +37,14 @@ fresh
 "$LN" apply "$R/new.conf" > /dev/null
 check "$(is "$(markers)" "link-net.pending ")" "apply: a trial runs"
 check "$(conf | grep -c new-name | grep -qx 1; echo $?)" "apply: the new settings in place"
-cp "$R/data/sendspin-linux/network.conf" "$R/second.conf"
+cp "$R/data/sendspin-link/config/network.conf" "$R/second.conf"
 "$LN" apply "$R/second.conf" 2> "$R/err"; rc=$?
 [ $rc = 1 ] && grep -q "already running" "$R/err"; check $? "a second apply during a trial is refused"
 "$LN" confirm
 settle
 check "$(conf | grep -q new-name; echo $?)" "confirm: the new settings stay"
 check "$(is "$(markers)" "")" "confirm: no markers left"
-if [ -e "$R/data/sendspin-linux/network.conf.prev" ]; then gone=1; else gone=0; fi
+if [ -e "$R/data/sendspin-link/config/network.conf.prev" ]; then gone=1; else gone=0; fi
 check $gone "confirm: the previous settings removed"
 
 # 2. apply and nothing: back to the old settings at the trial's end
@@ -138,7 +138,7 @@ check "$(is "$(echo "$out" | wc -l | tr -d ' ')" 2)" "scan: one line a name"
 
 # The watcher: the cable back on Ethernet with DHCP renews the lease (udhcpc's SIGUSR1); with a static address not
 fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 echo eth0 > "$R/run/link-net.iface"
 "$LN" watch > /dev/null 2>&1 &
 W=$!
@@ -146,7 +146,7 @@ sleep 4; echo 0 > "$R/sys/class/net/eth0/carrier"; sleep 3.5; echo 1 > "$R/sys/c
 kill $W 2> /dev/null
 check "$(grep -q 'pkill -USR1 -x udhcpc' "$R/calls"; echo $?)" "watch: the cable back renews the DHCP lease"
 fresh
-printf 'HOSTNAME=h\nADDRESS=192.0.2.50/24\nGATEWAY=192.0.2.1\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nADDRESS=192.0.2.50/24\nGATEWAY=192.0.2.1\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 echo eth0 > "$R/run/link-net.iface"
 "$LN" watch > /dev/null 2>&1 &
 W=$!
@@ -156,7 +156,7 @@ if grep -q 'pkill -USR1' "$R/calls" 2> /dev/null; then r=1; else r=0; fi
 check $r "watch: a static address has no lease to renew"
 # a cable moved within the 3 s between two looks: only the kernel's count of carrier changes shows it
 fresh
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 echo eth0 > "$R/run/link-net.iface"
 echo 4 > "$R/sys/class/net/eth0/carrier_changes"
 "$LN" watch > /dev/null 2>&1 &
@@ -177,9 +177,9 @@ netwatch() {   # SECONDS: the watcher with a check every 0.2 s tick
 }
 netroot() {   # a fresh root on Ethernet by DHCP
     fresh
-    printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+    printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 }
-saved() { ls "$R"/data/local/sendspin-link/netloss-*.txt > /dev/null 2>&1; }
+saved() { ls "$R"/data/sendspin-link/netloss-*.txt > /dev/null 2>&1; }
 netroot
 netwatch 2
 if saved; then r=1; else r=0; fi
@@ -201,19 +201,19 @@ netroot
 touch "$R/stub/arping-fail"
 netwatch 6
 check "$(saved; echo $?)" "netcheck: nothing heard for 4 checks: the state saved"
-check "$(grep -q 'kernel log stand-in' "$R"/data/local/sendspin-link/netloss-*.txt; echo $?)" "netcheck: the kernel log in it"
+check "$(grep -q 'kernel log stand-in' "$R"/data/sendspin-link/netloss-*.txt; echo $?)" "netcheck: the kernel log in it"
 check "$(grep -q 'ip link set eth0 down' "$R/calls"; echo $?)" "netcheck: Ethernet restarted"
 check "$(grep -q 'udhcpc' "$R/calls"; echo $?)" "netcheck: set up again"
 if [ -e "$R/stub/gw" ]; then r=1; else r=0; fi
 check $r "netcheck: (the default route gone with the flush)"
 check "$(grep -q '^reboot' "$R/calls"; echo $?)" "netcheck: still silent with no route: a reboot"
-if [ -e "$R/data/local/sendspin-link/netloss-reboot" ]; then r=0; else r=1; fi
+if [ -e "$R/data/sendspin-link/netloss-reboot" ]; then r=0; else r=1; fi
 check $r "netcheck: the reboot marked"
-check "$(grep -q 'received nothing for 2 min (state saved: /data/local/sendspin-link/netloss-' "$R/watch.log"; echo $?)" "netcheck: logged"
+check "$(grep -q 'received nothing for 2 min (state saved: /data/sendspin-link/netloss-' "$R/watch.log"; echo $?)" "netcheck: logged"
 # a second episode within 6 h: restarted again, not rebooted
 netroot
 touch "$R/stub/arping-fail"
-mkdir -p "$R/data/local/sendspin-link"; touch "$R/data/local/sendspin-link/netloss-reboot"
+mkdir -p "$R/data/sendspin-link"; touch "$R/data/sendspin-link/netloss-reboot"
 netwatch 6
 if grep -q '^reboot' "$R/calls"; then r=1; else r=0; fi
 check $r "netcheck: rebooted within 6 h: no second reboot"
@@ -231,7 +231,7 @@ fresh
 mkdir -p "$R/proc/sys/net/ipv6/conf/eth0" "$R/proc/sys/net/ipv6/conf/wlan0"
 echo 0 > "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6"; echo 0 > "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6"
 touch "$R/stub/ll-eth0"
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 "$LN" up > "$R/out" 2>&1
 check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6")" 1)" "IPv6: off on the interface not in use"
 if grep -q "no IPv6 link-local" "$R/out"; then r=1; else r=0; fi
@@ -258,11 +258,11 @@ check "$(grep -q -- '--user=root' "$R/calls"; echo $?)" "ap start: no dnsmasq us
 fresh
 mkdir -p "$R/proc/sys/net/ipv6/conf/eth0" "$R/proc/sys/net/ipv6/conf/wlan0"
 echo 0 > "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6"; echo 0 > "$R/proc/sys/net/ipv6/conf/wlan0/disable_ipv6"
-printf 'HOSTNAME=h\nCONNECTION=ethernet\nIPV6=off\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\nIPV6=off\n' > "$R/data/sendspin-link/config/network.conf"
 "$LN" up > /dev/null 2>&1
 check "$(grep -q 'ip -4 addr flush dev eth0' "$R/calls" && ! grep -q 'ip addr flush' "$R/calls"; echo $?)" "IPv6: only IPv4 flushed"
 check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 1)" "IPv6 off: disabled on eth0"
-printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-linux/network.conf"
+printf 'HOSTNAME=h\nCONNECTION=ethernet\n' > "$R/data/sendspin-link/config/network.conf"
 "$LN" up > /dev/null 2>&1
 check "$(is "$(cat "$R/proc/sys/net/ipv6/conf/eth0/disable_ipv6")" 0)" "IPv6 on (the default): enabled again"
 
@@ -298,7 +298,7 @@ check "$(is "$(wc -c < "$R/run/link-net.log" | tr -d ' ')" 65536)" "watch: link-
 
 # The default host name: echo-link- and the MAC's last three bytes
 fresh
-rm "$R/data/sendspin-linux/network.conf"
+rm "$R/data/sendspin-link/config/network.conf"
 printf '02:11:22:a1:b2:c3\n' > "$R/sys/class/net/eth0/address"
 "$LN" up > /dev/null 2>&1
 check "$(grep -q 'hostname echo-link-a1b2c3' "$R/calls"; echo $?)" "default host name: echo-link-a1b2c3"

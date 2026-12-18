@@ -52,7 +52,8 @@ drops lines and says how many). With the `syslog` setting each line also goes to
 ```
 sendspin-link [options]
   -n NAME       name shown in Music Assistant (default "Echo Link")
-  -d DIR        state folder: identity, pairing, volume (default /data/local/sendspin-link)
+  -d DIR        its folder: the configuration (settings, identity, pairing, volume) in DIR/config, the log in
+                DIR/log (default /data/sendspin-link)
   -s URL        also dial this server (ws://host:port/sendspin)
   -p PORT       our WebSocket port (default 8928)
   -l MS         output latency below the output, ms (default 0.3: the DAC's share of the measured round trip)
@@ -63,7 +64,7 @@ sendspin-link [options]
   -k STEP       volume points per knob step (default 2)
   -w PORT       the settings page's port (default 80; 8080 on a PC build; 0: none)
   -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)
-  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)
+  -N FILE       the network settings, Linux on the Link (default /data/sendspin-link/config/network.conf)
   -m            no mDNS announcement
   -H HOST       mDNS host name (default echo-link: echo-link.local; on the Link sendspin-link-run passes
                 echo-link-<the MAC's last three bytes>)
@@ -72,7 +73,7 @@ sendspin-link [options]
   -V            print the version and the Linux root level it needs (needs-root=N: options.h ROOT_NEEDED), then exit
 ```
 
-`-n`, `-i`, `-t` and `-k` are only defaults: `settings.conf` in the state folder, which the settings page writes,
+`-n`, `-i`, `-t` and `-k` are only defaults: `settings.conf` in the configuration folder (`config/`), which the settings page writes,
 wins over them. The settings, the page and its API: [settings.md](settings.md).
 
 ## Output (`alsa_output.cpp`)
@@ -182,7 +183,7 @@ and never logs it (sendspin-cpp logs the Pairing PSK at info level, so the defau
 `tools/ma-pair.py` runs Music Assistant's player setup flow with it:
 
 ```sh
-ssh root@<link> cat /data/local/sendspin-link/pairing-token | \
+ssh root@<link> cat /data/sendspin-link/config/pairing-token | \
     MA_TOKEN=<Music Assistant API token> python3 tools/ma-pair.py --url ws://<ma-host>:8095/ws <client id>
 ```
 

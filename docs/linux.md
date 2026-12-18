@@ -10,20 +10,34 @@ runs at about 5 s; about 20 MB of RAM in use; the daemon takes a few percent of 
 
 ## Layout on the Link
 
+Everything of ours on userdata is under `/data/sendspin-link`: the unit's own configuration in `config/` (shared by
+both slots; what makes this Link this Link), the software in `system/`, and the player's log.
+
 ```
-/data/sendspin-linux/root-a/, root-b/  the Alpine roots of the two slots (the initramfs binds the running slot's at /,
-                                    with all of userdata at /data; an install's single root/ becomes the first's)
-/data/sendspin-linux/update/        link-update's: its log, the last change, each slot's version, an upload
-/data/sendspin-linux/init.log       the initramfs's log of the last boot; boot-diag.txt: link-boot's 30 s check
-/data/sendspin-linux/network.conf   the network settings (settings.md)
-/data/sendspin-linux/localtime      the timezone Home Assistant last gave
-/data/sendspin-linux/mainline/      the Wi-Fi module (wifi/), copied there by the initramfs from the boot image
-                                    at every boot when it differs
-/data/sendspin-linux/wifi/firmware  Amazon's MT7668 firmware, copied once from Fire OS's system partition
-/data/sendspin-linux/mainline-stay  present: the initramfs stays put (a maintenance shell) instead of booting the root
-                                    (on a slot on trial the watchdog resets it after about 150 s: a try used)
-/data/sendspin-linux/ssh/           the unit's SSH host keys and authorized_keys (the settings page edits it)
-/data/local/sendspin-link/          the daemon's state: identity, pairing, settings, volume, log
+/data/sendspin-link/
+  config/                 the unit's own, shared by both slots; an update never touches it
+    settings.conf         the settings page's settings, with its password (settings.md)
+    network.conf(.prev)   the network settings (settings.md)
+    localtime             the time zone Home Assistant last gave
+    ssh/                  the SSH host keys and authorized_keys (the settings page edits it)
+    sendspin.state        the player's identity and the Music Assistant pairing
+    pairing-token         the pairing token (0600)
+    esphome-key           Home Assistant's encryption key
+    bluetooth-paired      the phones paired for Bluetooth audio
+    volume, been-online   the last volume; the mark that the Link has been on a network
+  system/                 the software
+    root-a/, root-b/      the Alpine roots of the two slots (the initramfs binds the running slot's at /, with all of
+                          userdata at /data)
+    update/               link-update's: its log, the last change, each slot's version, an upload
+    wifi/firmware/        Amazon's MT7668 firmware, copied once from Fire OS's system partition
+    modules/              the Wi-Fi and Bluetooth modules, copied there by the initramfs from the boot image at every
+                          boot when they differ
+    init.log              the initramfs's log of the last boot; boot-diag.txt: link-boot's 30 s check
+    stay                  present: the initramfs stays put (a maintenance shell) instead of booting the root (on a
+                          slot on trial the watchdog resets it after about 150 s: a try used)
+    dev/                  kernel/dev/kexec-into.sh's files
+  log, log.1              the player's log
+  netloss-*.txt           link-net's record of a network that went silent
 ```
 
 Fire OS (put back through TWRP) ignores all of these.
@@ -34,8 +48,8 @@ Fire OS (put back through TWRP) ignores all of these.
 in a bring-up image, below) and 10.217.46.2/30 on its network interface for the computer at the USB port (at .1);
 Ethernet's MAC made from the unit's Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)); userdata found by
 its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to 10 minutes) and
-mounted; the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspin-linux/init.log`; then
-`switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
+mounted; the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspin-link/system/init.log`; then
+`switch_root` to the Alpine root. Without a root (or with `system/stay`) it stays, with the shell
 and the Alpine root's dropbear if there is one.
 
 **Bring-up aid**: the root shell on ttyGS0 (no password: anyone with the USB cable) is the way in while the network
@@ -63,7 +77,7 @@ linux/build-rootfs.sh      # -> linux/out/rootfs.tar (run as root: owners kept)
   `/etc/sendspin-link/root` (the root's level, which a player update must not need more than);
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - no SSH keys: root's `~/.ssh/authorized_keys` is a link to the unit's own file on userdata
-  (`/data/sendspin-linux/ssh/authorized_keys`, edited on the settings page or put there at install). There is no
+  (`/data/sendspin-link/config/ssh/authorized_keys`, edited on the settings page or put there at install). There is no
   password login (root's is locked).
 
 About 25 MB installed.
@@ -78,13 +92,13 @@ About 25 MB installed.
    Assistant keeps the clock ([settings.md](settings.md#time)); then `link-net watch` in the background, which
    switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes; `link-alive` (below);
 4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
-5. `dropbear` on port 22, keys only, with the unit's own keys from userdata (`/data/sendspin-linux/ssh`: the host
+5. `dropbear` on port 22, keys only, with the unit's own keys from userdata (`/data/sendspin-link/config/ssh`: the host
    keys, made at the first boot, and `authorized_keys`, which `/root/.ssh/authorized_keys` links to);
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written to
-   `/data/sendspin-linux/boot-diag.txt`, readable from TWRP even when the network never came up.
+   `/data/sendspin-link/system/boot-diag.txt`, readable from TWRP even when the network never came up.
 
 The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it counts a start of a slot on trial
-first (`link-update boot`, [settings.md](settings.md#updates)), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
+first (`link-update boot`, [settings.md](settings.md#updates)), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/sendspin-link`.
 `/run/sendspin-link.hold` makes it wait (for `sendspin-link -L`, maintenance).
 
 **A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
@@ -96,7 +110,7 @@ busybox's `watchdog`: a reset there is a full reboot (music gone for 20 s), so a
 interface in use (with a carrier, outside a trial, from 2 min after boot), and asks the gateway by ARP so its answer
 counts too. A live LAN always carries broadcasts (ARP, mDNS), so a router that restarts does not make a healthy Link
 look dead; nothing received at all does. After 4 checks with nothing received (2 min) it saves the kernel's log and
-the interface's state to `/data/local/sendspin-link/netloss-<date>.txt` (the newest three kept: `/run` is lost at a
+the interface's state to `/data/sendspin-link/netloss-<date>.txt` (the newest three kept: `/run` is lost at a
 power cycle), restarts the interface (Ethernet down and up, which resets the driver's rings) and sets it up again.
 Still silent 5 min later (with or without a lease), the Link reboots, at most once in 6 h; otherwise the
 interface is restarted again every 10 min. Why: on 2026-12-14 the Ethernet went silent with its link up and the
@@ -119,8 +133,8 @@ kept) and clears the settings page's password. For a Link its network settings s
 ## Settings
 
 Through the settings page at `http://<link>/`, or by hand: [settings.md](settings.md). Two files on userdata, so a
-new rootfs keeps them: `/data/local/sendspin-link/settings.conf` (the daemon's) and
-`/data/sendspin-linux/network.conf` (the network's, applied by `/usr/local/bin/link-net`). A network change made
+new rootfs keeps them: `/data/sendspin-link/config/settings.conf` (the daemon's) and
+`/data/sendspin-link/config/network.conf` (the network's, applied by `/usr/local/bin/link-net`). A network change made
 through the page reverts after 90 s unless confirmed from the new address.
 
 ## Access and updates
@@ -132,13 +146,13 @@ through the page reverts after 90 s unless confirmed from the new address.
   (a release's system bundle, or an uploaded bundle or player) or `link-update stage <file>` and `reboot`
   ([settings.md](settings.md#updates), [install.md](install.md#updating)). By hand for development: copy a new build
   to `/usr/local/bin/sendspin-link`, then `killall sendspin-link` (init starts it again; no trial, no way back).
-- Logs: `/data/local/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
+- Logs: `/data/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
   `/run/link-net.log` (cut to its last 64 kB by the watcher past 256 kB), `dmesg`.
 
 ## Bluetooth
 
 `/usr/local/bin/link-bt up` loads the Bluetooth driver (`bluetooth.ko`, `btmtk.ko`, `btmtksdio.ko` from
-`mainline/wifi/`, copied there by the initramfs like the Wi-Fi module: `kernel/build.sh` puts all four in the
+`/data/sendspin-link/system/modules/`, copied there by the initramfs like the Wi-Fi module: `kernel/build.sh` puts all four in the
 boot image) and links Fire OS's chip patch as
 `/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it wants the radio (the setup from a
 phone, or Bluetooth audio), and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md),
@@ -152,7 +166,7 @@ The MT7668 (SDIO) runs on MediaTek's driver built with the kernel ([kernel.md](k
 
 - Its firmware (`WIFI_RAM_CODE_MT7668.bin`, `WIFI_RAM_CODE2_SDIO_MT7668.bin`, `mt7668_patch_e2_hdr.bin`,
   `EEPROM_MT7668.bin`, `TxPwrLimit_MT76x8.dat`, `wifi.cfg`) is Amazon's: copied once from Fire OS's system
-  partition (the slot lk last booted, else the other) to `/data/sendspin-linux/wifi/firmware`, linked into
+  partition (the slot lk last booted, else the other) to `/data/sendspin-link/system/wifi/firmware`, linked into
   `/lib/firmware` at load. Without a readable system partition: the same files from Amazon's update file
   (`tools/wifi-firmware.py`, [install.md](install.md#the-wi-fi-firmware-from-amazons-update-file-instead)).
 - The module loads only when Wi-Fi is wanted or scanned for, never unloads. After loading, link-net sets the

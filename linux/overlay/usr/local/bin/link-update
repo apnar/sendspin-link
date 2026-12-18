@@ -1,7 +1,7 @@
 #!/bin/sh
 # link-update: updates of the whole system (the boot image, the Alpine root and the player in it) through the Link's
 # two slots.  The running slot is never written: an update goes into the other one (its boot partition, boot_a or
-# boot_b, and its root, /data/sendspin-linux/root-a or root-b), which is then made the one to boot, on trial, and the
+# boot_b, and its root, /data/sendspin-link/system/root-a or root-b), which is then made the one to boot, on trial, and the
 # Link reboots into it.  On trial the new slot has to prove itself: the player confirms it once it has run for a
 # minute with its parts up (`confirm`: link-slot marks it good).  Until then the way back is automatic:
 #   - lk takes a try at every boot of the slot and boots the old one after 3 starts (link-slot); a start stuck
@@ -19,7 +19,7 @@
 #   - a player binary (sendspin-link-armv7, or one built by hand): the other slot becomes a copy of the running one
 #     (the image too) with that binary in it.
 # Nothing of the unit's own is in a root: the settings, the player's state, the network settings and the SSH keys
-# (/data/sendspin-linux/ssh, which link-boot points the root at) are on userdata, outside both roots, and shared.
+# (/data/sendspin-link/config/ssh, which link-boot points the root at) are on userdata, outside both roots, and shared.
 #
 #   link-update boot                sendspin-link-run, at each start of the player
 #   link-update confirm VERSION     the player, a minute after its start with its parts up (a no-op when the slot
@@ -44,7 +44,7 @@
 # network or not, in place of looking).
 set -u
 R=${LINK_UPDATE_ROOT:-}
-LX=$R/data/sendspin-linux
+LX=$R/data/sendspin-link/system
 U=$LX/update
 BIN=$R/usr/local/bin/sendspin-link
 SLOT=${LINK_SLOT:-$R/usr/local/bin/link-slot}

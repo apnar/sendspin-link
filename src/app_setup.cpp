@@ -20,7 +20,7 @@
 #endif
 
 void App::mark_online() {
-    const std::string been_online = opt_.state + "/been-online";
+    const std::string been_online = opt_.state + "/config/been-online";
     if (sl::fs::exists(been_online)) return;
     static std::atomic<bool> told{false};   // (the setup's thread and the main loop)
     int fd = ::open(been_online.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -35,7 +35,7 @@ void App::mark_online() {
 
 bool App::is_set_up() {
     if (api_ && api_->has_key()) return true;
-    if (sl::fs::exists(opt_.state + "/been-online")) return true;
+    if (sl::fs::exists(opt_.state + "/config/been-online")) return true;
     std::lock_guard<std::mutex> l(cfg_mu_);
     return !cfg_.web_password.empty();
 }

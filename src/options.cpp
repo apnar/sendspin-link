@@ -24,7 +24,8 @@ void usage(const char* p) {
     std::fprintf(stderr,
             "usage: %s [options]\n"
             "  -n NAME       name shown in Music Assistant (default \"Echo Link\")\n"
-            "  -d DIR        state folder: identity and pairing (default /data/local/sendspin-link)\n"
+            "  -d DIR        its folder: the configuration (settings, identity, pairing) in DIR/config, the log in DIR/log\n"
+            "                (default /data/sendspin-link)\n"
             "  -s URL        also dial this server (ws://host:port/sendspin)\n"
             "  -p PORT       our WebSocket port (default %u)\n"
             "  -l MS         output latency below the output, ms (default 0.3: the DAC's share of the measured round\n"
@@ -36,7 +37,7 @@ void usage(const char* p) {
             "  -k STEP       volume points per knob step (default 2)\n"
             "  -w PORT       the settings page's port (default %u; 0: none)\n"
             "  -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)\n"
-            "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-linux/network.conf)\n"
+            "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-link/config/network.conf)\n"
             "                (-n, -i, -t, -k: defaults; the state folder's settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
             "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"

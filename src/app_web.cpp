@@ -351,7 +351,7 @@ std::string App::diagnostics() {
     if (updater_ && updater_->enabled()) {
         out += "\n== updates\n" + sl::proc::capture({"/usr/local/bin/link-update", "status"}, 10);
         std::string ul;
-        if (sl::fs::read_all("/data/sendspin-linux/update/log", &ul, 1 << 20)) out += tail(ul, 20);
+        if (sl::fs::read_all("/data/sendspin-link/system/update/log", &ul, 1 << 20)) out += tail(ul, 20);
     }
     if (ON_LINK) {
         std::string nl;

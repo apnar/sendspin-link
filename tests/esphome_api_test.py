@@ -61,7 +61,7 @@ async def main(state):
     check(abs(states[by["maximum_volume"].key].state - 100) < 0.01, "maximum volume 100")
     cli.number_command(by["maximum_volume"].key, 70)
     check(await wait_for(lambda: abs(states[by["maximum_volume"].key].state - 70) < 0.01), "number command: state follows")
-    check(await wait_for(lambda: "max_volume=70" in open(os.path.join(state, "settings.conf")).read()), "number command saved")
+    check(await wait_for(lambda: "max_volume=70" in open(os.path.join(state, "config", "settings.conf")).read()), "number command saved")
     cli.number_command(by["maximum_volume"].key, 5)       # out of range: refused, the old state sent back
     await asyncio.sleep(0.5)
     check(abs(states[by["maximum_volume"].key].state - 70) < 0.01, "out-of-range number refused")
@@ -83,7 +83,7 @@ async def main(state):
     await asyncio.wait_for(prov.connect(login=True), 5)
     check(await asyncio.wait_for(prov.noise_encryption_set_key(key), 5) is True, "key accepted over the zero-PSK link")
     await prov.disconnect()
-    kf = os.path.join(state, "esphome-key")
+    kf = os.path.join(state, "config", "esphome-key")
     check(os.path.exists(kf) and oct(os.stat(kf).st_mode & 0o777) == "0o600", "key stored 0600")
 
     # 3. only the key gets in now
@@ -106,7 +106,7 @@ async def main(state):
     check(not info.api_encryption_provisionable, "keyed: no longer provisionable")
     if hasattr(enc, "sendspin_pairing_token"):
         tok = await enc.sendspin_pairing_token()
-        want = open(os.path.join(state, "pairing-token")).read().strip()
+        want = open(os.path.join(state, "config", "pairing-token")).read().strip()
         check(getattr(tok, "token", "") == want, "pairing token over the keyed link")
     ents, _ = await enc.list_entities_services()
     by = {e.object_id: e for e in ents}
@@ -136,7 +136,7 @@ async def main(state):
     # 4. Home Assistant deletes the device: an empty key
     check(await asyncio.wait_for(enc.noise_encryption_set_key(b""), 5) is True, "empty key accepted from the keyed link")
     await enc.disconnect()
-    check(await wait_for(lambda: not os.path.exists(os.path.join(state, "esphome-key"))), "key file removed")
+    check(await wait_for(lambda: not os.path.exists(os.path.join(state, "config", "esphome-key"))), "key file removed")
     c = APIClient("127.0.0.1", PORT, None)
     await asyncio.wait_for(c.connect(login=True), 5)
     check((await c.device_info()).api_encryption_provisionable, "plaintext again, provisionable")

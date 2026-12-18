@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Pair a sendspin-link player in Music Assistant with its pairing token.
 
-sendspin-link writes the token to <state>/pairing-token (0600; /data/local/sendspin-link/pairing-token on the
+sendspin-link writes the token to <state>/config/pairing-token (0600; /data/sendspin-link/config/pairing-token on the
 Link) and never logs it.  This runs Music Assistant's own player setup flow over its WebSocket API and gives it the
 token; nothing is printed of it.
 
-  ssh root@<link> cat /data/local/sendspin-link/pairing-token | \\
+  ssh root@<link> cat /data/sendspin-link/config/pairing-token | \\
       MA_TOKEN=<Music Assistant API token> python3 tools/ma-pair.py --url ws://<ma-host>:8095/ws <player id>
 
   <player id>  the client id sendspin-link logs at start ("client id ..."), which Music Assistant also uses as the

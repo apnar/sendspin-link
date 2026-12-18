@@ -115,7 +115,7 @@ As ESPHome's `api: encryption:` without a key in the YAML:
   sets its key over the latter (`NoiseEncryptionSetKeyRequest`), so the key never crosses the network readable.
 - With a key only that key gets in (`Noise_NNpsk0_25519_ChaChaPoly_SHA256`); plaintext and other keys are refused, and
   a connection that got in before the key was set is closed.
-- The key is in `/data/local/sendspin-link/esphome-key` (0600).
+- The key is in `/data/sendspin-link/config/esphome-key` (0600).
 - Deleting the device in Home Assistant sends an empty key, which starts over. The settings page's *Forget Home
   Assistant's key* does the same from the Link's side (for example when Home Assistant lost the device while the Link
   was off); while the page has no password, a press of the action button within 30 s confirms it (the button blinks

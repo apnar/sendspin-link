@@ -1,6 +1,6 @@
 #!/bin/sh
 # sendspin-link Linux on the Echo Link: the boot after the initramfs.  The initramfs (the boot image's /init)
-# checked and mounted userdata at /data and put the running slot's root (/data/sendspin-linux/root-a or root-b) at /.
+# checked and mounted userdata at /data and put the running slot's root (/data/sendspin-link/system/root-a or root-b) at /.
 # The kernel is the mainline one (kernel/).
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 L=/run/link-boot.log
@@ -25,18 +25,18 @@ watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
 
 # The timezone Home Assistant last gave (the daemon keeps it there): local time in logs from the start
-[ -f /data/sendspin-linux/localtime ] && cp /data/sendspin-linux/localtime /etc/localtime
+[ -f /data/sendspin-link/config/localtime ] && cp /data/sendspin-link/config/localtime /etc/localtime
 
-# The network: /data/sendspin-linux/network.conf (DHCP on Ethernet without one), changed through the settings
+# The network: /data/sendspin-link/config/network.conf (DHCP on Ethernet without one), changed through the settings
 # page; Ethernet or Wi-Fi, and in "automatic" the watcher switches when the cable comes or goes
 link-net up
 link-net watch >> /run/link-net.log 2>&1 &
 link-alive < /dev/null > /dev/null 2>&1 &       # restarts sendspin-link if its main loop stops (heartbeat)
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to a file in /run, kept small (256 kB and one rotation)
-# SSH: keys only, all of them the unit's own on userdata beside its settings (/data/sendspin-linux/ssh: the host keys,
+# SSH: keys only, all of them the unit's own on userdata beside its settings (/data/sendspin-link/config/ssh: the host keys,
 # made at the first boot, and authorized_keys, which the settings page edits and root's ~/.ssh/authorized_keys links
 # to), so both slots share them and an update or a factory reset leaves them
-K=/data/sendspin-linux/ssh
+K=/data/sendspin-link/config/ssh
 mkdir -p $K && chmod 700 $K
 ls $K/dropbear_*_host_key > /dev/null 2>&1 || dropbearkey -t ed25519 -f $K/dropbear_ed25519_host_key > /dev/null 2>&1
 [ -f $K/authorized_keys ] || : > $K/authorized_keys
@@ -46,7 +46,7 @@ for k in "$K"/dropbear_*_host_key; do [ -s "$k" ] && set -- "$@" -r "$k"; done
 dropbear -s -p 22 "$@"
 
 # After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's state into
-# /data/sendspin-linux/boot-diag.txt (beside the initramfs's init.log), which TWRP can read whatever became of the
+# /data/sendspin-link/system/boot-diag.txt (beside the initramfs's init.log), which TWRP can read whatever became of the
 # network
 (
     sleep 30
@@ -57,8 +57,8 @@ dropbear -s -p 22 "$@"
     else
         echo "NOT healthy $(cat /proc/uptime)"
     fi
-    D=/data/sendspin-linux/boot-diag.txt
+    D=/data/sendspin-link/system/boot-diag.txt
     { date; cat $L; echo "== ip"; ip addr; ip route; echo "== ps"; ps; echo "== dmesg"; dmesg | tail -n 300
-      echo "== log"; tail -n 50 /data/local/sendspin-link/log; } > $D.new 2>&1 && mv $D.new $D
+      echo "== log"; tail -n 50 /data/sendspin-link/log; } > $D.new 2>&1 && mv $D.new $D
 ) &
 echo "link-boot done $(cat /proc/uptime)"

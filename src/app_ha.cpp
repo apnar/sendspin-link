@@ -46,7 +46,7 @@ void App::start_api() {
         };
         ah.time = [this](uint32_t epoch, const std::string& tz) { clock_.from_ha(epoch, tz); };
     }
-    api_ = std::make_unique<EsphomeApi>(static_cast<uint16_t>(opt_.esphome_port), opt_.state + "/esphome-key", ah);
+    api_ = std::make_unique<EsphomeApi>(static_cast<uint16_t>(opt_.esphome_port), opt_.state + "/config/esphome-key", ah);
     api_raw_ = api_.get();
     api_->on_key_changed = [this] {   // set before the thread starts
         std::lock_guard<std::mutex> l(mdns_txt_mu_);

@@ -2,7 +2,7 @@
 # Builds the Linux rootfs for the Echo Link: Alpine's armv7 minirootfs (sha256-checked), its packages through Alpine's
 # own static apk (signature-checked against the minirootfs's keys), our overlay (overlay/), the static sendspin-link
 # (build-link/, cmake/toolchain-link.cmake).  Output: linux/out/rootfs.tar (owners kept: build as root).
-# Installed on the Link into /data/sendspin-linux/root-a (a slot's root); the boot image's initramfs (kernel/) switches
+# Installed on the Link into /data/sendspin-link/system/root-a (a slot's root); the boot image's initramfs (kernel/) switches
 # to it.
 #
 #   linux/build-rootfs.sh
@@ -12,7 +12,7 @@
 # keeps only the latest version of each package in a stable branch, so a build cannot always get the locked one).
 # LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
 #
-# No SSH keys in a root: the Link's own (the host keys and authorized_keys) live on userdata, /data/sendspin-linux/ssh,
+# No SSH keys in a root: the Link's own (the host keys and authorized_keys) live on userdata, /data/sendspin-link/config/ssh,
 # and root's authorized_keys is a link to them there.  Keys are added and removed on the settings page (System: SSH
 # keys), or put into that file during the install (docs/install.md).
 set -e
@@ -64,7 +64,7 @@ fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
-ln -sfn /data/sendspin-linux/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
+ln -sfn /data/sendspin-link/config/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .

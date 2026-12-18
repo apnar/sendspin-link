@@ -1,9 +1,10 @@
 #!/bin/sh
-# sendspin-link under busybox init (respawned when it ends).  State (identity, pairing, volume, log) in
-# /data/local/sendspin-link, where it has always been (the first Echo Link builds ran on Fire OS), so an update
-# keeps the player Music Assistant knows.
-S=/data/local/sendspin-link
-mkdir -p $S && chmod 700 $S
+# sendspin-link under busybox init (respawned when it ends).  Its folder is /data/sendspin-link (-d): the unit's own
+# configuration in config/ (settings, identity, pairing, volume, the network settings, the SSH keys), shared by both
+# slots, so an update keeps the player Music Assistant knows; its log beside it.
+S=/data/sendspin-link
+C=$S/config
+mkdir -p $C && chmod 700 $S $C
 # /run/sendspin-link.hold: paused (a measurement, maintenance): init's respawn waits here instead of starting it
 while [ -e /run/sendspin-link.hold ]; do sleep 1; done
 # No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop (on trial,
@@ -17,10 +18,10 @@ echo "=== start (Linux) $(date)" >> $L
 # A factory reset asked for on the settings page (the player wrote the marker and stopped): its settings, identity
 # (Music Assistant's pairing, Home Assistant's key), volume, time zone and the network settings gone, the network
 # back to Ethernet/automatic with DHCP under the default host name.  Done here, with the player stopped, so nothing
-# it holds is written back.  The log and the update folder stay
+# it holds is written back.  The SSH keys, the log and the software (system/) stay
 if [ -f $S/factory-reset ]; then
-    rm -f $S/settings.conf $S/volume $S/esphome-key $S/pairing-token $S/sendspin.state $S/been-online $S/bluetooth-paired
-    rm -f /data/sendspin-linux/network.conf /data/sendspin-linux/network.conf.prev /data/sendspin-linux/localtime
+    rm -f $C/settings.conf $C/volume $C/esphome-key $C/pairing-token $C/sendspin.state $C/been-online $C/bluetooth-paired
+    rm -f $C/network.conf $C/network.conf.prev $C/localtime
     rm -f /etc/localtime   # (the daemon's copy in the root: UTC until Home Assistant gives the zone again)
     rm -f $S/factory-reset
     sync
@@ -32,7 +33,7 @@ fi
 MAC=$(tr -d ':' 2> /dev/null < /sys/class/net/eth0/address)
 NAME="Echo Link" HOSTNAME=echo-link${MAC:+-$(echo "$MAC" | tail -c 7)}
 # shellcheck source=/dev/null
-[ -f /data/sendspin-linux/network.conf ] && . /data/sendspin-linux/network.conf
+[ -f $C/network.conf ] && . $C/network.conf
 # Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>
 # <wait> <ident> [<link> <held>]")
 if [ -f /run/sendspin-link.improv-times ]; then

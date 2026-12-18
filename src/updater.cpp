@@ -17,7 +17,7 @@
 namespace {
 
 constexpr const char* LINK_UPDATE = "/usr/local/bin/link-update";
-constexpr const char* UPDATE_DIR = "/data/sendspin-linux/update";
+constexpr const char* UPDATE_DIR = "/data/sendspin-link/system/update";
 
 std::map<std::string, std::string> kv(const std::string& out) {
     std::map<std::string, std::string> m;

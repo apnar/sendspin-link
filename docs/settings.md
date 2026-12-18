@@ -154,7 +154,7 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   key whose first field names that type, and a comment of plain ASCII; no options such as `command=`, 16 keys at
   most. A line written into the file by hand is listed as such and can be removed. A change is a hand-over like an
   update: with a page password it is done at once, without one it waits for a press of the action button. The keys,
-  with the SSH host keys, are the unit's own (`/data/sendspin-linux/ssh`): every slot uses them, and an update or a
+  with the SSH host keys, are the unit's own (`/data/sendspin-link/config/ssh`): every slot uses them, and an update or a
   factory reset leaves them; they are not in a backup.
 - **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
   latest release, only when pressed), *Install* it, *Go back* to the version before, or install a file (a
@@ -254,7 +254,7 @@ host name changes restarted the daemon, which re-announced and reconnected to Mu
 Both are `KEY=value` lines (values with spaces double-quoted), safe to edit by hand over SSH. Restart the daemon
 after a hand edit (`killall sendspin-link`).
 
-**`/data/local/sendspin-link/settings.conf`** (the daemon's state folder, 0600). Missing keys keep their defaults;
+**`/data/sendspin-link/config/settings.conf`** (the unit's configuration folder, 0600). Missing keys keep their defaults;
 the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins over them.
 
 | Key | Default | Values |
@@ -299,7 +299,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
 
-**`/data/sendspin-linux/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key and passphrase), read by
+**`/data/sendspin-link/config/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key and passphrase), read by
 `link-net up` at boot:
 
 ```sh
@@ -320,7 +320,7 @@ WIFI_COUNTRY=US               # regulatory country (ISO 3166): channels and powe
 
 The Link's Wi-Fi is a MediaTek MT7668 on SDIO. It runs on MediaTek's gen4 driver, built with the kernel
 ([kernel.md](kernel.md)), and Amazon's firmware, copied once from the system partition of the slot the Link booted
-(or extracted from Amazon's update file, [install.md](install.md)) to `/data/sendspin-linux/wifi`
+(or extracted from Amazon's update file, [install.md](install.md)) to `/data/sendspin-link/system/wifi`
 ([linux.md](linux.md#wi-fi)).
 
 - **One connection at a time.** *Automatic* uses Ethernet while its cable has link and Wi-Fi otherwise, and switches
