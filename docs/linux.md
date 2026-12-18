@@ -53,9 +53,9 @@ mounted; the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspi
 and the Alpine root's dropbear if there is one.
 
 **Bring-up aid**: the root shell on ttyGS0 (no password: anyone with the USB cable) is the way in while the network
-is not, and how the root is installed ([install.md](install.md)). It is in the image by default; `DEBUG=0
-kernel/mkfull.sh` leaves it out, for an image to keep. Without it, TWRP reads the logs on userdata (`init.log`,
-`boot-diag.txt`).
+is not. It is in the image by default; `DEBUG=0 kernel/mkfull.sh` leaves it out, for an image to keep (a release's).
+The root is installed from TWRP either way ([install.md](install.md)), and TWRP reads the logs on userdata
+(`init.log`, `boot-diag.txt`).
 
 ## The root filesystem (`linux/build-rootfs.sh`)
 

@@ -11,7 +11,7 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 - The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from his Echo Link thread on XDA
   Developers (the link follows once it is published). It is not part of this project; the thread has the files, the
   steps, the revisions it applies to and the help.
-- This project's files for the Link, from its [latest release](https://github.com/apnar/sendspin-link/releases/latest):
+- This project's files for the Link, from a [release](https://github.com/apnar/sendspin-link/releases):
   `sendspin-link-boot.img` (the boot image) and `sendspin-link-rootfs.tar.gz` (the Linux root with the player),
   checked against the release's `SHA256SUMS`. Or your own build: [Building it yourself](#building-it-yourself).
 - [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
@@ -25,11 +25,10 @@ first, as the thread says.
 ## 2. Get the files
 
 ```sh
-V=v0.1.0          # the release (its page lists the latest)
-for f in sendspin-link-boot.img sendspin-link-rootfs.tar.gz SHA256SUMS; do
-    curl -fLO "https://github.com/apnar/sendspin-link/releases/download/$V/$f"
-done
-sha256sum -c --ignore-missing SHA256SUMS
+U=https://github.com/apnar/sendspin-link/releases/latest/download
+#  (a release candidate, a pre-release: U=https://github.com/apnar/sendspin-link/releases/download/v0.2.0-rc1)
+for f in sendspin-link-boot.img sendspin-link-rootfs.tar.gz SHA256SUMS; do curl -fLO "$U/$f"; done
+sha256sum -c --ignore-missing SHA256SUMS          # both files: OK
 ```
 
 ## 3. Write the boot image
@@ -42,34 +41,42 @@ fastboot flash boot_a sendspin-link-boot.img
 fastboot flash boot_b sendspin-link-boot.img
 ```
 
-The image goes into both slots. At its first boot the initramfs turns off whichever slot has no root yet, so only
-the slot step 4 fills is booted; the first update fills the other. Fire OS's system partitions stay as they are,
-unused (link-net copies the Wi-Fi firmware from one: below).
+The image goes into both slots. At its first good boot the initramfs turns the other slot off while that slot has
+no root of its own, so lk never falls back into it; the first update fills it. Fire OS's system partitions stay as
+they are, unused (link-net copies the Wi-Fi firmware from one: below).
 
 ## 4. The Linux root, from TWRP
 
 The root goes on userdata, into the folder of the slot that boots: `/data/sendspin-link/system/root-<slot>`, with
-`<slot>` the `current-slot` above. TWRP writes it:
+`<slot>` the `current-slot` above. TWRP writes it. Run the lines one at a time and **stop at the first that fails**
+(a Link rebooted without a working root can only be put right from TWRP again):
 
 ```sh
-fastboot reboot recovery              # TWRP; adb then answers as "recovery"
-S=a                                   # fastboot's current-slot
-adb shell "mkdir -p /data/sendspin-link/system/root-$S /data/sendspin-link/config/ssh"
-adb push sendspin-link-rootfs.tar.gz /data/sendspin-link/system/
-adb shell "cd /data/sendspin-link/system/root-$S && gzip -dc ../sendspin-link-rootfs.tar.gz | tar -x && rm ../sendspin-link-rootfs.tar.gz"
-# for SSH from the first boot, your public key into the Link's own key file (the settings page's System: SSH keys
-# edits the same file, so this can also wait until the page is up)
-adb push ~/.ssh/id_ed25519.pub /data/sendspin-link/config/ssh/authorized_keys
-adb shell "chmod 700 /data/sendspin-link/config/ssh && chmod 600 /data/sendspin-link/config/ssh/authorized_keys && sync"
+fastboot reboot recovery && adb wait-for-recovery
+S=a                                                   # fastboot's current-slot
+D=/data/sendspin-link
+adb shell "grep -q ' /data ' /proc/mounts" && echo "userdata mounted"     # if not: mount Data in TWRP's Mount menu
+adb shell "mkdir -p $D/system $D/config/ssh"
+adb push sendspin-link-rootfs.tar.gz $D/system/
+adb shell "sha256sum $D/system/sendspin-link-rootfs.tar.gz"               # the sum in SHA256SUMS
+adb shell "cd $D/system && rm -rf root-$S root-$S.new && mkdir root-$S.new && cd root-$S.new &&
+           gzip -dc ../sendspin-link-rootfs.tar.gz | tar -xf - && cd .. && mv root-$S.new root-$S &&
+           rm sendspin-link-rootfs.tar.gz && sync"
+adb shell "ls -l $D/system/root-$S/bin/busybox $D/system/root-$S/usr/local/bin/sendspin-link"   # both there
+# SSH from the first boot: your public key into the Link's own key file (the settings page's System: SSH keys edits
+# the same file, so this can also wait until the page is up)
+adb push ~/.ssh/id_ed25519.pub $D/config/ssh/authorized_keys
+adb shell "chmod 700 $D/config/ssh; chmod 600 $D/config/ssh/authorized_keys; sync"
 adb reboot
 ```
 
 Optionally also `/data/sendspin-link/config/network.conf` for a static address from the first boot
 ([settings.md](settings.md)); everything else can be set on the settings page afterwards.
 
-Without a root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, nothing else
-running): `fastboot reboot recovery` and step 4 again. Its log is `/data/sendspin-link/system/init.log`, readable
-from TWRP.
+Without a working root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, nothing
+else running): `fastboot reboot recovery` and step 4 again. Its log, `/data/sendspin-link/system/init.log`, is
+readable from TWRP (`adb shell cat ...`); its `eth0 up` line has the Ethernet MAC, whose last three bytes name the
+Link (below).
 
 ## 5. Linux
 
@@ -82,7 +89,8 @@ ssh root@echo-link-xxxxxx.local 'tail /data/sendspin-link/log'
 
 (`xxxxxx`: the last six hex digits of the Link's Wi-Fi MAC, which its Ethernet MAC is made from
 ([boot-chain.md](boot-chain.md#the-ethernet-mac)); the same name is the device's in Home Assistant. Every Link's
-default differs, so two need no renaming.)
+default differs, so two need no renaming. It shows in the router's list of DHCP clients and among Home Assistant's
+discovered devices, or from TWRP in `init.log`, above.)
 
 Then add it in Home Assistant (Settings, Devices & services: it is offered as a discovered ESPHome device); Music
 Assistant pairs with the player through Home Assistant by itself ([home-assistant.md](home-assistant.md)). Without

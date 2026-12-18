@@ -63,6 +63,11 @@ elif [ -f "$H"/packages.lock ] && ! diff -u "$H"/packages.lock "$O"/packages.txt
 fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
+# this project's licenses and its list of third-party components with them, beside Alpine's packages' own
+install -d -m 755 "$R"/usr/share/licenses/sendspin-link
+install -m 644 "$H"/../LICENSE "$H"/../THIRD-PARTY.md "$R"/usr/share/licenses/sendspin-link/
+install -m 644 "$H"/../kernel/COPYING "$R"/usr/share/licenses/sendspin-link/COPYING.kernel
+install -m 644 "$H"/../sendspin-cpp/LICENSE "$R"/usr/share/licenses/sendspin-link/LICENSE.sendspin-cpp
 install -d -m 700 "$R"/root/.ssh
 ln -sfn /data/sendspin-link/config/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link

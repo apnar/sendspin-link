@@ -39,8 +39,10 @@ fi
 KVER=$(sed -n 's/^KVER=//p' build.sh)
 K=$PWD/linux-$KVER
 python3 -I mkboot.py --initramfs "$T/initramfs" --busybox dl/apk/x/bin/busybox.static --cpio-out "$PWD/out/initramfs.cpio"
-# what the initramfs carries from Alpine, name and version (a release publishes it with the root's packages.txt)
+# the Alpine packages fetched for the initramfs (busybox-static, e2fsprogs and what they need), name and version: what
+# its busybox and e2fsck come from (a release publishes it with the root's packages.txt)
 (cd dl/apk && ls ./*.apk e2fs/*.apk) | sed 's|.*/||; s/\.apk$//' | sort > out/initramfs-packages.txt
+[ -s out/initramfs-packages.txt ] || { echo "mkfull.sh: no initramfs packages listed (kernel/fetch.sh first)" >&2; exit 1; }
 "$K/scripts/config" --file out/.config --set-str INITRAMFS_SOURCE initramfs.cpio --enable INITRAMFS_COMPRESSION_GZIP
 make -C "$K" O="$PWD/out" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig >/dev/null
 grep -qxF 'CONFIG_INITRAMFS_SOURCE="initramfs.cpio"' out/.config ||

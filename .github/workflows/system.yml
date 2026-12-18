@@ -32,8 +32,12 @@ jobs:
           name: kernel
           path: |
             kernel/out/boot-mainline-full.img
+            kernel/out/initramfs-packages.txt
             kernel/out/link-modules/
             kernel/out/kexec
+            kernel/dl/apk/*.apk
+            kernel/dl/apk/e2fs/*.apk
+            kernel/dl/linux-*.tar.xz
 
   rootfs:
     runs-on: ubuntu-24.04
@@ -67,22 +71,29 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: rootfs
-          path: linux/out/rootfs.tar
+          path: |
+            linux/out/rootfs.tar
+            linux/out/packages.txt
+            build-link/sendspin-link.stripped
 
-  # the system bundle a release publishes, made from the two (so a tag is not its first run): its format and sums
+  # a release's files, made from the two by the release's own script (so a tag is not their first run): the bundle's
+  # format and sums, the bundle staged through link-update as a Link would, and the sources archive
   bundle:
     needs: [kernel, rootfs]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { submodules: recursive }
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
-        with: { name: kernel, path: kernel/out }
+        with: { name: kernel, path: kernel }
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
-        with: { name: rootfs, path: linux/out }
-      - name: the bundle (the player's version under qemu-arm), staged through link-update
+        with: { name: rootfs, path: . }
+      - name: the release's files (tools/release-assets.sh; the player's version under qemu-arm), the bundle staged
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q qemu-user qemu-user-binfmt
-          tools/make-bundle.sh "$RUNNER_TEMP/sendspin-link-system.tar"
+          tools/release-assets.sh "$RUNNER_TEMP/assets"
+          (cd "$RUNNER_TEMP/assets" && sha256sum -c SHA256SUMS)
+          cp "$RUNNER_TEMP/assets/sendspin-link-system.tar" "$RUNNER_TEMP/sendspin-link-system.tar"
           mkdir "$RUNNER_TEMP/b" && tar -xf "$RUNNER_TEMP/sendspin-link-system.tar" -C "$RUNNER_TEMP/b"
           (cd "$RUNNER_TEMP/b" && sha256sum -c SHA256SUMS && grep -c . SHA256SUMS | grep -qx 3)
           dd if="$RUNNER_TEMP/b/boot.img" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000' | grep -q 'console=ttyGS0'

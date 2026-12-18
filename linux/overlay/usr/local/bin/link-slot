@@ -8,7 +8,8 @@
 # on.  link-update marks a slot good once it has proven itself (`good`), and goes back by itself for what lk cannot
 # see (a player that keeps crashing, or never gets its parts up).
 # Priorities: the slot to boot 15, the other 14 while it is bootable, 0 when it is not (never two alike above 0:
-# lk resets the block to its defaults then).
+# lk resets the block to its defaults then).  The initramfs also marks the other slot off (`bad`) while it has no root
+# of its own, from a good slot whose root is there (a fresh install).
 #
 #   link-slot show              current=, active=, a_prio= a_tries= a_ok= and the same for b
 #   link-slot current           the running slot (androidboot.slot_suffix; a without one)

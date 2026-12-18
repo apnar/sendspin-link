@@ -92,10 +92,11 @@ feed() { [ -n "$WD" ] || { watchdog -F -t 10 -T 30 /dev/watchdog 2>/dev/null & W
 # watchdog): it keeps running with its 30 s across the hand-over, and link-boot takes it over
 unfeed() { [ -z "$WD" ] || { kill -9 "$WD" 2>/dev/null; wait "$WD" 2>/dev/null; WD=; }; }
 [ $TRIAL = 1 ] || feed
-# Staying here: fed on a good slot; on trial too when userdata holds no root for either slot (a first install: there
-# is nothing to go back to, and resets would cut the root's download)
+# Staying here: fed on a good slot; on trial too when userdata holds no working root for either slot (a first
+# install, or one whose root did not unpack: there is nothing to go back to, and resets would only use up tries)
 stay() {
-    if [ $TRIAL = 1 ] && mountpoint -q /data && [ ! -d /data/sendspin-link/system/root-a ] && [ ! -d /data/sendspin-link/system/root-b ]; then
+    if [ $TRIAL = 1 ] && mountpoint -q /data && [ ! -x /data/sendspin-link/system/root-a/bin/busybox ] &&
+       [ ! -x /data/sendspin-link/system/root-b/bin/busybox ]; then
         feed
     fi
     [ -z "$WD" ] || wait "$WD"
@@ -142,13 +143,17 @@ log "userdata mounted"
 # Ours on userdata: /data/sendspin-link, the unit's own configuration in config/, the software (the slots' roots, the
 # update folder, the Wi-Fi firmware and module, the boot logs) in system/
 mkdir -p /data/sendspin-link/system /data/sendspin-link/config
+# (whoever made them: TWRP's adb creates folders with mode 0777)
+chmod 755 /data/sendspin-link /data/sendspin-link/system; chmod 700 /data/sendspin-link/config
 LX=/data/sendspin-link/system
 CF=/data/sendspin-link/config
 RT=$LX/root-$SLOT     # this slot's root
 # The other slot bootable with no root of its own (a fresh install writes the image into both slots and the root
-# into this one): off, so lk never falls back into a slot that could only stay here.  The first update fills it
+# into this one): off, so lk never falls back into a slot that could only stay here.  The first update fills it.
+# Only from a good slot whose own root is there: never takes away the way back from a slot that is not proven
 OS=$( [ "$SLOT" = a ] && echo b || echo a )
-if [ ! -d "$LX/root-$OS" ] && /sbin/link-slot show 2>/dev/null | grep -q "^${OS}_prio=[1-9]"; then
+if [ $TRIAL = 0 ] && [ -x "$RT/bin/busybox" ] && [ ! -d "$LX/root-$OS" ] &&
+   /sbin/link-slot show 2>/dev/null | grep -q "^${OS}_prio=[1-9]"; then
     /sbin/link-slot bad "$OS" && log "slot $OS has no root: marked not bootable"
 fi
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net

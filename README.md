@@ -248,8 +248,8 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 ## Installing
 
 Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as R0rt1z2's thread says
-(back it up first); take the boot image and the Linux root from the [latest
-release](https://github.com/apnar/sendspin-link/releases/latest) (or build them); write the image to `boot_a` and
+(back it up first); take the boot image and the Linux root from a
+[release](https://github.com/apnar/sendspin-link/releases) (or build them); write the image to `boot_a` and
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
 pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
 Releases are built by CI from the tagged source; where each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).

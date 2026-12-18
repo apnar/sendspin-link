@@ -23,24 +23,29 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 ## Releases: the binaries and their source
 
 A release ([docs/install.md](docs/install.md)) carries binaries built from this repository at its tag by
-`.github/workflows/release.yml`. Where the source of each is:
+`.github/workflows/release.yml`, and **the complete source of each, in the same release**:
 
-- **The player** (`sendspin-link-armv7`, and the same binary in the root): this repository at the tag, with
-  sendspin-cpp at the submodule commit it names; the libraries sendspin-cpp's build fetches are pinned there.
-- **The kernel** (in `sendspin-link-boot.img`): Linux at the version `kernel/fetch.sh` names, from kernel.org,
-  checked against the sha256 there, with `kernel/patches/` applied and `kernel/config/` (all in this repository at
-  the tag). `kernel/fetch.sh`, `kernel/build.sh` and `kernel/mkfull.sh` rebuild it.
-- **The initramfs** (built into the kernel): `kernel/initramfs/`, with Alpine's busybox-static and e2fsprogs and the
-  libraries they need. The release's `sendspin-link-initramfs-packages.txt` lists each, name and version.
-- **The Linux root** (`sendspin-link-rootfs.tar.gz`, and in the bundle): Alpine's armv7 minirootfs (named and
-  checked in `linux/build-rootfs.sh`), the Alpine packages that script installs, and `linux/overlay/`. The release's
-  `sendspin-link-packages.txt` lists every package, name and version.
-- **Alpine's packages, in both:** their sources are Alpine's: each package's build recipe (APKBUILD, with its patches
-  and the upstream source it fetches) is in [aports](https://gitlab.alpinelinux.org/alpine/aports) on the branch of
-  the Alpine version the release was built from (`linux/build-rootfs.sh`: `ALPINE=`), and Alpine keeps the upstream
-  source archives on its distfiles mirror. Ask in the project's issues for a copy of any of them if those are gone.
+- **The player** (`sendspin-link-armv7`, and the same binary in the root): this repository at the tag (GitHub
+  attaches its source archive to every release), with sendspin-cpp at the submodule commit it names; the libraries
+  sendspin-cpp's build fetches are pinned there.
+- **The kernel** (in `sendspin-link-boot.img`): Linux's tarball from kernel.org, in the release's
+  `sendspin-link-sources.tar` (its sha256 is pinned in `kernel/fetch.sh`), with this repository's `kernel/patches/`,
+  `kernel/dts/`, `kernel/config/`, `kernel/initramfs/` and the scripts that build the image (`kernel/fetch.sh`,
+  `kernel/build.sh`, `kernel/mkfull.sh`, `kernel/mkboot.py`).
+- **Alpine's packages**, in the Linux root (`sendspin-link-rootfs.tar.gz`, and in the bundle: the armv7 minirootfs
+  and the packages `linux/build-rootfs.sh` installs) and in the initramfs (busybox-static, e2fsprogs and what they
+  need, aarch64): `sendspin-link-sources.txt` lists every one with its version, license, origin and the aports commit
+  it was built from, and `sendspin-link-sources.tar` holds, for each origin at that commit, its build recipe from
+  [aports](https://gitlab.alpinelinux.org/alpine/aports) (the APKBUILD with its patches and files) and every upstream
+  source file the recipe names, checked against the recipe's own sha512 (`tools/release-sources.py`).
+- **Our own scripts and configuration** in the root: `linux/overlay/` at the tag.
 
-Nothing of Amazon's is in a release: the Wi-Fi and Bluetooth firmware stays on each Link, copied from its own Fire OS
-partition.
+The licenses travel with the binaries too: the root holds this project's (`LICENSE`, `THIRD-PARTY.md`, the kernel's
+`COPYING`, sendspin-cpp's) in `/usr/share/licenses/sendspin-link/`, beside each Alpine package's own, and the release
+has them as `sendspin-link-licenses.tar.gz`.
+
+No proprietary file of Amazon's or MediaTek's (firmware, Fire OS) is in a release: the Wi-Fi and Bluetooth firmware
+stays on each Link, copied from its own Fire OS partition. (The kernel's codec, LED and thermal drivers ported from
+Amazon's GPL source are in it, as their source is here.)
 
 The Link's bootloader unlock (R0rt1z2's kamakiri for the Echo Link, from his XDA thread) is not part of this project, in any form: it is run by hand, as his thread says.

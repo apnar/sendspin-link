@@ -57,7 +57,10 @@ Which slot boots is kept in the misc partition's boot control block (at 0x360: t
 slot: priority, tries left, "successful"). lk boots the slot with the higher priority; for a slot not marked
 successful it takes a try at each boot, and when that try would leave none it boots the other slot instead (the
 block still names the first, with no tries left: the initramfs then marks it not bootable). So 4 tries give 3
-starts. (As seen on an unlocked Link: lk's own code reads as though its normal boot leaves the block alone.)
+starts. (As seen on an unlocked Link: lk's own code reads as though its normal boot leaves the block alone.) The
+initramfs of a good slot whose root is there also turns the other slot off while that slot has no root of its own
+(a fresh install writes the image into both boot partitions and the root into one), so lk never falls back into a
+slot that could only stay in the initramfs.
 
 An update never writes the running slot ([settings.md](settings.md#updates), `link-update`, `link-slot`):
 

@@ -57,7 +57,7 @@ boot_a or boot_b>` takes them from your own instead; nothing of its kernel or ra
 `JOBS=` sets `build.sh`'s and `mkfull.sh`'s parallel jobs.
 
 `DEBUG=0` makes an image without the bring-up aid: no root shell on the USB serial port (`ttyGS0`, the internal
-micro-USB). The default (`DEBUG=1`) keeps it: the way in when the network is not, and how the root is installed. A
+micro-USB). The default (`DEBUG=1`) keeps it: the way in when the network is not (the root is installed from TWRP either way). A
 `DEBUG=0` unit whose userdata does not mount, or that stays in the initramfs (`link.stay`, no Alpine root), has no
 shell and no SSH (dropbear comes with the root): fastboot and TWRP bring it back ([boot-chain.md](boot-chain.md#recovery)).
 

@@ -86,4 +86,5 @@ if [ -z "${NO_KEXEC:-}" ] && [ ! -x "$O/kexec" ]; then
      make -j"$(nproc)" > ../kexec-make.log 2>&1)
     aarch64-linux-gnu-strip -o "$O/kexec" "$D/$KEXEC/build/sbin/kexec"
 fi
-echo "fetch.sh: linux-$KVER, busybox, e2fsck and out/kexec ready"
+if [ -n "${NO_KEXEC:-}" ]; then echo "fetch.sh: linux-$KVER, busybox and e2fsck ready (no kexec)"
+else echo "fetch.sh: linux-$KVER, busybox, e2fsck and out/kexec ready"; fi
