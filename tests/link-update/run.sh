@@ -71,7 +71,7 @@ run() { "$LU" "$@"; }
 slot() { "$LS" "$@"; }
 field() { slot show | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 ver() { "$R/usr/local/bin/sendspin-link" -V; }
-reboots() { cat "$W/reboots" 2> /dev/null | wc -l | tr -d ' '; }
+reboots() { if [ -f "$W/reboots" ]; then wc -l < "$W/reboots" | tr -d ' '; else echo 0; fi; }
 # lk at power-up, as seen on the Link: the higher priority; a slot not proven takes a try, and when that leaves it
 # none, the other slot boots instead (the block still names the first, with no tries).  Prints the slot
 lk() {

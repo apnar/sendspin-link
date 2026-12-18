@@ -179,7 +179,7 @@ put_image() {
     d=$(part "boot_$OTH")
     n=$(stat -L -c %s "$1" 2> /dev/null)
     case "$1" in /dev/*) n=16777216 ;; esac
-    [ "${n:-0}" -gt 0 ] && [ "$n" -le 16777216 ] || fail "the boot image is too large"
+    { [ "${n:-0}" -gt 0 ] && [ "$n" -le 16777216 ]; } || fail "the boot image is too large"
     dd if="$1" of="$d" bs=1M count=16 conv=fsync 2> /dev/null || fail "boot_$OTH could not be written"
     [ -n "${LINK_PARTS:-}" ] || { sync; echo 3 > /proc/sys/vm/drop_caches; } 2> /dev/null
     [ "$(head -c "$n" "$1" | sha256sum)" = "$(head -c "$n" "$d" | sha256sum)" ] || fail "boot_$OTH did not read back right"

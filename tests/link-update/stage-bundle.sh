@@ -28,7 +28,7 @@ v=$(tar -xOf "$B" version)
 fail() { echo "stage-bundle: $*" >&2; echo "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -qx "version=$v" || fail "not installed as $v"
 printf '%s\n' "$out" | grep -qx 'reboot=1' || fail "no reboot asked for"
-[ -x "$LX/root-b/bin/busybox" ] && [ -x "$LX/root-b/usr/local/bin/sendspin-link" ] || fail "slot b's root incomplete"
+{ [ -x "$LX/root-b/bin/busybox" ] && [ -x "$LX/root-b/usr/local/bin/sendspin-link" ]; } || fail "slot b's root incomplete"
 [ -L "$LX/root-b/root/.ssh/authorized_keys" ] || fail "root's authorized_keys is not the link to userdata"
 # its Links must be able to check the next release: minisign and exactly this repository's keys
 [ -x "$LX/root-b/usr/bin/minisign" ] || fail "the root has no minisign"

@@ -10,7 +10,7 @@ set -e
 OUT=${1:?OUT.tar}
 IMG=${2:-kernel/out/boot-mainline-full.img}
 ROOT=${3:-linux/out/rootfs.tar}
-[ -f "$IMG" ] && [ -f "$ROOT" ] || { echo "make-bundle.sh: no $IMG or $ROOT" >&2; exit 1; }
+{ [ -f "$IMG" ] && [ -f "$ROOT" ]; } || { echo "make-bundle.sh: no $IMG or $ROOT" >&2; exit 1; }
 [ "$(head -c 8 "$IMG")" = "ANDROID!" ] || { echo "make-bundle.sh: $IMG is not a boot image" >&2; exit 1; }
 [ "$(stat -c %s "$IMG")" -le 16777216 ] || { echo "make-bundle.sh: $IMG is over 16 MiB" >&2; exit 1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

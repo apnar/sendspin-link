@@ -40,7 +40,7 @@ check_dir() {
         die "the bundle's root has no minisign: its Links could not check the next release"
     want=$(git -C "$H" ls-tree --name-only "$TAG" keys/ | sed 's|^keys/||' | grep '\.pub$' | sort)
     have=$(tar -xOf "$1/sendspin-link-system.tar" rootfs.tar.gz | tar -tzf - | sed -n 's|^\./etc/sendspin-link/keys/\(.*\.pub\)$|\1|p' | sort)
-    [ -n "$want" ] && [ "$want" = "$have" ] || die "the bundle's root has the keys '$have', the tag has '$want'"
+    { [ -n "$want" ] && [ "$want" = "$have" ]; } || die "the bundle's root has the keys '$have', the tag has '$want'"
     for k in $want; do
         tar -xOf "$1/sendspin-link-system.tar" rootfs.tar.gz | tar -xzOf - "./etc/sendspin-link/keys/$k" > "$1/.root.pub"
         git -C "$H" show "$TAG:keys/$k" > "$1/.tag.pub"
