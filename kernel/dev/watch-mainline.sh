@@ -1,5 +1,5 @@
 #!/bin/bash
-# On the tether host: watch for the Echo Link's mainline kernel and capture what it says.
+# On the computer at the Link's USB port: watch for the Echo Link's mainline kernel and capture what it says.
 #  - the USB gadget (Linux Foundation CDC composite, 0525:a4aa): its ACM port (the kernel console, console=ttyGS0)
 #    into $OUT/console.log, its ECM interface gets 10.217.46.1/30 (the Link is .2)
 #  - the Link's address (LINK_IP, if given): pings into $OUT/events.log

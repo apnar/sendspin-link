@@ -23,7 +23,7 @@ cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/libc.musl-aarch64.so.1"
 for l in libext2fs.so.2 libcom_err.so.2 libblkid.so.1 libuuid.so.1 libe2p.so.2 libeconf.so.0; do
     cp -L $E/usr/lib/$l "$T/initramfs/usr/lib/"
 done
-# bring-up aids (the root shell on the USB serial, logs into swdl): DEBUG=0 leaves them out, for an image to hand out
+# the bring-up aid (the root shell on the USB serial): DEBUG=0 leaves it out, for an image to hand out
 [ "${DEBUG:-1}" = 1 ] && : > "$T/initramfs/etc/sl-debug"
 # no real-time clock: the time is wrong this early, so no time-based checks (the mount count still triggers them)
 printf '[options]\n\tbroken_system_clock = 1\n' > "$T/initramfs/etc/e2fsck.conf"
@@ -31,9 +31,9 @@ printf '[options]\n\tbroken_system_clock = 1\n' > "$T/initramfs/etc/e2fsck.conf"
 # checks; nothing of its kernel or ramdisk is used
 [ -f "$STOCK_BOOT" ] || { echo "mkfull.sh: STOCK_BOOT=<the Link's stock boot image> is required" >&2; exit 1; }
 # The initramfs goes into the kernel itself (CONFIG_INITRAMFS_SOURCE): an unlocked Link boots boot_a/boot_b in lk's
-# normal mode, which hands the kernel no ramdisk (only SWDL and recovery do; docs/boot-chain.md).  The image's own
-# ramdisk is an empty archive, which the tether's SWDL boot unpacks over the built-in one.  Only the initramfs and the
-# link step are redone: build.sh's config has INITRAMFS_SOURCE empty, this sets it on out/.config for this one build.
+# normal mode, which hands the kernel no ramdisk (docs/boot-chain.md).  The image's own ramdisk is an empty archive
+# (the format wants one).  Only the initramfs and the link step are redone: build.sh's config has INITRAMFS_SOURCE
+# empty, this sets it on out/.config for this one build.
 K=$PWD/linux-6.18.67
 python3 -I mkboot.py --initramfs "$T/initramfs" --busybox dl/apk/x/bin/busybox.static --cpio-out "$PWD/out/initramfs.cpio"
 "$K/scripts/config" --file out/.config --set-str INITRAMFS_SOURCE "$PWD/out/initramfs.cpio" \

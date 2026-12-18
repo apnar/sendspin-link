@@ -12,7 +12,7 @@
 # LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
 #
 # SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
-# only way in is the USB gadget's console (ttyGS0) on the tether host.
+# only way in is the USB gadget's console (ttyGS0) on the computer at the Link's USB port.
 set -e
 if [ -z "$SSH_KEY" ] || [ ! -f "$SSH_KEY" ]; then echo "SSH_KEY=<public key file> is required" >&2; exit 2; fi
 H=$(cd "$(dirname "$0")" && pwd)

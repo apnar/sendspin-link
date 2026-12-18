@@ -5,4 +5,3 @@ linux/rootfs/
 ref/
 __pycache__/
 tramp.bin
-preloader-patched.bin

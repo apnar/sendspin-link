@@ -33,8 +33,8 @@ link-alive < /dev/null > /dev/null 2>&1 &       # restarts sendspin-link if its 
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to a file in /run, kept small (256 kB and one rotation)
 dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
 
-# After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's log into
-# swdl + 28 MiB (the initramfs keeps its own at + 24 MiB), where a BROM session can read it whatever became of the
+# After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's state into
+# /data/sendspin-linux/boot-diag.txt (beside the initramfs's init.log), which TWRP can read whatever became of the
 # network
 (
     sleep 30
@@ -45,12 +45,8 @@ dropbear -R -s -p 22                             # keys only (/root/.ssh/authori
     else
         echo "NOT healthy $(cat /proc/uptime)"
     fi
-    { echo DIAGLOG; date; cat $L; echo "== ip"; ip addr; ip route; echo "== ps"; ps; echo "== dmesg"; dmesg | tail -n 300
-      echo "== log"; tail -n 50 /data/local/sendspin-link/log; echo DIAGEND; } > /run/diag.txt 2>&1
-    # swdl by its name, not its number (a kernel that numbers the eMMC differently must not get this)
-    SWDL=$(for p in /sys/class/block/mmcblk0p*; do grep -q '^PARTNAME=swdl$' "$p"/uevent && echo "/dev/${p##*/}"; done)
-    # (not from a release image: kernel/mkfull.sh DEBUG=0 leaves the bring-up aids out)
-    [ -n "$SWDL" ] && [ ! -e /data/sendspin-linux/boot-release ] &&
-        dd if=/run/diag.txt of="$SWDL" bs=4096 seek=7168 count=512 conv=notrunc 2>/dev/null
+    D=/data/sendspin-linux/boot-diag.txt
+    { date; cat $L; echo "== ip"; ip addr; ip route; echo "== ps"; ps; echo "== dmesg"; dmesg | tail -n 300
+      echo "== log"; tail -n 50 /data/local/sendspin-link/log; } > $D.new 2>&1 && mv $D.new $D
 ) &
 echo "link-boot done $(cat /proc/uptime)"

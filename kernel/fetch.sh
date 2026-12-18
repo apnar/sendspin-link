@@ -61,7 +61,7 @@ fetch_apk() {   # fetch_apk DIR PACKAGE...
     (cd "$dir" && $A --update-cache fetch --recursive "$@" > /dev/null)
     (cd "$dir" && $A verify ./*.apk)
     for a in "$dir"/*.apk; do tar -xzf "$a" -C "$dir/x" 2>/dev/null; done
-    rm -rf "$dir/root"
+    rm -rf "${dir:?}/root"
 }
 [ -x "$D/apk/x/bin/busybox.static" ] || fetch_apk "$D/apk" busybox-static
 [ -x "$D/apk/e2fs/x/sbin/e2fsck" ] || fetch_apk "$D/apk/e2fs" e2fsprogs

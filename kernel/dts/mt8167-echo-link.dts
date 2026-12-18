@@ -2,7 +2,7 @@
 /*
  * Amazon Echo Link ("sapphire"), MediaTek MT8167, on a mainline kernel.
  *
- * The eMMC, Ethernet, the USB gadget on the micro-USB (a debug console and network to the host the tether runs on),
+ * The eMMC, Ethernet, the USB gadget on the micro-USB (a debug console and network to the computer at that port),
  * the watchdog, UART0, the audio front end and its codecs, the LEDs, the knob, the button, the jack switches, Wi-Fi
  * (MSDC2), the CPU supply with frequency scaling, and the thermal sensors.
  *
@@ -399,7 +399,7 @@
 	status = "okay";
 };
 
-/* the micro-USB that the tether host is plugged into: a gadget (ACM console + ECM network) */
+/* the internal micro-USB: a gadget (ACM console + ECM network) for the computer plugged in there */
 /* the MT7668 on MSDC2: SDIO function 1 is the Wi-Fi (037a:7608), function 2 Bluetooth */
 &mmc2 {
 	pinctrl-names = "default", "state_uhs";

@@ -3,9 +3,9 @@
 # Start a newly built kernel on the running mainline Link through kexec: no bootloader, no button.
 #   kexec-into.sh [--dtb]     --dtb: the freshly built DTB instead of the running one (which lk filled in); it is
 #                             loaded with kexec -c (kexec_load), since kexec_file_load on arm64 ignores a DTB
-# Copies Image, the initramfs (from out/boot-mainline-full.img) and kexec to /data/sendspin-linux/mainline on the
-# Link, loads them with the running command line (lk's, with the MAC) and jumps.  A hang ends in a watchdog reset
-# (stock Alexa; a short hold boots swdl again).
+# Copies Image (the initramfs is built into it; the image's own ramdisk, from out/boot-mainline-full.img, is empty)
+# and kexec to /data/sendspin-linux/mainline on the Link, loads them with the running command line (lk's) and jumps.
+# A hang ends in a watchdog reset: the bootloader boots the installed image (boot_a/boot_b) again.
 set -e
 cd "$(dirname "$0")/.."     # kernel/
 # LINK: the Link's ssh target (default root@echo-link.local); SSH_KEY: the key to use, if not the default

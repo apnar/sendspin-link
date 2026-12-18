@@ -1,8 +1,8 @@
 #!/bin/sh
 # reboot: marks the shutdown as a restart (busybox init runs the same ::shutdown script for reboot, halt and
 # poweroff), so link-down restarts through kexec (the ordinary reboot if that cannot load).
-# reboot -f skips init (and so link-down): it takes the kexec path here directly where it can, since a hardware
-# reset boots stock Fire OS without the tether.
+# reboot -f skips init (and so link-down): it takes the kexec path here directly where it can, the quicker way
+# back (a hardware reset goes through the bootloader, which boots the same image).
 touch /run/link-reboot
 for a in "$@"; do
     case "$a" in
@@ -14,7 +14,7 @@ for a in "$@"; do
             mount -o remount,ro / 2>/dev/null || echo "reboot: / stayed read-write" > /dev/kmsg
             echo "reboot -f: restarting through kexec" > /dev/kmsg
             /run/kexec/kexec -e
-            # kexec did not jump: the hardware reset after all (it boots stock Fire OS without the tether)
+            # kexec did not jump: the hardware reset after all (the bootloader boots the image again)
             echo "reboot -f: kexec failed, resetting" > /dev/kmsg
         fi ;;
     esac

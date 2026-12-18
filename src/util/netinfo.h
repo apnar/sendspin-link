@@ -21,7 +21,7 @@ std::string linknet_iface();
 inline constexpr const char* SETUP_AP_ADDR = "10.94.173.1";
 inline constexpr uint32_t SETUP_AP_NET = 0x0a5ead00, SETUP_AP_MASK = 0xfffffff0;   // 10.94.173.0/28 (host order)
 inline constexpr const char* SETUP_AP_IFACE = "ap0";
-// The USB gadget's network (the initramfs): a /30, the tether host 10.217.46.1, the Link 10.217.46.2
+// The USB gadget's network (the initramfs): a /30, the computer on the USB cable 10.217.46.1, the Link 10.217.46.2
 inline constexpr const char* USB_ADDR = "10.217.46.2";
 
 // Whether a client is on the setup access point, judged by where its connection came from, never by which of the

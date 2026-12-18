@@ -1080,10 +1080,8 @@ $("#factory-btn").addEventListener("click", async () => {
 });
 $("#reboot-btn").addEventListener("click", async () => {
   if (!confirm(caps.reboot_returns ?
-      "Reboot the Link?\n\nIt restarts straight back into sendspin-link (about 10–15 s). Only a power cut needs the " +
-      "tethered boot again." :
-      "Reboot the Link?\n\nkexec is not available, so it comes back as stock Alexa: the tethered boot " +
-      "(a short press of the action button while powering it on) is needed to get back to sendspin-link.")) return;
+      "Reboot the Link?\n\nIt restarts straight back into sendspin-link (about 15 s)." :
+      "Reboot the Link?\n\nIt restarts through the bootloader (about 40 s).")) return;
   const m = $("#maint-msg");
   try { await post("/api/reboot", {}); msg(m, "Rebooting.", "warn"); } catch (e) { msg(m, e.message, "err"); }
 });

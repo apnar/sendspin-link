@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Echo Link mainline boot image for the swdl partition.
+"""Echo Link mainline boot image for the boot_a/boot_b partitions.
 
   mkboot.py --stock BOOT_B.img --image Image.gz --dtb link.dtb --initramfs DIR --out OUT.img [--cmdline "..."]
   mkboot.py --initramfs DIR --busybox BUSYBOX --cpio-out OUT.cpio   (the initramfs alone, for the kernel to embed)
@@ -14,8 +14,8 @@ header's kernel_addr, which lk wants 512 KiB aligned and which a modern arm64 ke
 (the Link's does not).
 
 The kernel carries the initramfs itself (kernel/mkfull.sh: --cpio-out, CONFIG_INITRAMFS_SOURCE) and the image's
-ramdisk is empty (--ramdisk-empty): lk hands the kernel the image's ramdisk only in its SWDL and recovery modes, and
-an unlocked Link boots boot_a/boot_b in lk's normal mode, which leaves it out (docs/boot-chain.md).
+ramdisk is empty (--ramdisk-empty): lk boots boot_a/boot_b in its normal mode, which hands the kernel no ramdisk
+(docs/boot-chain.md).
 
 lk copies the header's command line through a 200-byte buffer and puts its own console= and earlycon= in front:
 the last console= here is the preferred one (/dev/console), the others replay the log buffer."""
