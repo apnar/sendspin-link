@@ -9,7 +9,6 @@
 #include <map>
 #include <sstream>
 
-#include "util/fs.h"
 #include "util/log.h"
 #include "util/proc.h"
 #include "util/text.h"
@@ -57,8 +56,9 @@ std::string Updater::status_json() const {
     if (!enabled_) return "null";
     auto r = kv(sl::proc::capture({LINK_UPDATE, "status"}, 10));
     return sl::Json()
+        .add("slot", r["slot"])
         .add("prev", r["prev"] == "1")
-        .add("prev_version", r["prev_version"])
+        .add("prev_version", r["other_version"])
         .add("trial", !r["trial"].empty())
         .add("last", r["last"])
         .add("root", static_cast<int>(sl::to_long(r["root"], 0)))
@@ -78,46 +78,48 @@ std::string Updater::check_json() const {
         .str();
 }
 
-std::string Updater::install_json(bool* restart) const {
+std::string Updater::install_json(bool* reboot) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
     auto c = kv(sl::proc::capture({LINK_UPDATE, "check"}, 40));
     if (!c.count("tag")) return failed(c);
     if (compare(version_, c["tag"]) == "same") return sl::json_fail("already on " + c["tag"]);
     LOGI("update", "downloading %s", c["tag"].c_str());
-    auto r = kv(sl::proc::capture({LINK_UPDATE, "fetch", c["url"], c["sum"]}, 180));
+    auto r = kv(sl::proc::capture({LINK_UPDATE, "fetch", c["url"], c["sum"]}, 360));
     if (!r.count("version")) return failed(r);
-    LOGI("update", "%s staged: restarting into it", r["version"].c_str());
-    *restart = true;
+    LOGI("update", "%s installed into the other slot: rebooting into it", r["version"].c_str());
+    *reboot = r["reboot"] == "1";
     return sl::Json().add("ok", true).add("version", r["version"]).str();
 }
 
-std::string Updater::rollback_json(bool* restart) const {
+std::string Updater::rollback_json(bool* reboot) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
     auto r = kv(sl::proc::capture({LINK_UPDATE, "rollback"}, 20));
     if (!r.count("version")) return failed(r);
-    LOGI("update", "going back to %s", r["version"].c_str());
-    *restart = true;
+    LOGI("update", "going back to %s: rebooting into the other slot", r["version"].c_str());
+    *reboot = r["reboot"] == "1";
     return sl::Json().add("ok", true).add("version", r["version"]).str();
 }
 
 std::string Updater::upload_path() const { return std::string(UPDATE_DIR) + "/upload"; }
 
-std::string Updater::stage_json(const std::string& file, bool* restart) const {
+std::string Updater::stage_json(const std::string& file, bool* reboot) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
-    auto r = kv(sl::proc::capture({LINK_UPDATE, "stage", file}, 30));
+    auto r = kv(sl::proc::capture({LINK_UPDATE, "stage", file}, 180));
     if (!r.count("version")) {
         ::unlink(file.c_str());
         return failed(r);
     }
-    LOGI("update", "uploaded %s staged: restarting into it", r["version"].c_str());
-    *restart = true;
+    LOGI("update", "uploaded %s installed into the other slot: rebooting into it", r["version"].c_str());
+    *reboot = r["reboot"] == "1";
     return sl::Json().add("ok", true).add("version", r["version"]).str();
 }
 
 bool Updater::confirm_if_due(int64_t running_ms, bool healthy) {
     if (!enabled_ || confirmed_ || failed_ || running_ms < 60000) return false;
-    if (!sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) {
-        confirmed_ = true;   // (no trial: nothing to decide)
+    // link-update decides whether the slot is on trial: once is enough for a slot that is not
+    const bool trial = !kv(sl::proc::capture({LINK_UPDATE, "status"}, 10))["trial"].empty();
+    if (!trial) {
+        confirmed_ = true;
         return false;
     }
     if (healthy) {
@@ -136,5 +138,5 @@ bool Updater::confirm_if_due(int64_t running_ms, bool healthy) {
 }
 
 void Updater::stopped() const {
-    if (enabled_ && sl::fs::exists(std::string(UPDATE_DIR) + "/trial")) sl::proc::run({LINK_UPDATE, "stopped"});
+    if (enabled_) sl::proc::run({LINK_UPDATE, "stopped"});
 }

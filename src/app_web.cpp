@@ -136,7 +136,7 @@ void App::start_web() {
     if (updater_->enabled()) {
         Updater* u = updater_.get();
         auto restarting = [this](bool r, std::string j) {
-            if (r) restart_for("an update", RESTART_AFTER_MS);   // after the page has had the answer
+            if (r) reboot_for("an update: into the other slot", RESTART_AFTER_MS);   // after the page has had the answer
             return j;
         };
         wh.update_check = [u] { return u->check_json(); };

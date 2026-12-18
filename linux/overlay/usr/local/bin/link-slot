@@ -1,0 +1,124 @@
+#!/bin/sh
+# link-slot: the bootloader's A/B slots, kept in the misc partition (the boot control block at 0x360: the magic
+# "\0ABB", a version byte, then one byte a slot: priority in bits 0-3, tries left in bits 4-6, "successful" in bit 7).
+# lk boots the slot with the higher priority and does nothing else with the block on its normal boot (no try is
+# counted, nothing is written: docs/boot-chain.md), so the tries and the way back are ours: the initramfs takes a try
+# at each boot of a slot that has not proven itself (`boot`), link-update marks it good once it has (`good`).
+# Priorities: the slot to boot 15, the other 14 while it is bootable, 0 when it is not (never two alike above 0:
+# lk resets the block to its defaults then).
+#
+#   link-slot show              current=, active=, a_prio= a_tries= a_ok= and the same for b
+#   link-slot current           the running slot (androidboot.slot_suffix; a without one)
+#   link-slot other             the other one
+#   link-slot activate S trial  boot S next, on trial (3 tries, not good yet); the running slot stays bootable
+#   link-slot activate S good   boot S next, as a known good slot
+#   link-slot good              the running slot has proven itself (no write when it already is)
+#   link-slot bad S             S not bootable
+#   link-slot boot              the initramfs, at each boot: a slot on trial takes one try; with none left it is
+#                               marked bad and the exit is 3 when the other slot can boot (the caller reboots)
+#
+# For the tests: LINK_PARTS (a folder with a file for each partition, by name), LINK_CMDLINE (a file in place of
+# /proc/cmdline).
+set -u
+OFF=864          # 0x360
+TRIES=3
+
+part() {
+    if [ -n "${LINK_PARTS:-}" ]; then echo "$LINK_PARTS/$1"; return; fi
+    p=$(grep -l "^PARTNAME=$1\$" /sys/class/block/*/uevent 2> /dev/null | head -n 1)
+    [ -n "$p" ] && echo "/dev/$(basename "$(dirname "$p")")"
+}
+current() {
+    s=$(sed -n 's/.*androidboot\.slot_suffix=_\([ab]\).*/\1/p' "${LINK_CMDLINE:-/proc/cmdline}" 2> /dev/null)
+    echo "${s:-a}"
+}
+other() { if [ "$1" = a ]; then echo b; else echo a; fi; }
+
+MISC=$(part misc)
+[ -n "$MISC" ] || { echo "link-slot: no misc partition" >&2; exit 1; }
+
+# The block's 8 bytes as decimals into B0..B7, and the two slots' bytes into SA and SB (0 0 for a block that is not
+# valid: no magic)
+load() {
+    # shellcheck disable=SC2046  # (the 8 numbers into $1..$8)
+    set -- $(dd if="$MISC" bs=1 skip=$OFF count=8 2> /dev/null | od -An -tu1)
+    [ $# = 8 ] || set -- 0 0 0 0 0 0 0 0
+    VALID=0
+    [ "$1 $2 $3 $4" = "0 65 66 66" ] && VALID=1
+    REC=$8
+    if [ $VALID = 1 ]; then SA=$6 SB=$7; else SA=0 SB=0 REC=0; fi
+}
+byte() { if [ "$1" = a ]; then echo "$SA"; else echo "$SB"; fi; }
+prio() { echo $(($(byte "$1") & 15)); }
+tries() { echo $((($(byte "$1") >> 4) & 7)); }
+ok() { echo $(($(byte "$1") >> 7)); }
+mk() { echo $(($1 | ($2 << 4) | ($3 << 7))); }      # priority, tries, good -> the byte
+setb() { if [ "$1" = a ]; then SA=$2; else SB=$2; fi; }
+# The block back, all 8 bytes (the magic and version too, so a block that was not valid becomes one), flushed
+save() {
+    out=""
+    for v in 0 65 66 66 1 "$SA" "$SB" "$REC"; do out="$out\\$(printf '%03o' "$v")"; done
+    # shellcheck disable=SC2059  # (the octal escapes are the format)
+    printf "$out" | dd of="$MISC" bs=1 seek=$OFF conv=notrunc,fsync 2> /dev/null
+}
+active() { if [ "$(prio a)" -ge "$(prio b)" ]; then echo a; else echo b; fi; }
+
+load
+CUR=$(current)
+case "${1:-}" in
+show)
+    echo "valid=$VALID"
+    echo "current=$CUR"
+    echo "active=$(active)"
+    for s in a b; do echo "${s}_prio=$(prio $s) ${s}_tries=$(tries $s) ${s}_ok=$(ok $s)"; done ;;
+current) echo "$CUR" ;;
+other) other "$CUR" ;;
+activate)
+    s=${2:-}; how=${3:-}
+    case "$s$how" in atrial | agood | btrial | bgood) ;; *) echo "usage: link-slot activate a|b trial|good" >&2; exit 2 ;; esac
+    o=$(other "$s")
+    if [ "$how" = trial ]; then setb "$s" "$(mk 15 $TRIES 0)"; else setb "$s" "$(mk 15 0 1)"; fi
+    # the other stays bootable below it (the way back), or stays off
+    if [ "$(prio "$o")" -gt 0 ]; then setb "$o" "$(mk 14 "$(tries "$o")" "$(ok "$o")")"; fi
+    save ;;
+good)
+    [ $VALID = 1 ] && [ "$(ok "$CUR")" = 1 ] && [ "$(prio "$CUR")" -gt 0 ] && exit 0
+    p=$(prio "$CUR"); [ "$p" -gt 0 ] || p=15
+    setb "$CUR" "$(mk "$p" 0 1)"
+    save ;;
+bad)
+    s=${2:-}
+    case "$s" in a | b) ;; *) echo "usage: link-slot bad a|b" >&2; exit 2 ;; esac
+    setb "$s" 0
+    o=$(other "$s")
+    [ "$(prio "$o")" -gt 0 ] && setb "$o" "$(mk 15 "$(tries "$o")" "$(ok "$o")")"
+    save ;;
+boot)
+    o=$(other "$CUR")
+    # no block (never written, or cleared): this slot is the one that boots, as lk took it, and it is good
+    if [ $VALID = 0 ]; then
+        setb "$CUR" "$(mk 15 0 1)"; setb "$o" 0
+        save
+        echo "boot control set up: slot $CUR"
+        exit 0
+    fi
+    [ "$(ok "$CUR")" = 1 ] && exit 0
+    t=$(tries "$CUR")
+    if [ "$t" -gt 0 ]; then
+        setb "$CUR" "$(mk "$(prio "$CUR")" $((t - 1)) 0)"
+        save
+        echo "slot $CUR on trial: $((t - 1)) more starts after this one"
+        exit 0
+    fi
+    if [ "$(prio "$o")" -gt 0 ]; then
+        setb "$CUR" 0; setb "$o" "$(mk 15 "$(tries "$o")" "$(ok "$o")")"
+        save
+        echo "slot $CUR used up its tries without proving itself: back to slot $o"
+        exit 3
+    fi
+    # nothing to go back to: keep booting this one rather than nothing
+    setb "$CUR" "$(mk 15 0 0)"
+    save
+    echo "slot $CUR used up its tries, and slot $o cannot boot: staying on $CUR" ;;
+*) echo "usage: link-slot show|current|other|activate S trial|good|good|bad S|boot" >&2; exit 2 ;;
+esac

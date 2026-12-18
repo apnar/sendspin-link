@@ -12,9 +12,12 @@
 # LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
 #
 # SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
-# only way in is the USB gadget's console (ttyGS0) on the computer at the Link's USB port.
+# only way in is the USB gadget's console (ttyGS0) on the computer at the Link's USB port.  SSH_KEY=none builds a
+# root without one, for a release's system bundle: an update carries the Link's own keys over (link-update).
 set -e
-if [ -z "$SSH_KEY" ] || [ ! -f "$SSH_KEY" ]; then echo "SSH_KEY=<public key file> is required" >&2; exit 2; fi
+if [ "$SSH_KEY" != none ] && { [ -z "$SSH_KEY" ] || [ ! -f "$SSH_KEY" ]; }; then
+    echo "SSH_KEY=<public key file> is required (or SSH_KEY=none for a release's root)" >&2; exit 2
+fi
 H=$(cd "$(dirname "$0")" && pwd)
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
@@ -63,7 +66,7 @@ fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
-install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
+[ "$SSH_KEY" = none ] || install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .

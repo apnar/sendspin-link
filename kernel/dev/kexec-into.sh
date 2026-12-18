@@ -2,20 +2,18 @@
 # shellcheck disable=SC2086,SC2029  # K: ssh options (several words); the remote commands expand here on purpose
 # Start a newly built kernel on the running mainline Link through kexec: no bootloader, no button.
 #   kexec-into.sh [--dtb]     --dtb: the freshly built DTB instead of the running one (which lk filled in); it is
-#                             loaded with kexec -c (kexec_load), since kexec_file_load on arm64 ignores a DTB
-# Copies Image (the initramfs is built into it; the image's own ramdisk, from out/boot-mainline-full.img, is empty)
-# and kexec to /data/sendspin-linux/mainline on the Link, loads them with the running command line (lk's) and jumps.
-# A hang ends in a watchdog reset: the bootloader boots the installed image (boot_a/boot_b) again.
+#                             loaded with kexec -c (kexec_load), since kexec_file_load on arm64 ignores a DTB.  That
+#                             DTB has no IDME node (lk adds it), so the Link comes up with lk's MAC: Amazon's, the
+#                             same on every Link (docs/boot-chain.md): another name and Home Assistant device
+# Copies Image, its initramfs (out/initramfs.cpio from mkfull.sh, sent as the initrd too: an Image from build.sh
+# alone has none built in) and kexec to /data/sendspin-linux/mainline on the Link, loads them with the running
+# command line (lk's) and jumps.  A hang ends in a watchdog reset: the bootloader boots the installed image again.
 set -e
 cd "$(dirname "$0")/.."     # kernel/
 # LINK: the Link's ssh target (default root@echo-link.local); SSH_KEY: the key to use, if not the default
 L=${LINK:-root@echo-link.local}; K="${SSH_KEY:+-i $SSH_KEY} -o ConnectTimeout=8"
-python3 -I - <<'PY'
-import struct
-d=open('out/boot-mainline-full.img','rb').read()
-ksz,ka,rsz,ra,ssz,sa,tags,page=struct.unpack('<8I',d[8:40]); P=lambda n:(n+page-1)//page*page
-open('out/initramfs.cpio.gz','wb').write(d[page+P(ksz):page+P(ksz)+rsz])
-PY
+[ -s out/initramfs.cpio ] || { echo "kexec-into.sh: no out/initramfs.cpio (run mkfull.sh)" >&2; exit 1; }
+gzip -9 -n < out/initramfs.cpio > out/initramfs.cpio.gz
 ssh $K $L mkdir -p /data/sendspin-linux/mainline
 scp -O -q $K out/kexec out/arch/arm64/boot/Image out/initramfs.cpio.gz out/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb $L:/data/sendspin-linux/mainline/
 DTB=; [ "$1" = --dtb ] && DTB="--dtb=mt8167-echo-link.dtb"

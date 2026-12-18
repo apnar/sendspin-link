@@ -311,6 +311,11 @@ bool App::loop_once() {
         LOGI("main", "restarting for new settings");
         return false;
     }
+    if (int64_t at = reboot_at_.load(); at && mono_ms() >= at) {
+        reboot_at_.store(0);
+        LOGI("main", "rebooting: %s", stop_reason_.load());
+        sl::proc::run({"/sbin/reboot"}, false);   // (init's shutdown stops this player: link-down)
+    }
     apply_settings();
     refresh_status();
     std::string time_source;

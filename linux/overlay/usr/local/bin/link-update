@@ -1,82 +1,84 @@
 #!/bin/sh
-# link-update: updates of the player itself (the sendspin-link binary; the kernel and the Alpine root are updated by
-# hand, docs/install.md).  A new binary is staged as update/sendspin-link.new; `boot` (sendspin-link-run, before
-# each start of the player) puts it in place, keeps the one it replaces as update/sendspin-link.prev, and starts a
-# trial: the player confirms it once it has run for a minute with its parts up (`confirm`).  Three starts after a
-# crash (not after an orderly stop: `stopped`), or one start that never got its parts up in 5 minutes (`failed`),
-# and the previous binary comes back by itself.
+# link-update: updates of the whole system (the boot image, the Alpine root and the player in it) through the Link's
+# two slots.  The running slot is never written: an update goes into the other one (its boot partition, boot_a or
+# boot_b, and its root, /data/sendspin-linux/root-a or root-b), which is then made the one to boot, on trial, and the
+# Link reboots into it.  On trial the new slot has to prove itself: the player confirms it once it has run for a
+# minute with its parts up (`confirm`: link-slot marks it good).  Until then the way back is automatic:
+#   - the initramfs takes one of its 3 tries at every boot (link-slot boot), and resets into the old slot when none
+#     is left; a start stuck before the root's watchdog opens is reset by the kernel's watchdog open timeout (120 s);
+#   - three starts of the player that ended in a crash (`boot`, not after an orderly stop: `stopped`), or one start
+#     that never got its parts up in 5 minutes (`failed`): the old slot is booted at once.
+# The old slot stays as it was, so "Go back" (`rollback`) boots it again whenever it is wanted.
 #
-# Power cuts: every file is put in place by a copy, checked against its sha256 (kept beside it), flushed to disk and
-# renamed, so a cut leaves either the old file or the whole new one; a staged or kept file that does not match its
-# sum is never installed.  The kept copy is replaced only when no trial runs (it is then the last version that was
-# kept), and not when the binary in place already is the staged one (an install cut short and run again).
+# What goes in:
+#   - a release's system bundle (sendspin-link-system.tar: version, SHA256SUMS, boot.img, rootfs.tar.gz): the image
+#     into the other boot partition, the root into the other root folder;
+#   - a player binary (sendspin-link-armv7, or one built by hand): the other slot becomes a copy of the running one
+#     (the image too) with that binary in it.
+# The unit's own files in the root go along: the SSH host keys (/etc/dropbear) and /root/.ssh/authorized_keys.
+# Settings, the player's state and the network settings are on userdata, outside both roots, and shared.
 #
-#   link-update boot                sendspin-link-run, at each start
-#   link-update confirm VERSION     the player, a minute after its start, while a trial runs
-#   link-update stopped             the player, after an orderly stop while a trial runs (that start is not counted)
-#   link-update failed              the player, when its parts are still not up after 5 minutes of a trial: the
-#                                   previous binary is put back at the next start
+#   link-update boot                sendspin-link-run, at each start of the player
+#   link-update confirm VERSION     the player, a minute after its start with its parts up (a no-op when the slot
+#                                   is not on trial)
+#   link-update stopped             the player, after an orderly stop (that start is not counted)
+#   link-update failed              the player, when its parts are still not up after 5 minutes: back to the old
+#                                   slot, if on trial
 #   link-update check               the latest release on GitHub: tag=, url=, sum= lines
-#   link-update fetch URL SUM_URL   download a release's binary and its .sha256, check, stage
-#   link-update stage FILE          an uploaded binary: check, stage (the file is moved; a path, or a name here)
-#   link-update rollback            stage the previous binary again (when its copy is whole)
-#   link-update status              prev=, prev_version=, trial=, last=, root= lines
-#
-# A new binary must run here (`-V`) and need no newer Linux root than this one (its `needs-root=` against
-# /etc/sendspin-link/root): a player that relies on a script the root does not have yet is not staged.
+#   link-update fetch URL SUM_URL   download a release's bundle and its .sha256, check, install
+#   link-update stage FILE          an uploaded bundle or player: check, install (the file is removed)
+#   link-update rollback            boot the other slot (the version before)
+#   link-update status              slot=, version=, other=, other_version=, prev=, trial=, last=, root= lines
+# An install answers version= and reboot=1 (the caller reboots, after it has answered the page); a way back that
+# reboots by itself answers fallback=1.
 #
 # Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
-# happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_UPDATE_MACHINE (the ELF machine a
-# binary must be for: 40, ARM), LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too).
+# happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_PARTS and LINK_CMDLINE (as link-slot's),
+# LINK_UPDATE_REBOOT (the command that reboots), LINK_UPDATE_MACHINE (the ELF machine a binary must be for: 40, ARM),
+# LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too).
 set -u
 R=${LINK_UPDATE_ROOT:-}
-U=$R/data/sendspin-linux/update
+LX=$R/data/sendspin-linux
+U=$LX/update
 BIN=$R/usr/local/bin/sendspin-link
+SLOT=${LINK_SLOT:-$R/usr/local/bin/link-slot}
+REBOOT=${LINK_UPDATE_REBOOT:-/sbin/reboot}
 REPO=${LINK_UPDATE_REPO:-apnar/sendspin-link}
 API=${LINK_UPDATE_API:-https://api.github.com}
 MACHINE=${LINK_UPDATE_MACHINE:-40}
-ASSET=sendspin-link-armv7
+ASSET=sendspin-link-system.tar
 TRIES=3
 mkdir -p "$U"
-
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
 fail() { echo "error=$*"; log "failed: $*"; exit 1; }
 last() { echo "$(date '+%Y-%m-%d %H:%M') $*" > "$U/last"; }
-
 sum() { sha256sum "$1" 2> /dev/null | cut -d ' ' -f 1; }
-# A kept or staged file that is whole: it matches the sum written beside it
-whole() { [ -s "$1" ] && [ -s "$1.sha256" ] && [ "$(sum "$1")" = "$(cat "$1.sha256")" ]; }
 
-# FILE into place as the player: a copy beside it, checked against SUM, flushed, renamed (the update folder is on
-# another mount than the binary's), flushed again
-put() {
-    rm -f "$BIN.tmp"
-    if ! cp -p "$1" "$BIN.tmp" || [ "$(sum "$BIN.tmp")" != "$2" ]; then
-        rm -f "$BIN.tmp"
-        return 1
-    fi
-    chmod 755 "$BIN.tmp"
-    sync
-    mv -f "$BIN.tmp" "$BIN" && sync
+part() {
+    if [ -n "${LINK_PARTS:-}" ]; then echo "$LINK_PARTS/$1"; return; fi
+    p=$(grep -l "^PARTNAME=$1\$" /sys/class/block/*/uevent 2> /dev/null | head -n 1)
+    [ -n "$p" ] && echo "/dev/$(basename "$(dirname "$p")")"
+}
+CUR=$("$SLOT" current) || fail "the slots cannot be read"
+OTH=$("$SLOT" other)
+# a slot's fields from link-slot show: field SLOT prio|tries|ok
+field() { "$SLOT" show | tr ' ' '\n' | sed -n "s/^${1}_$2=//p"; }
+on_trial() { [ "$(field "$CUR" ok)" = 0 ]; }
+# a slot's root folder; an install from before the slots has one root (the running slot's, until the initramfs of
+# a newer image renames it)
+rootdir() {
+    if [ -d "$LX/root-$1" ] || [ "$1" != "$CUR" ] || [ ! -d "$LX/root" ]; then echo "$LX/root-$1"; else echo "$LX/root"; fi
+}
+version_of() { cat "$U/slot-$1.version" 2> /dev/null || echo "?"; }
+# An image of ours: an Android boot image whose own kernel arguments start the console on the USB gadget (Fire OS's,
+# TWRP's do not), at most 16 MiB
+ours() {
+    [ "$(head -c 8 "$1" 2> /dev/null)" = "ANDROID!" ] || return 1
+    case " $(dd if="$1" bs=1 skip=64 count=512 2> /dev/null | tr -d '\000') " in *" console=ttyGS0 "*) ;; *) return 1 ;; esac
 }
 
-# SRC kept as DST (with DST.sha256 and DST.version = VERSION): the old DST stays until the copy is whole and on disk
-keep() {
-    s=$(sum "$1")
-    [ -n "$s" ] || return 1
-    rm -f "$2.tmp"
-    if ! cp -p "$1" "$2.tmp" || [ "$(sum "$2.tmp")" != "$s" ]; then
-        rm -f "$2.tmp"
-        return 1
-    fi
-    echo "$s" > "$2.sha256.tmp"
-    printf '%s\n' "$3" > "$2.version.tmp"
-    sync
-    mv -f "$2.tmp" "$2" && mv -f "$2.sha256.tmp" "$2.sha256" && mv -f "$2.version.tmp" "$2.version"
-    sync
-}
-
-# A binary fit to run here: an ELF for 32-bit ARM, under 32 MB, that runs and prints its version (into V)
+# A binary fit to run here: an ELF for 32-bit ARM, under 32 MB, that runs and prints its version (into V), and needs
+# no newer root than LEVEL (the root it will run on)
 check_bin() {
     [ -s "$1" ] || fail "an empty file"
     [ "$(stat -c %s "$1")" -lt 33554432 ] || fail "too large for the player"
@@ -87,131 +89,184 @@ check_bin() {
     out=$(timeout 10 "$1" -V 2> /dev/null) || out=""
     V=$(printf '%s\n' "$out" | head -n 1)
     [ -n "$V" ] || fail "does not run here"
-    # the Linux root it needs (an older player says nothing: 0) against this root's (/etc/sendspin-link/root)
     need=$(printf '%s\n' "$out" | sed -n 's/^needs-root=\([0-9][0-9]*\)$/\1/p' | head -n 1)
-    have=$(root_level)
-    [ "${need:-0}" -le "$have" ] ||
-        fail "$V needs a newer Linux root (level ${need}; this Link's is ${have}): update the root first (docs/install.md)"
+    [ "${need:-0}" -le "$2" ] ||
+        fail "$V needs a newer Linux root (level ${need}; this one is ${2}): install a release's system bundle instead"
 }
-
-# This root's level (/etc/sendspin-link/root; none: 0, a root older than the file)
+# A root's level (its /etc/sendspin-link/root; none: 0)
 root_level() {
-    l=$(cat "$R/etc/sendspin-link/root" 2> /dev/null)
+    l=$(cat "$1/etc/sendspin-link/root" 2> /dev/null)
     case "$l" in '' | *[!0-9]*) l=0 ;; esac
     echo "$l"
+}
+
+# The other slot is written only while the running one is good: on trial, the other is the way back
+writable() {
+    ! on_trial || fail "this version is still on trial (a minute after its start): try again then, or go back first"
+    [ -n "$(part "boot_$OTH")" ] || fail "no boot_$OTH partition"
+}
+# IMG (a file or a partition) into the other slot's boot partition, read back
+put_image() {
+    d=$(part "boot_$OTH")
+    n=$(stat -L -c %s "$1" 2> /dev/null)
+    case "$1" in /dev/*) n=16777216 ;; esac
+    [ "${n:-0}" -gt 0 ] && [ "$n" -le 16777216 ] || fail "the boot image is too large"
+    dd if="$1" of="$d" bs=1M count=16 conv=fsync 2> /dev/null || fail "boot_$OTH could not be written"
+    [ "$(head -c "$n" "$1" | sha256sum)" = "$(head -c "$n" "$d" | sha256sum)" ] || fail "boot_$OTH did not read back right"
+    ours "$d" || fail "boot_$OTH does not hold the image after writing"
+}
+# The unit's own files from the running root into NEW
+carry() {
+    src=$(rootdir "$CUR")
+    if [ -d "$src/etc/dropbear" ]; then mkdir -p "$1/etc/dropbear" && cp -a "$src/etc/dropbear/." "$1/etc/dropbear/"; fi
+    if [ -f "$src/root/.ssh/authorized_keys" ]; then
+        mkdir -p "$1/root/.ssh" && chmod 700 "$1/root/.ssh" && cp -a "$src/root/.ssh/authorized_keys" "$1/root/.ssh/"
+    fi
+}
+# NEW becomes the other slot's root, the other slot the one to boot on trial
+finish() {
+    rm -rf "$LX/root-$OTH"
+    mv "$1" "$LX/root-$OTH" || fail "the new root could not be put in place"
+    # the one root from before the slots, once the running slot has its own: it was the other slot's, now replaced
+    [ -d "$LX/root-$CUR" ] && [ -d "$LX/root" ] && [ ! -L "$LX/root" ] && rm -rf "${LX:?}/root"
+    echo "$2" > "$U/slot-$OTH.version"
+    echo "$OTH $2" > "$U/pending"
+    rm -f "$U/starts" "$U/stopped"
+    sync
+    "$SLOT" activate "$OTH" trial || fail "the slots could not be switched"
+    log "installed $2 into slot $OTH: booting it on trial"
+    last "installed $2, on trial"
+    echo "version=$2"
+    echo "reboot=1"
+}
+
+stage_bundle() {
+    B=$U/bundle
+    rm -rf "$B" && mkdir -p "$B"
+    tar -xf "$1" -C "$B" 2> /dev/null || { rm -rf "$B"; fail "not a system bundle (not a tar)"; }
+    rm -f "$1"
+    for f in version SHA256SUMS boot.img rootfs.tar.gz; do
+        [ -f "$B/$f" ] || { rm -rf "$B"; fail "not a system bundle ($f missing)"; }
+    done
+    (cd "$B" && sha256sum -c SHA256SUMS > /dev/null 2>&1) || { rm -rf "$B"; fail "the bundle does not match its checksums"; }
+    ours "$B/boot.img" || { rm -rf "$B"; fail "the bundle's boot image is not one of ours"; }
+    N=$LX/root-$OTH.new
+    rm -rf "$N" && mkdir -p "$N"
+    tar -xzf "$B/rootfs.tar.gz" -C "$N" 2> /dev/null || { rm -rf "$B" "$N"; fail "the bundle's root could not be unpacked"; }
+    check_bin "$N/usr/local/bin/sendspin-link" "$(root_level "$N")"
+    carry "$N"
+    put_image "$B/boot.img"
+    rm -rf "$B"
+    finish "$N" "$V"
+}
+
+stage_player() {
+    check_bin "$1" "$(root_level "$(rootdir "$CUR")")"
+    N=$LX/root-$OTH.new
+    rm -rf "$N" && mkdir -p "$N"
+    cp -a "$(rootdir "$CUR")/." "$N/" || { rm -rf "$N"; fail "the running root could not be copied"; }
+    rm -rf "${N:?}/tmp/"* "${N:?}/run/"* 2> /dev/null
+    if ! mv -f "$1" "$N/usr/local/bin/sendspin-link" || ! chmod 755 "$N/usr/local/bin/sendspin-link"; then
+        rm -rf "$N"; fail "the player could not be put in the new root"
+    fi
+    put_image "$(part "boot_$CUR")"
+    finish "$N" "$V"
 }
 
 cmd_stage() {
     f=$1
     case "$f" in /*) ;; *) f=$PWD/$f ;; esac      # (a bare name would be looked up in PATH when it is run)
     [ -f "$f" ] || fail "no such file"
-    check_bin "$f"
-    s=$(sum "$f")
-    rm -f "$U/sendspin-link.new"
-    mv -f "$f" "$U/sendspin-link.new.tmp" || fail "could not stage it"
-    [ "$(sum "$U/sendspin-link.new.tmp")" = "$s" ] || { rm -f "$U/sendspin-link.new.tmp"; fail "could not stage it"; }
-    echo "$s" > "$U/sendspin-link.new.sha256"
-    echo "$V" > "$U/sendspin-link.new.version"
-    sync
-    mv -f "$U/sendspin-link.new.tmp" "$U/sendspin-link.new" && sync
-    log "staged $V"
-    echo "version=$V"
+    writable
+    if [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ]; then
+        stage_player "$f"
+    elif [ "$(dd if="$f" bs=1 skip=257 count=5 2> /dev/null)" = ustar ]; then
+        stage_bundle "$f"
+    else
+        rm -f "$f"
+        fail "neither a system bundle nor a player binary"
+    fi
+}
+
+# Back to the other slot now, when it can boot: the running one marked bad
+fall_back() {
+    if [ "$(field "$OTH" prio)" -gt 0 ] && [ -d "$(rootdir "$OTH")" ] && ours "$(part "boot_$OTH")"; then
+        "$SLOT" bad "$CUR"
+        rm -f "$U/starts" "$U/stopped" "$U/pending"
+        log "back to slot $OTH ($(version_of "$OTH")): $(version_of "$CUR") $1"
+        last "went back to $(version_of "$OTH"): the new version $1"
+        sync
+        echo "fallback=1"
+        $REBOOT
+    else
+        log "$(version_of "$CUR") $1, and slot $OTH cannot boot: staying"
+    fi
 }
 
 cmd_boot() {
-    # a copy kept by an older link-update has no sum beside it: one now, when it looks like a program
-    P=$U/sendspin-link.prev
-    if [ -s "$P" ] && [ ! -f "$P.sha256" ] && [ "$(od -An -tx1 -N4 "$P" | tr -d ' \n')" = 7f454c46 ]; then
-        sum "$P" > "$P.sha256"
-        sync
+    # this slot's version, the first time it is not known (a slot set up by hand)
+    [ -s "$U/slot-$CUR.version" ] || { v=$(timeout 10 "$BIN" -V 2> /dev/null | head -n 1); [ -n "$v" ] && echo "$v" > "$U/slot-$CUR.version"; }
+    # an install that never got to run: the other slot it went to is off again (its tries used up)
+    if [ -f "$U/pending" ]; then
+        # shellcheck disable=SC2046  # (its two words, slot and version, into $1 $2)
+        set -- $(cat "$U/pending")
+        if [ "${1:-}" = "$CUR" ]; then
+            rm -f "$U/pending"
+        elif [ "$(field "$OTH" prio)" = 0 ]; then
+            rm -f "$U/pending"
+            log "slot $OTH (${2:-?}) did not start: back on slot $CUR ($(version_of "$CUR"))"
+            last "went back to $(version_of "$CUR"): the new version ${2:-} did not start"
+        fi
     fi
-    # a player that is not there (a disk fault): the kept copy back, when it is whole
-    if [ ! -s "$BIN" ] && whole "$U/sendspin-link.prev" && put "$U/sendspin-link.prev" "$(cat "$U/sendspin-link.prev.sha256")"; then
-        log "the player was missing: $(cat "$U/sendspin-link.prev.version" 2> /dev/null) put back"
-    fi
-    if [ -f "$U/sendspin-link.new" ]; then
-        install_staged
-        return 0
-    fi
-    rm -f "$U/sendspin-link.new.tmp"
-    if [ ! -f "$U/trial" ]; then
-        rm -f "$U/stopped"
-        return 0
-    fi
+    on_trial || { rm -f "$U/starts" "$U/stopped"; return 0; }
     # the last run ended in an orderly stop (a restart for settings, a reboot): not a failed start
     if [ -f "$U/stopped" ]; then
         rm -f "$U/stopped"
         return 0
     fi
-    n=$(cat "$U/trial" 2> /dev/null)
+    n=$(cat "$U/starts" 2> /dev/null)
     case "$n" in '' | *[!0-9]*) n=0 ;; esac
     n=$((n + 1))
-    if [ "$n" -lt "$TRIES" ]; then
-        echo "$n" > "$U/trial"
+    if [ "$n" -le "$TRIES" ]; then
+        echo "$n" > "$U/starts"
         return 0
     fi
-    prev=$(cat "$U/sendspin-link.prev.version" 2> /dev/null || echo "?")
-    if ! whole "$U/sendspin-link.prev"; then
-        rm -f "$U/trial"
-        log "the new player stopped $TRIES times within its first minute, but the kept copy ($prev) is damaged or missing: not rolled back"
-        last "the new version stopped $TRIES times; the previous one could not be put back (its copy is damaged)"
-        return 0
-    fi
-    if put "$U/sendspin-link.prev" "$(cat "$U/sendspin-link.prev.sha256")"; then
-        rm -f "$U/trial"
-        sync
-        log "rolled back to $prev: the new player stopped $TRIES times within its first minute, or never got its parts up"
-        last "rolled back to $prev: the new version did not work (it kept stopping, or never came up)"
-    else
-        echo "$n" > "$U/trial"
-        log "could not roll back to $prev"
-    fi
-}
-
-# The staged binary into place: the one there kept first (unless a trial runs, or it already is the staged one)
-install_staged() {
-    new=$(cat "$U/sendspin-link.new.version" 2> /dev/null || echo "?")
-    if ! whole "$U/sendspin-link.new"; then
-        rm -f "$U/sendspin-link.new" "$U/sendspin-link.new.sha256" "$U/sendspin-link.new.version"
-        log "the staged $new is damaged (cut off by a power cut?): not installed"
-        last "the staged $new was damaged and not installed; try the update again"
-        return 0
-    fi
-    if [ -f "$BIN" ] && [ ! -f "$U/trial" ] && ! cmp -s "$BIN" "$U/sendspin-link.new"; then
-        cur=$(timeout 10 "$BIN" -V 2> /dev/null | head -n 1)
-        keep "$BIN" "$U/sendspin-link.prev" "${cur:-?}" || log "could not keep a copy of ${cur:-the player}"
-    fi
-    if put "$U/sendspin-link.new" "$(cat "$U/sendspin-link.new.sha256")"; then
-        echo 0 > "$U/trial"
-        rm -f "$U/stopped" "$U/sendspin-link.new" "$U/sendspin-link.new.sha256" "$U/sendspin-link.new.version"
-        sync
-        log "installed $new (on trial)"
-        last "installed $new, on trial"
-    else
-        log "could not install $new"
-    fi
+    fall_back "kept stopping within its first minute"
 }
 
 cmd_confirm() {
-    [ -f "$U/trial" ] || return 0
-    rm -f "$U/trial" "$U/stopped"
+    on_trial || return 0
+    "$SLOT" good || { log "could not mark slot $CUR good"; return 0; }
+    echo "$1" > "$U/slot-$CUR.version"
+    rm -f "$U/starts" "$U/stopped" "$U/pending"
     sync
-    log "kept $1"
+    log "kept $1 (slot $CUR)"
     last "updated to $1"
 }
 
 cmd_failed() {
-    [ -f "$U/trial" ] || return 0
-    rm -f "$U/stopped"
-    echo $((TRIES - 1)) > "$U/trial"   # (the next start is the last try: boot rolls back)
-    sync
-    log "the new player did not get its parts up within 5 minutes"
+    on_trial || return 0
+    fall_back "did not get its parts up within 5 minutes"
 }
 
 cmd_stopped() {
-    [ -f "$U/trial" ] || return 0
+    on_trial || return 0
     : > "$U/stopped"
     sync
+}
+
+cmd_rollback() {
+    ours "$(part "boot_$OTH")" || fail "slot $OTH holds no version to go back to"
+    [ -d "$(rootdir "$OTH")" ] || fail "slot $OTH has no root"
+    v=$(version_of "$OTH")
+    if [ "$(field "$OTH" ok)" = 1 ]; then "$SLOT" activate "$OTH" good; else "$SLOT" activate "$OTH" trial; fi ||
+        fail "the slots could not be switched"
+    rm -f "$U/starts" "$U/stopped" "$U/pending"
+    sync
+    log "going back to $v (slot $OTH)"
+    last "went back to $v"
+    echo "version=$v"
+    echo "reboot=1"
 }
 
 cmd_check() {
@@ -228,7 +283,7 @@ cmd_check() {
     url=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET\)\".*|\1|p" | head -n 1)
     sum=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET.sha256\)\".*|\1|p" | head -n 1)
     [ -n "$tag" ] || fail "no release found"
-    if [ -z "$url" ] || [ -z "$sum" ]; then fail "the latest release ($tag) has no binary for the Link"; fi
+    if [ -z "$url" ] || [ -z "$sum" ]; then fail "the latest release ($tag) has no system bundle for the Link"; fi
     echo "tag=$tag"
     echo "url=$url"
     echo "sum=$sum"
@@ -243,6 +298,7 @@ cmd_fetch() {
             *) fail "not an https address" ;;
         esac
     done
+    writable
     f=$U/download
     rm -f "$f" "$f.sha256"
     wget -q -T 20 -O "$f.sha256" "$2" || { rm -f "$f.sha256"; fail "the checksum could not be downloaded"; }
@@ -250,31 +306,20 @@ cmd_fetch() {
     rm -f "$f.sha256"
     case "$want" in *[!0-9a-f]* | '') fail "no checksum in the release" ;; esac
     [ ${#want} = 64 ] || fail "no checksum in the release"
-    wget -q -T 120 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
+    wget -q -T 300 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
     got=$(sha256sum "$f" | cut -d ' ' -f 1)
     [ "$got" = "$want" ] || { rm -f "$f"; fail "the download does not match its checksum"; }
     cmd_stage "$f"
 }
 
-cmd_rollback() {
-    [ -f "$U/sendspin-link.prev" ] || fail "no previous version kept"
-    whole "$U/sendspin-link.prev" || fail "the previous version's copy is damaged"
-    v=$(cat "$U/sendspin-link.prev.version" 2> /dev/null || echo "?")
-    rm -f "$U/sendspin-link.new"
-    keep "$U/sendspin-link.prev" "$U/sendspin-link.new.tmp" "$v" || fail "could not stage it"
-    mv -f "$U/sendspin-link.new.tmp.sha256" "$U/sendspin-link.new.sha256"
-    mv -f "$U/sendspin-link.new.tmp.version" "$U/sendspin-link.new.version"
-    sync
-    mv -f "$U/sendspin-link.new.tmp" "$U/sendspin-link.new" && sync
-    log "going back to $v"
-    echo "version=$v"
-}
-
 cmd_status() {
-    if whole "$U/sendspin-link.prev"; then echo "prev=1"; else echo "prev=0"; fi
-    echo "prev_version=$(cat "$U/sendspin-link.prev.version" 2> /dev/null)"
-    echo "trial=$(cat "$U/trial" 2> /dev/null)"
-    echo "root=$(root_level)"
+    echo "slot=$CUR"
+    echo "version=$(version_of "$CUR")"
+    echo "other=$OTH"
+    echo "other_version=$(version_of "$OTH")"
+    if ours "$(part "boot_$OTH")" && [ -d "$(rootdir "$OTH")" ]; then echo "prev=1"; else echo "prev=0"; fi
+    if on_trial; then echo "trial=1"; else echo "trial="; fi
+    echo "root=$(root_level "$R")"
     echo "last=$(cat "$U/last" 2> /dev/null)"
 }
 

@@ -8,7 +8,7 @@ Runs build-host/sendspin-link with its own state folder and ports, then checks, 
     minute for that address (429), the same wrong one repeated counts once, another address is not locked,
     a request with no credentials at all (a browser asking) does not count
   - the backup and diagnostics carry no password, the backup names the unit
-  - /api/control checks its values; an upload over 32 MB is refused before a byte is read (413)
+  - /api/control checks its values; an upload over 64 MB is refused before a byte is read (413)
   - a body over 16 kB is refused (413), an unknown route is 404, GET-only routes refuse other methods
   - the setup access point, judged by the client's address (127.0.0.3 stands for its network, whichever of the
     server's addresses it dials): only the setup routes, also with a page password (403, never a password prompt)
@@ -109,7 +109,7 @@ def main(state):
     c.putrequest("POST", "/api/update/upload", skip_host=True)
     c.putheader("Host", "127.0.0.1")
     c.putheader("X-Sendspin-Link", "1")
-    c.putheader("Content-Length", str(40 * 1024 * 1024))
+    c.putheader("Content-Length", str(80 * 1024 * 1024))
     c.endheaders()
     s = c.getresponse().status
     c.close()

@@ -1,8 +1,8 @@
 # The rest of the system, built from scratch once a week (and by hand): the kernel (kernel/fetch.sh, kernel/build.sh)
 # and the Linux root (linux/build-rootfs.sh).  Catches what the player's CI cannot: a source that moved or vanished
 # (kernel.org, Alpine's CDN, the pinned apk-tools-static), a patch that no longer applies, and Alpine's package
-# versions drifting from linux/packages.lock (shown, not a failure: a stable branch keeps only the latest).  The boot
-# image is not made here: it needs the unit's own stock boot image (kernel/mkfull.sh).  Also every fuzzer for 15
+# versions drifting from linux/packages.lock (shown, not a failure: a stable branch keeps only the latest), and the
+# boot image (kernel/mkfull.sh: the initramfs built into the kernel, lk's 28 MiB checked).  Also every fuzzer for 15
 # minutes, from the corpora ci.yml keeps.
 name: system
 on:
@@ -24,12 +24,13 @@ jobs:
         run: kernel/fetch.sh
       - name: build
         run: kernel/build.sh
+      - name: the boot image
+        run: DEBUG=0 kernel/mkfull.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: kernel
           path: |
-            kernel/out/arch/arm64/boot/Image.gz
-            kernel/out/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb
+            kernel/out/boot-mainline-full.img
             kernel/out/link-modules/
             kernel/out/kexec
 

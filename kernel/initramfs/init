@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # shellcheck shell=sh
 # Echo Link: the boot image's initramfs.  Brings up what a blind boot needs to be seen, checks and mounts userdata,
-# then hands over to the Alpine root (/data/sendspin-linux/root).
+# then hands over to the Alpine root of the running slot (/data/sendspin-linux/root-a or root-b).
 #   - the USB gadget (CDC ACM + ECM, built into the kernel) on the internal micro-USB: a root shell on ttyGS0 and
 #     10.217.46.2/30 on usb0 for the computer at the other end (SSH there too once the Alpine root's dropbear runs)
 #   - eth0 with a MAC of the unit's own: its Wi-Fi MAC, locally administered (below: lk's is the same on every Link)
@@ -41,14 +41,22 @@ else
 fi
 
 # Ethernet with a MAC of the unit's own.  lk passes Amazon's factory Ethernet MAC (star_eth.default_eth_mac=, IDME
-# eth_mac_addr), and that is the same on every Link seen (two units, one Amazon MAC): two Links on one
-# network got one address, one name and one Home Assistant device.  The unit's Wi-Fi MAC (IDME mac_addr, Amazon's,
-# different on each) with the locally administered bit set is its own and never its Wi-Fi interface's; the host name
-# (echo-link- and the last three bytes) is then the same as the Wi-Fi MAC's.  lk's is the fallback only without one.
+# eth_mac_addr), and that is the same on every Link seen (two units, one Amazon MAC): two Links on one network got
+# one address, one name and one Home Assistant device.  Made instead from the unit's Wi-Fi MAC (IDME mac_addr,
+# Amazon's, different on each): the locally administered bit set, and 0x40 flipped, since the Wi-Fi driver gives its
+# access point (ap0, the setup network) the Wi-Fi MAC with the locally administered bit alone (and 0x04 flipped for a
+# second interface).  The last three bytes stay, and with them the host name (echo-link-<them>).  lk's MAC only
+# without a usable Wi-Fi MAC.
 mac=
-wmac=$(tr -d '\000' < /proc/device-tree/idme/mac_addr/value 2>/dev/null)
-if echo "$wmac" | grep -qE '^[0-9A-Fa-f]{12}$'; then
-    mac=$(printf '%02x' $(( (0x$(echo "$wmac" | cut -c1-2) | 2) & 0xfe )))$(echo "$wmac" | cut -c3-12 | tr 'A-F' 'a-f')
+wmac=
+[ -f /proc/device-tree/idme/mac_addr/value ] && wmac=$(tr -d '\000\n\r ' < /proc/device-tree/idme/mac_addr/value)
+case "$wmac" in
+    000000000000 | [Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff]) wmac= ;;
+    [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;;
+    *) wmac= ;;
+esac
+if [ -n "$wmac" ]; then
+    mac=$(printf '%02x' $(( ((0x$(echo "$wmac" | cut -c1-2) | 0x02) ^ 0x40) & 0xfe )))$(echo "$wmac" | cut -c3-12 | tr 'A-F' 'a-f')
 else
     mac=$(sed -n 's/.*star_eth\.default_eth_mac=\([0-9A-Fa-f]\{12\}\).*/\1/p' /proc/cmdline)
     log "no Wi-Fi MAC in IDME: Ethernet keeps lk's MAC"
@@ -66,6 +74,26 @@ part() { for p in /sys/class/block/mmcblk0p*; do grep -q "^PARTNAME=$1\$" "$p/ue
 for _ in $(seq 100); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
 UD=$(part userdata)
 log "userdata ${UD:-missing}"
+
+# The A/B slots (link-slot: the bootloader's block in misc).  A slot on trial (a new version, not yet proven) takes a
+# try now, before anything that could fail; one with no tries left is marked bad and the Link resets into the other.
+# On trial, nothing here feeds the watchdog either: a start that gets stuck anywhere before the Alpine root's
+# link-boot opens it is reset by the kernel's open timeout (CONFIG_WATCHDOG_OPEN_TIMEOUT, 120 s), which takes the
+# next try.  A slot that has proven itself is fed while it stays here (the install, no root yet).
+SLOT=$(/sbin/link-slot current 2>/dev/null || echo a)
+r=$(/sbin/link-slot boot 2>&1); rc=$?
+[ -n "$r" ] && log "$r"
+if [ $rc = 3 ]; then
+    log "resetting into the other slot"
+    sync; reboot -f
+fi
+TRIAL=0
+/sbin/link-slot show 2>/dev/null | grep -q "^${SLOT}_prio=[0-9]* ${SLOT}_tries=[0-9]* ${SLOT}_ok=0" && TRIAL=1
+[ $TRIAL = 1 ] && log "slot $SLOT on trial: no watchdog feeding here"
+stay() {
+    [ $TRIAL = 1 ] || watchdog -t 10 -T 30 /dev/watchdog 2>/dev/null
+    exec sh -c 'while :; do sleep 3600; done'
+}
 
 save_log() {
     mountpoint -q /data || return
@@ -101,13 +129,18 @@ if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
     log "userdata not mounted: staying in the initramfs (DHCP on eth0)"
     udhcpc -i eth0 -b -S 2>/dev/null &
     save_log; save_later
-    exec sh -c 'while :; do sleep 3600; done'
+    stay
 fi
 log "userdata mounted"
 mkdir -p /data/sendspin-linux
 rm -f /data/sendspin-linux/boot-release      # (an older image's marker: nothing reads it any more)
 
 LX=/data/sendspin-linux
+# this slot's root (root-a, root-b); an install from before the slots had one root (root): it becomes this slot's
+RT=$LX/root-$SLOT
+if [ ! -d "$RT" ] && [ -d $LX/root ] && [ ! -L $LX/root ]; then
+    mv $LX/root "$RT" && sync && log "the root is now slot $SLOT's ($RT)"
+fi
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
 # loads, is refreshed when it differs, so it always matches the kernel that booted
 for m in /lib/modules/*.ko; do
@@ -116,7 +149,7 @@ for m in /lib/modules/*.ko; do
     [ -f "$d" ] && [ "$(md5sum < "$m")" = "$(md5sum < "$d")" ] && continue
     mkdir -p "${d%/*}" && cp "$m" "$d.new" && chmod 755 "$d.new" && mv "$d.new" "$d" && log "${m##*/} refreshed"
 done
-if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x $LX/root/bin/busybox ]; then
+if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x "$RT"/bin/busybox ]; then
     log "staying in the initramfs (link.stay, $LX/mainline-stay, or no root)"
     # the network settings' static address if there is one (only the plain KEY=value lines), else DHCP
     conf() { sed -n "s/^$1=//p" $LX/network.conf 2>/dev/null | tr -d '"'"'"; }
@@ -128,20 +161,19 @@ if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x $LX/roo
         udhcpc -i eth0 -b -S 2>/dev/null &
     fi
     # SSH as on the Alpine side: its dropbear in a chroot, keys only (the USB link also has the ttyGS0 shell)
-    R=$LX/root
-    if [ -x $R/usr/sbin/dropbear ]; then
-        mount --bind /dev $R/dev && mount --bind /dev/pts $R/dev/pts && mount -t proc proc $R/proc &&
-            chroot $R /usr/sbin/dropbear -R -s -p 22 && log "dropbear (keys only) from the Alpine root"
+    if [ -x "$RT"/usr/sbin/dropbear ]; then
+        mount --bind /dev "$RT"/dev && mount --bind /dev/pts "$RT"/dev/pts && mount -t proc proc "$RT"/proc &&
+            chroot "$RT" /usr/sbin/dropbear -R -s -p 22 && log "dropbear (keys only) from the Alpine root"
     fi
     save_log; save_later
-    exec sh -c 'while :; do sleep 3600; done'
+    stay
 fi
 
 save_log
 # (either mount failing: the block)
 # shellcheck disable=SC2015
-mount --bind $LX/root /newroot && mount --move /data /newroot/data || {
-    log "preparing the root failed: staying"; exec sh -c 'while :; do sleep 3600; done'; }
+mount --bind "$RT" /newroot && mount --move /data /newroot/data || {
+    log "preparing the root failed: staying"; save_log; stay; }
 # switch_root empties the initramfs: what runs from it goes first.  usb0 keeps its address; the Alpine root's
 # dropbear answers there too
 [ -n "$SHELLS" ] && kill "$SHELLS" 2>/dev/null; pkill -f '^sh -l$' 2>/dev/null

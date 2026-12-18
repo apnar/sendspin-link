@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Echo Link mainline boot image for the boot_a/boot_b partitions.
 
-  mkboot.py --stock BOOT_B.img --image Image.gz --dtb link.dtb --initramfs DIR --out OUT.img [--cmdline "..."]
+  mkboot.py --image Image.gz --dtb link.dtb --ramdisk-empty --out OUT.img [--stock BOOT.img] [--cmdline "..."]
+  mkboot.py --image Image.gz --dtb link.dtb --initramfs DIR --busybox BUSYBOX --out OUT.img   (the initramfs as the
+                                                                    image's ramdisk, as before the kernel carried it)
   mkboot.py --initramfs DIR --busybox BUSYBOX --cpio-out OUT.cpio   (the initramfs alone, for the kernel to embed)
-  mkboot.py ... --ramdisk-empty                                     (the image's own ramdisk: an empty archive)
+
+The header: every Link's stock boot image has the same fields (page size 2048; ramdisk, second stage and tags at
+0x44000000, 0x40f00000, 0x4e000000; no name, no extra command line; a MediaTek 512-byte "KERNEL" header that is its
+size and 0xff after the name), so mkboot.py makes it itself; --stock takes it from a dump of boot_a or boot_b
+instead.  The OS version field is the August 2024 build's (lk does not check it on an unlocked Link).
 
 The layout lk wants (from its code, docs/boot-chain.md): an Android boot image v0 with the stock page size; the
 kernel is a MediaTek 512-byte header ("KERNEL") in front of the gzip'd Image with the DTB appended (lk loads it at
@@ -22,6 +28,20 @@ the last console= here is the preferred one (/dev/console), the others replay th
 import argparse, hashlib, os, stat, struct, zlib
 
 MTK_MAGIC = bytes.fromhex("88168858")
+PAGE, RADDR, SADDR, TAGS, OS_VERSION = 2048, 0x44000000, 0x40f00000, 0x4e000000, 0x0E041185
+
+
+def stock_header():
+    """A stock image's first two pages as every Link's has them: the boot header and an empty MediaTek kernel."""
+    hdr = bytearray(PAGE)
+    hdr[0:8] = b"ANDROID!"
+    struct.pack_into("<8I", hdr, 8, 512, 0x40080000, 0, RADDR, 0, SADDR, TAGS, PAGE)
+    struct.pack_into("<2I", hdr, 40, 0, OS_VERSION)
+    kern = bytearray(b"\xff" * PAGE)
+    kern[0:4] = MTK_MAGIC
+    kern[4:8] = struct.pack("<I", 0)
+    kern[8:40] = b"KERNEL".ljust(32, b"\0")
+    return bytes(hdr) + bytes(kern)
 ID_OFF, ID_LEN = 0x240, 0x20
 
 
@@ -98,23 +118,25 @@ def main():
     ap.add_argument("--stock")
     ap.add_argument("--image")
     ap.add_argument("--dtb")
-    ap.add_argument("--initramfs", required=True)
-    ap.add_argument("--busybox", required=True)
+    ap.add_argument("--initramfs")
+    ap.add_argument("--busybox")
     ap.add_argument("--out")
     ap.add_argument("--cpio-out", help="write the initramfs as an uncompressed newc cpio and stop")
     ap.add_argument("--ramdisk-empty", action="store_true", help="the image's ramdisk an empty archive")
     ap.add_argument("--cmdline", default="console=ttyGS0 console=ttyS0,921600 clk_ignore_unused pd_ignore_unused "
                     "loglevel=7")
     a = ap.parse_args()
-    if not a.cpio_out and not (a.stock and a.image and a.dtb and a.out):
-        ap.error("--stock, --image, --dtb and --out are required without --cpio-out")
+    if (a.cpio_out or not a.ramdisk_empty) and not (a.initramfs and a.busybox):
+        ap.error("--initramfs and --busybox are needed for a ramdisk or --cpio-out")
+    if not a.cpio_out and not (a.image and a.dtb and a.out):
+        ap.error("--image, --dtb and --out are needed for an image")
     if a.cpio_out:
         ramdisk = cpio_newc(initramfs_entries(a.initramfs, a.busybox))
         open(a.cpio_out, "wb").write(ramdisk)
         print(f"wrote {a.cpio_out}: {len(ramdisk)} bytes")
         return
 
-    boot = BootImage(open(a.stock, "rb").read())
+    boot = BootImage(open(a.stock, "rb").read() if a.stock else stock_header())
     stock_kernel = boot.kernel
     if stock_kernel[:4] != MTK_MAGIC:
         raise SystemExit("stock kernel has no MediaTek header")

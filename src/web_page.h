@@ -447,10 +447,13 @@ body.ap #layout, body.ap .banner { display:none !important; }
 
 <section data-tab="system" id="update-sec" class="hidden">
   <h2>Updates</h2>
-  <p class="note">A new version runs on trial: if it does not come up, the previous one comes back by itself.</p>
+  <p class="note">An update goes into the Link's other slot, and the Link reboots into it (the music stops for about
+  20 s). It runs on trial: if it does not come up, the Link goes back to the version before by itself, which stays in
+  the other slot until the next update.</p>
   <div class="grid">
     <div class="stat"><div class="k">This version</div><div class="v" id="upd-version">?</div></div>
     <div class="stat"><div class="k">Last change</div><div class="v" id="upd-last">-</div></div>
+    <div class="stat"><div class="k">The other slot</div><div class="v" id="upd-other">-</div></div>
     <div class="stat"><div class="k">Linux root</div><div class="v" id="upd-root">-</div></div>
   </div>
   <div class="actions">
@@ -463,8 +466,9 @@ body.ap #layout, body.ap .banner { display:none !important; }
     <input type="file" id="upd-file">
     <button class="plain" id="upd-upload">Install this file</button>
   </div>
-  <p class="note after">Checking asks GitHub for the latest release, only when you press it. A file: the
-  <code>sendspin-link-armv7</code> binary of a release, or one you built.</p>
+  <p class="note after">Checking asks GitHub for the latest release, only when you press it. A file: a release's
+  <code>sendspin-link-system.tar</code> (the whole system), or a player binary you built (it goes in with the rest
+  of this version).</p>
 </section>
 
 <section data-tab="system">
@@ -688,7 +692,9 @@ async function loadSettings() {
   show($("#pair-token-row"), d.pairing_token);
   $("#pair-token").value = d.pairing_token || "";
   if (caps.update && d.update) {
-    $("#upd-version").textContent = caps.version;
+    $("#upd-version").textContent = caps.version + (d.update.slot ? " (slot " + d.update.slot.toUpperCase() + ")" : "") +
+      (d.update.trial ? ", on trial" : "");
+    $("#upd-other").textContent = d.update.prev ? (d.update.prev_version || "?") : "-";
     $("#upd-last").textContent = d.update.last || "-";
     $("#upd-root").textContent = "level " + d.update.root + (d.update.root < d.update.root_needed ?
       " (this player needs " + d.update.root_needed + ": update the root)" : "");
@@ -1026,26 +1032,26 @@ $("#upd-check").addEventListener("click", async () => {
 });
 async function updAction(url, what, body) {
   const m = $("#upd-msg");
-  msg(m, what + "… (the player restarts into it)");
+  msg(m, what + "… (then the Link reboots into it)");
   try {
     let r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
       "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
     r = await viaButton(r, m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
-    msg(m, (r.version ? r.version + " is in place; restarting" : "Restarting") + "…", "warn");
+    msg(m, (r.version ? r.version + " is in place; rebooting" : "Rebooting") + "…", "warn");
     waitBack(m);
   } catch (e) { msg(m, e.message, "err"); }
 }
 $("#upd-install").addEventListener("click", () => {
-  if (confirm("Install " + updLatest + "?\n\nThe player restarts into it (music stops for a few seconds).")) updAction("/api/update/install", "Downloading " + updLatest);
+  if (confirm("Install " + updLatest + "?\n\nIt goes into the other slot and the Link reboots into it (the music stops for about 20 s).")) updAction("/api/update/install", "Downloading " + updLatest);
 });
 $("#upd-back").addEventListener("click", () => {
-  if (confirm($("#upd-back").textContent + "?\n\nThe player restarts into it.")) updAction("/api/update/rollback", "Going back");
+  if (confirm($("#upd-back").textContent + "?\n\nThe Link reboots into the other slot.")) updAction("/api/update/rollback", "Going back");
 });
 $("#upd-upload").addEventListener("click", () => {
   const f = $("#upd-file").files[0];
   if (!f) { msg($("#upd-msg"), "Choose a file first.", "err"); return; }
-  if (confirm("Install " + f.name + "?\n\nIt is checked first (a program for the Link that runs); then the player restarts into it."))
+  if (confirm("Install " + f.name + "?\n\nIt is checked first; then it goes into the other slot and the Link reboots into it."))
     updAction("/api/update/upload", "Uploading " + f.name, f);
 });
 

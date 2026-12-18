@@ -15,7 +15,7 @@
 //   GET  /api/backup[?secrets=1] the settings as a file (backup.h); the passwords only when asked and the page has one
 //   POST /api/restore           backup (the file's text), network (on: also the network settings, on trial)
 //   POST /api/update/check | /api/update/install | /api/update/rollback   (updater.h)
-//   POST /api/update/upload     the body is a new player binary (application/octet-stream, up to 32 MB): staged
+//   POST /api/update/upload     the body is a system bundle or a player binary (application/octet-stream, up to 64 MB): installed into the other slot
 //   POST /api/factory-reset     confirm=erase: everything back to the defaults at the next start (sendspin-link-run)
 //
 // Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS

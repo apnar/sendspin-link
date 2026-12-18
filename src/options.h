@@ -6,8 +6,9 @@
 // The Linux root's level this player needs: its scripts (link-net, link-update, sendspin-link-run) and the commands
 // the player calls in them.  The root says its own in /etc/sendspin-link/root (linux/overlay); link-update refuses to
 // stage a player that needs more than the root has, and the page shows both.  Raise both together whenever the player
-// starts to rely on something a root script gains (1: link-update failed, link-net ap on 10.94.173.0/28)
-inline constexpr int ROOT_NEEDED = 1;
+// starts to rely on something a root script gains (1: link-update failed, link-net ap on 10.94.173.0/28; 2: the A/B
+// slots: link-update installs into the other slot and answers reboot=1, link-slot)
+inline constexpr int ROOT_NEEDED = 2;
 inline constexpr const char* ROOT_LEVEL_FILE = "/etc/sendspin-link/root";
 
 struct Options {

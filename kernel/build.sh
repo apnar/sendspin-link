@@ -36,7 +36,7 @@ grep -E '^CONFIG_[A-Z0-9_]+=' config/link.config | while IFS= read -r l; do
     else grep -qx "$l" "$O/.config" || echo "  did not stick: $l ($(grep "^$s=" "$O/.config" || echo unset))"; fi
 done
 # a failed build stops here (the grep only filters what is shown; make's own status decides)
-make -C "$K" O="$O" -j"$(nproc)" Image.gz mediatek/mt8167-echo-link.dtb > "$O/build-image.log" 2>&1 ||
+make -C "$K" O="$O" -j"${JOBS:-$(nproc)}" Image.gz mediatek/mt8167-echo-link.dtb > "$O/build-image.log" 2>&1 ||
     { grep -E "error|Error" "$O/build-image.log" | head -30; echo "build.sh: the kernel build failed" >&2; exit 1; }
 grep -E "error|warning:" "$O/build-image.log" || true
 # modules: the MT7668 Wi-Fi driver (its ~400 vendor warnings are not shown).  The old module goes first, so a
@@ -46,7 +46,7 @@ M="$O/drivers/net/wireless/mediatek/mt7668/wlan_mt76x8_sdio.ko"
 BT="$O/net/bluetooth/bluetooth.ko $O/drivers/bluetooth/btmtk.ko $O/drivers/bluetooth/btmtksdio.ko"
 # shellcheck disable=SC2086  # BT: three files
 rm -f "$M" $BT "$O/link-modules/"*.ko
-make -C "$K" O="$O" -j"$(nproc)" modules > "$O/build-modules.log" 2>&1 ||
+make -C "$K" O="$O" -j"${JOBS:-$(nproc)}" modules > "$O/build-modules.log" 2>&1 ||
     { grep -E "error:|Error " "$O/build-modules.log" | head -30; echo "build.sh: the module build failed" >&2; exit 1; }
 for m in "$M" $BT; do [ -s "$m" ] || { echo "build.sh: no $m" >&2; exit 1; }; done
 # shellcheck disable=SC2086

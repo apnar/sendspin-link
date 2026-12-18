@@ -185,6 +185,12 @@ private:
         stop_reason_.store(why);
         restart_at_.store(sl::mono_ms() + after_ms);
     }
+    // A reboot (into the other slot, after an update), once the page has had its answer
+    std::atomic<int64_t> reboot_at_{0};
+    void reboot_for(const char* why, int64_t after_ms) {
+        stop_reason_.store(why);
+        reboot_at_.store(sl::mono_ms() + after_ms);
+    }
     std::string diagnostics();               // app_web.cpp: GET /api/diagnostics
 
     // A test tone on the outputs while nothing plays (app.cpp): left, right, then 50 Hz for the sub

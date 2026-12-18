@@ -31,7 +31,7 @@ namespace {
 
 constexpr size_t MAX_HEADER = 8192;
 constexpr size_t MAX_BODY = 16384;
-constexpr size_t MAX_UPLOAD = 32u << 20;   // a player binary (about 2 MB today)
+constexpr size_t MAX_UPLOAD = 64u << 20;   // a system bundle (about 20 MB today) or a player binary (2 MB)
 
 std::string url_decode(const std::string& s) {
     std::string o;
@@ -394,7 +394,7 @@ bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) 
 
 // A new player binary as the body: straight into a file (not held in memory), 2 minutes for it all, then staged
 void WebUi::upload(int fd, size_t len, const std::string& start) {
-    if (len == 0 || len > MAX_UPLOAD) { respond(fd, 413, "text/plain", "a binary of up to 32 MB\n"); return; }
+    if (len == 0 || len > MAX_UPLOAD) { respond(fd, 413, "text/plain", "a file of up to 64 MB\n"); return; }
     const std::string& path = h_.update_upload_path;
     int out = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0700);
     if (out < 0) { respond(fd, 500, "text/plain", "cannot write the upload\n"); return; }

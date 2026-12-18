@@ -1,6 +1,8 @@
-# A release for every v* tag: the Link's player binary and its sha256, which the settings page's "Check for an update"
-# finds (linux/overlay/usr/local/bin/link-update).  The version the binary reports is the tag (git describe).  The
-# whole of ci.yml runs first; the release is made only when it passes.
+# A release for every v* tag: the Link's system bundle (sendspin-link-system.tar: the boot image, the Alpine root and
+# the player in it; tools/make-bundle.sh) and its sha256, which the settings page's "Check for an update" finds and
+# link-update installs into the Link's other slot; and the player binary alone (sendspin-link-armv7), for an upload by
+# hand.  The version the player reports is the tag (git describe).  The whole of ci.yml runs first; the release is
+# made only when it passes.
 name: release
 on:
   push:
@@ -39,9 +41,20 @@ jobs:
           # the version inside is the tag itself, not a later or dirty build
           grep -a -q -x -F "$GITHUB_REF_NAME" <(strings sendspin-link-armv7)
           sha256sum sendspin-link-armv7 > sendspin-link-armv7.sha256
+      - name: "the boot image (no serial shell: DEBUG=0)"
+        run: |
+          sudo apt-get install -y -q gcc-aarch64-linux-gnu flex bison bc libssl-dev xz-utils
+          kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
+      - name: "the root (no SSH key: an update carries the Link's own over) and the bundle"
+        run: |
+          sudo env SSH_KEY=none sh linux/build-rootfs.sh
+          tools/make-bundle.sh sendspin-link-system.tar
+          [ "$(tar -xOf sendspin-link-system.tar version)" = "$GITHUB_REF_NAME" ]
+          sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256
       - name: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" sendspin-link-armv7 sendspin-link-armv7.sha256 \
+          gh release create "$GITHUB_REF_NAME" sendspin-link-system.tar sendspin-link-system.tar.sha256 \
+              sendspin-link-armv7 sendspin-link-armv7.sha256 \
               --title "$GITHUB_REF_NAME" --generate-notes
