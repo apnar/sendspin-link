@@ -248,9 +248,11 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 ## Installing
 
 Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as R0rt1z2's thread says
-(back it up first); build the kernel image, the daemon and the Alpine root; write the image to `boot_a` and
-`boot_b` from fastboot; boot it and put the root on userdata; add the Link in Home Assistant (Music Assistant pairs
-through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
+(back it up first); take the boot image and the Linux root from the [latest
+release](https://github.com/apnar/sendspin-link/releases/latest) (or build them); write the image to `boot_a` and
+`boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
+pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
+Releases are built by CI from the tagged source; where each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## Building
 
@@ -343,8 +345,9 @@ fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings f
                         Bluetooth audio), seeds,
                         run.sh
 .github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
-                        clang-tidy, shellcheck, ruff), release (the player for a tag, for the page's updates),
-                        system (weekly: the kernel and the root from scratch)
+                        clang-tidy, shellcheck, ruff), release (for a tag: the system bundle, the boot image
+                        and root for a first install, the player, the package lists),
+                        system (weekly: the kernel, the root and a bundle from scratch)
 docs/                   everything found
 ```
 

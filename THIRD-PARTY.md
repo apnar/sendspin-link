@@ -18,6 +18,29 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 | [kexec-tools](https://kernel.org/pub/linux/utils/kernel/kexec/) | downloaded and built by `kernel/fetch.sh` for the development tool `kernel/dev/kexec-into.sh`; not in the boot image | GPL-2.0 |
 | [Alpine Linux](https://alpinelinux.org/) minirootfs and packages (busybox, musl, dropbear, alsa-utils, wpa_supplicant, iw, wireless-regdb, e2fsprogs, …) | downloaded by `linux/build-rootfs.sh` and `kernel/fetch.sh` at build time, not stored here | each package's own (GPL-2.0, MIT, …) |
 | Amazon's stock boot image header | `kernel/mkboot.py` builds a header with the same fields (page size, addresses); a dump of your own Link's boot partition can stand in (`STOCK_BOOT`), never in this repository | Amazon's |
-| Amazon's MT7668 Wi-Fi and Bluetooth firmware | copied on the Link from its own Fire OS system partition, or extracted from Amazon's update file by `tools/wifi-firmware.py`; never in this repository | Amazon's / MediaTek's |
+| Amazon's MT7668 Wi-Fi and Bluetooth firmware | copied on the Link from its own Fire OS system partition, or extracted from Amazon's update file by `tools/wifi-firmware.py`; never in this repository or a release | Amazon's / MediaTek's |
+
+## Releases: the binaries and their source
+
+A release ([docs/install.md](docs/install.md)) carries binaries built from this repository at its tag by
+`.github/workflows/release.yml`. Where the source of each is:
+
+- **The player** (`sendspin-link-armv7`, and the same binary in the root): this repository at the tag, with
+  sendspin-cpp at the submodule commit it names; the libraries sendspin-cpp's build fetches are pinned there.
+- **The kernel** (in `sendspin-link-boot.img`): Linux at the version `kernel/fetch.sh` names, from kernel.org,
+  checked against the sha256 there, with `kernel/patches/` applied and `kernel/config/` (all in this repository at
+  the tag). `kernel/fetch.sh`, `kernel/build.sh` and `kernel/mkfull.sh` rebuild it.
+- **The initramfs** (built into the kernel): `kernel/initramfs/`, with Alpine's busybox-static and e2fsprogs and the
+  libraries they need. The release's `sendspin-link-initramfs-packages.txt` lists each, name and version.
+- **The Linux root** (`sendspin-link-rootfs.tar.gz`, and in the bundle): Alpine's armv7 minirootfs (named and
+  checked in `linux/build-rootfs.sh`), the Alpine packages that script installs, and `linux/overlay/`. The release's
+  `sendspin-link-packages.txt` lists every package, name and version.
+- **Alpine's packages, in both:** their sources are Alpine's: each package's build recipe (APKBUILD, with its patches
+  and the upstream source it fetches) is in [aports](https://gitlab.alpinelinux.org/alpine/aports) on the branch of
+  the Alpine version the release was built from (`linux/build-rootfs.sh`: `ALPINE=`), and Alpine keeps the upstream
+  source archives on its distfiles mirror. Ask in the project's issues for a copy of any of them if those are gone.
+
+Nothing of Amazon's is in a release: the Wi-Fi and Bluetooth firmware stays on each Link, copied from its own Fire OS
+partition.
 
 The Link's bootloader unlock (R0rt1z2's kamakiri for the Echo Link, from his XDA thread) is not part of this project, in any form: it is run by hand, as his thread says.

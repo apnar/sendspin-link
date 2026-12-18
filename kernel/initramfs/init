@@ -145,6 +145,12 @@ mkdir -p /data/sendspin-link/system /data/sendspin-link/config
 LX=/data/sendspin-link/system
 CF=/data/sendspin-link/config
 RT=$LX/root-$SLOT     # this slot's root
+# The other slot bootable with no root of its own (a fresh install writes the image into both slots and the root
+# into this one): off, so lk never falls back into a slot that could only stay here.  The first update fills it
+OS=$( [ "$SLOT" = a ] && echo b || echo a )
+if [ ! -d "$LX/root-$OS" ] && /sbin/link-slot show 2>/dev/null | grep -q "^${OS}_prio=[1-9]"; then
+    /sbin/link-slot bad "$OS" && log "slot $OS has no root: marked not bootable"
+fi
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
 # loads, is refreshed when it differs, so it always matches the kernel that booted
 for m in /lib/modules/*.ko; do

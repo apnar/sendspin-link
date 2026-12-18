@@ -7,15 +7,13 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 - An Echo Link with its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for
   the setup from a phone, once Linux runs: below).
-- A Linux computer connected to that micro-USB.
+- A Linux computer connected to that micro-USB, with `fastboot` and `adb`.
 - The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from his Echo Link thread on XDA
   Developers (the link follows once it is published). It is not part of this project; the thread has the files, the
   steps, the revisions it applies to and the help.
-- To build:
-  - zig 0.13 and CMake (the daemon).
-  - `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel; `fetch.sh` assumes an x86_64 host).
-  - `openssl`, `curl`, `xz`, Python 3.
-  - `fastboot` and `adb`.
+- This project's files for the Link, from its [latest release](https://github.com/apnar/sendspin-link/releases/latest):
+  `sendspin-link-boot.img` (the boot image) and `sendspin-link-rootfs.tar.gz` (the Linux root with the player),
+  checked against the release's `SHA256SUMS`. Or your own build: [Building it yourself](#building-it-yourself).
 - [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
   *Sendspin Source* plugin for the line input.
 
@@ -24,72 +22,54 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 Follow the thread, by hand, to the end: the Link ends up with an unlocked bootloader, fastboot and TWRP. Back it up
 first, as the thread says.
 
-## 2. Build
+## 2. Get the files
 
 ```sh
-git submodule update --init
-
-# the kernel and its boot image (docs/kernel.md)
-kernel/fetch.sh
-kernel/build.sh
-kernel/mkfull.sh                                         # -> kernel/out/boot-mainline-full.img
-#   (with the bring-up aid step 4 needs, a root shell on the USB serial port; DEBUG=0 leaves it out, for an
-#    image to keep once the Link runs: docs/linux.md)
-
-# the daemon and the Linux root (docs/linux.md)
-ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped)
-sudo linux/build-rootfs.sh                                          # -> linux/out/rootfs.tar
+V=v0.1.0          # the release (its page lists the latest)
+for f in sendspin-link-boot.img sendspin-link-rootfs.tar.gz SHA256SUMS; do
+    curl -fLO "https://github.com/apnar/sendspin-link/releases/download/$V/$f"
+done
+sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 ## 3. Write the boot image
 
-From TWRP, `adb reboot bootloader` (or fastboot as the thread describes), then:
+In fastboot (the action button held about 1 s after power goes in, or `adb reboot bootloader` from TWRP):
 
 ```sh
-fastboot getvar current-slot          # a, as a rule
-fastboot flash boot_a kernel/out/boot-mainline-full.img
-fastboot flash boot_b kernel/out/boot-mainline-full.img
+fastboot getvar current-slot          # a, as a rule: the slot whose root step 4 fills
+fastboot flash boot_a sendspin-link-boot.img
+fastboot flash boot_b sendspin-link-boot.img
 ```
 
-The image goes into both slots; the root (next step) goes into the folder of the slot that boots, which the
-initramfs reports (`link-slot current`). Fire OS's system partitions stay as they are, unused (link-net copies the
-Wi-Fi firmware from one: below).
+The image goes into both slots. At its first boot the initramfs turns off whichever slot has no root yet, so only
+the slot step 4 fills is booted; the first update fills the other. Fire OS's system partitions stay as they are,
+unused (link-net copies the Wi-Fi firmware from one: below).
 
-## 4. First boot and the Linux root
+## 4. The Linux root, from TWRP
 
-The Linux root goes on userdata, into the folder of the slot that boots (`/data/sendspin-link/system/root-a` as a
-rule). Without one, the boot image's initramfs stays put
-after mounting userdata, with a root shell on the USB gadget's serial port (`/dev/ttyACM*` on the computer) and the
-USB network at 10.217.46.2.
+The root goes on userdata, into the folder of the slot that boots: `/data/sendspin-link/system/root-<slot>`, with
+`<slot>` the `current-slot` above. TWRP writes it:
 
-1. `fastboot reboot`. The Link boots the kernel from its boot partition and shows up as a USB gadget (`0525:a4aa`).
-2. On the computer, give the gadget's network interface (`usb0` or `enx...`) 10.217.46.1/30. Where
-   NetworkManager runs, give it a profile of its own, or it keeps asking for DHCP and drops the address:
-   `nmcli con add type ethernet ifname usb0 con-name echo-link-usb ipv4.method manual ipv4.addresses 10.217.46.1/30 ipv4.never-default yes`.
-   (`kernel/dev/watch-mainline.sh` sets the address and captures the console instead.) Then serve the root:
-   `cd linux/out && python3 -m http.server 8000 --bind 10.217.46.1`.
-3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
-   ```sh
-   S=$(link-slot current)                    # the slot that booted: a, as a rule
-   mkdir -p /data/sendspin-link/system/root-$S
-   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-link/system/root-$S
-   sync
-   ```
-4. For SSH from the first boot, your public key into the Link's own key file (the only place SSH keys live; the
-   settings page's *System: SSH keys* edits the same file, so this can also wait until the page is up):
-   ```sh
-   mkdir -p /data/sendspin-link/config/ssh && chmod 700 /data/sendspin-link/config/ssh
-   wget -O /data/sendspin-link/config/ssh/authorized_keys http://10.217.46.1:8000/id_ed25519.pub   # (copied next to rootfs.tar)
-   chmod 600 /data/sendspin-link/config/ssh/authorized_keys
-   ```
-   Optionally also `/data/sendspin-link/config/network.conf` for a static address from the first boot; everything else
-   can be set on the settings page afterwards ([settings.md](settings.md)).
-5. `cat /sys/class/net/eth0/address` shows the MAC the Link will have on Ethernet (its last three bytes name it:
-   below), then `reboot -f` on the console.
+```sh
+fastboot reboot recovery              # TWRP; adb then answers as "recovery"
+S=a                                   # fastboot's current-slot
+adb shell "mkdir -p /data/sendspin-link/system/root-$S /data/sendspin-link/config/ssh"
+adb push sendspin-link-rootfs.tar.gz /data/sendspin-link/system/
+adb shell "cd /data/sendspin-link/system/root-$S && gzip -dc ../sendspin-link-rootfs.tar.gz | tar -x && rm ../sendspin-link-rootfs.tar.gz"
+# for SSH from the first boot, your public key into the Link's own key file (the settings page's System: SSH keys
+# edits the same file, so this can also wait until the page is up)
+adb push ~/.ssh/id_ed25519.pub /data/sendspin-link/config/ssh/authorized_keys
+adb shell "chmod 700 /data/sendspin-link/config/ssh && chmod 600 /data/sendspin-link/config/ssh/authorized_keys && sync"
+adb reboot
+```
 
-(Run end to end on a fresh, unlocked Link on 2026-12-18.)
+Optionally also `/data/sendspin-link/config/network.conf` for a static address from the first boot
+([settings.md](settings.md)); everything else can be set on the settings page afterwards.
+
+Without a root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, nothing else
+running): `fastboot reboot recovery` and step 4 again. Its log is `/data/sendspin-link/system/init.log`, readable
+from TWRP.
 
 ## 5. Linux
 
@@ -152,12 +132,37 @@ the update is written into the slot that does not run, the Link reboots into it 
 one by itself if it does not come up.
 
 - From the settings page's *Updates*: the latest release from GitHub (its system bundle: the boot image, the root and
-  the player), or a file: a system bundle (`tools/make-bundle.sh` makes one from your own build) or a player binary
-  (the other slot then becomes a copy of this one with it) ([settings.md](settings.md#updates)).
+  the player), or a file: a system bundle (`tools/make-bundle.sh` makes one from your own
+  build) or a player binary (the other slot then becomes a copy of this one with it)
+  ([settings.md](settings.md#updates)).
 - Over SSH: `link-update stage <file>`, then `reboot`.
 - A player alone onto a root that is too old for it is refused (`sendspin-link -V`: `needs-root=N`, against the
   root's `/etc/sendspin-link/root`): install a system bundle, which brings its root.
 - To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
+
+## Building it yourself
+
+The same files, from source ([kernel.md](kernel.md), [linux.md](linux.md)):
+
+```sh
+git submodule update --init
+
+# the kernel and its boot image -> kernel/out/boot-mainline-full.img (DEBUG=0: no root shell on the USB serial
+# port, as a release's; without it the image has that bring-up aid: docs/linux.md)
+kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
+
+# the daemon and the Linux root -> linux/out/rootfs.tar
+ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+ZIG=/path/to/zig cmake --build build-link
+sudo linux/build-rootfs.sh
+gzip -9 -n < linux/out/rootfs.tar > sendspin-link-rootfs.tar.gz
+cp kernel/out/boot-mainline-full.img sendspin-link-boot.img
+```
+
+Needs: zig 0.13 and CMake (the daemon); `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel;
+`fetch.sh` assumes an x86_64 host); `openssl`, `curl`, `xz`, Python 3. `tools/make-bundle.sh` makes a system bundle
+from the two, for the settings page's update.
 
 ## Undo
 

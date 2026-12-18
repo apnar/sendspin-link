@@ -1,8 +1,16 @@
-# A release for every v* tag: the Link's system bundle (sendspin-link-system.tar: the boot image, the Alpine root and
-# the player in it; tools/make-bundle.sh) and its sha256, which the settings page's "Check for an update" finds and
-# link-update installs into the Link's other slot; and the player binary alone (sendspin-link-armv7), for an upload by
-# hand.  The version the player reports is the tag (git describe).  The whole of ci.yml runs first; the release is
-# made only when it passes.
+# A release for every v* tag:
+#   - sendspin-link-system.tar (+ .sha256): the system bundle (the boot image, the Alpine root and the player in it;
+#     tools/make-bundle.sh), which the settings page's "Check for an update" finds and link-update installs into the
+#     Link's other slot
+#   - sendspin-link-boot.img and sendspin-link-rootfs.tar.gz: the same boot image and root, for a first install
+#     (docs/install.md: fastboot and TWRP)
+#   - sendspin-link-armv7 (+ .sha256): the player binary alone, for an upload by hand
+#   - sendspin-link-packages.txt, sendspin-link-initramfs-packages.txt: every Alpine package in the root and in the
+#     boot image's initramfs, name and version (their sources: THIRD-PARTY.md)
+#   - SHA256SUMS: all of the above
+# A tag with a "-" (v0.2.0-rc1) makes a pre-release, which "Check for an update" does not offer (GitHub's latest
+# release skips them): for testing.  The version the player reports is the tag (git describe).  The whole of ci.yml
+# runs first; the release is made only when it passes.
 name: release
 on:
   push:
@@ -44,7 +52,7 @@ jobs:
       - name: "the boot image (no serial shell: DEBUG=0)"
         run: |
           sudo apt-get install -y -q gcc-aarch64-linux-gnu flex bison bc libssl-dev xz-utils
-          kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
+          NO_KEXEC=1 kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
       - name: "the root (no SSH keys: the Link's own are on userdata) and the bundle"
         run: |
           sudo sh linux/build-rootfs.sh
@@ -53,10 +61,20 @@ jobs:
           # installed as a Link would (link-update, against stand-in partitions) before it is published
           sudo sh tests/link-update/stage-bundle.sh sendspin-link-system.tar
           sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256
+          # the first install's two files, the very bytes inside the bundle
+          cp kernel/out/boot-mainline-full.img sendspin-link-boot.img
+          tar -xOf sendspin-link-system.tar rootfs.tar.gz > sendspin-link-rootfs.tar.gz
+          cp linux/out/packages.txt sendspin-link-packages.txt
+          cp kernel/out/initramfs-packages.txt sendspin-link-initramfs-packages.txt
+          sha256sum sendspin-link-system.tar sendspin-link-boot.img sendspin-link-rootfs.tar.gz sendspin-link-armv7 \
+              sendspin-link-packages.txt sendspin-link-initramfs-packages.txt > SHA256SUMS
       - name: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" sendspin-link-system.tar sendspin-link-system.tar.sha256 \
-              sendspin-link-armv7 sendspin-link-armv7.sha256 \
-              --title "$GITHUB_REF_NAME" --generate-notes
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" $pre --title "$GITHUB_REF_NAME" --generate-notes \
+              sendspin-link-system.tar sendspin-link-system.tar.sha256 sendspin-link-boot.img \
+              sendspin-link-rootfs.tar.gz sendspin-link-armv7 sendspin-link-armv7.sha256 \
+              sendspin-link-packages.txt sendspin-link-initramfs-packages.txt SHA256SUMS
