@@ -18,7 +18,7 @@ echo "link-boot $(cat /proc/uptime)"
 # busybox's watchdog, 10 s kicks against a 30 s timeout; first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
-# The running image's own kernel arguments (swdl's boot header, what this boot came from): a software reboot puts
+# The running image's own kernel arguments (its boot header, link-kexec-load's pick): a software reboot puts
 # the next image's in place of exactly these (link-kexec-load)
 /usr/local/sbin/link-kexec-load args > /run/link-image-args 2>/dev/null || rm -f /run/link-image-args
 

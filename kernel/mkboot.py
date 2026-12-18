@@ -2,6 +2,8 @@
 """Echo Link mainline boot image for the swdl partition.
 
   mkboot.py --stock BOOT_B.img --image Image.gz --dtb link.dtb --initramfs DIR --out OUT.img [--cmdline "..."]
+  mkboot.py --initramfs DIR --busybox BUSYBOX --cpio-out OUT.cpio   (the initramfs alone, for the kernel to embed)
+  mkboot.py ... --ramdisk-empty                                     (the image's own ramdisk: an empty archive)
 
 The layout lk wants (from its code, docs/boot-chain.md): an Android boot image v0 with the stock page size; the
 kernel is a MediaTek 512-byte header ("KERNEL") in front of the gzip'd Image with the DTB appended (lk loads it at
@@ -9,8 +11,14 @@ kernel is a MediaTek 512-byte header ("KERNEL") in front of the gzip'd Image wit
 header's kernel_addr, which lk wants 512 KiB aligned and which a modern arm64 kernel wants 2 MiB aligned:
 0x40200000 (at most 28 MiB, lk itself sits at 0x41e00000).  The ramdisk is a gzip'd newc cpio of DIR (plus
 /dev/console, /dev/null and busybox at /bin/busybox), with a MediaTek "ROOTFS" header only if the stock image has one
-(the Link's does not).  lk copies the header's command line through a 200-byte buffer and puts its own console= and
-earlycon= in front: the last console= here is the preferred one (/dev/console), the others replay the log buffer."""
+(the Link's does not).
+
+The kernel carries the initramfs itself (kernel/mkfull.sh: --cpio-out, CONFIG_INITRAMFS_SOURCE) and the image's
+ramdisk is empty (--ramdisk-empty): lk hands the kernel the image's ramdisk only in its SWDL and recovery modes, and
+an unlocked Link boots boot_a/boot_b in lk's normal mode, which leaves it out (docs/boot-chain.md).
+
+lk copies the header's command line through a 200-byte buffer and puts its own console= and earlycon= in front:
+the last console= here is the preferred one (/dev/console), the others replay the log buffer."""
 import argparse, hashlib, os, stat, struct, zlib
 
 MTK_MAGIC = bytes.fromhex("88168858")
@@ -87,15 +95,24 @@ def mtk_header(name, payload, template=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stock", required=True)
-    ap.add_argument("--image", required=True)
-    ap.add_argument("--dtb", required=True)
+    ap.add_argument("--stock")
+    ap.add_argument("--image")
+    ap.add_argument("--dtb")
     ap.add_argument("--initramfs", required=True)
     ap.add_argument("--busybox", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--cpio-out", help="write the initramfs as an uncompressed newc cpio and stop")
+    ap.add_argument("--ramdisk-empty", action="store_true", help="the image's ramdisk an empty archive")
     ap.add_argument("--cmdline", default="console=ttyGS0 console=ttyS0,921600 clk_ignore_unused pd_ignore_unused "
                     "loglevel=7")
     a = ap.parse_args()
+    if not a.cpio_out and not (a.stock and a.image and a.dtb and a.out):
+        ap.error("--stock, --image, --dtb and --out are required without --cpio-out")
+    if a.cpio_out:
+        ramdisk = cpio_newc(initramfs_entries(a.initramfs, a.busybox))
+        open(a.cpio_out, "wb").write(ramdisk)
+        print(f"wrote {a.cpio_out}: {len(ramdisk)} bytes")
+        return
 
     boot = BootImage(open(a.stock, "rb").read())
     stock_kernel = boot.kernel
@@ -113,9 +130,19 @@ def main():
         raise SystemExit(f"cmdline {len(cmd)} chars: lk keeps 199")
     boot.hdr[0x40:0x240] = cmd.ljust(512, b"\0")
 
+    ramdisk = cpio_newc([] if a.ramdisk_empty else initramfs_entries(a.initramfs, a.busybox))
+    img = boot.assemble(gzip_mem(ramdisk))
+    if len(img) > 16 * 1024 * 1024:
+        raise SystemExit(f"{len(img)} bytes: over 16 MiB (boot_a and boot_b hold 16 MiB)")
+    open(a.out, "wb").write(img)
+    print(f"wrote {a.out}: {len(img)} bytes; kernel {boot.ksz} at {KADDR:#x}, ramdisk cpio {len(ramdisk)}")
+    print("  cmdline:", cmd.decode())
+
+
+def initramfs_entries(initramfs, busybox):
     entries = [("dev", 0o040755, None), ("dev/console", 0o020600, None, (5, 1)), ("dev/null", 0o020666, None, (1, 3)),
-               ("bin", 0o040755, None), ("bin/busybox", 0o100755, open(a.busybox, "rb").read())]
-    root = a.initramfs.rstrip("/")
+               ("bin", 0o040755, None), ("bin/busybox", 0o100755, open(busybox, "rb").read())]
+    root = initramfs.rstrip("/")
     for d, dirs, files in sorted(os.walk(root)):
         rel = os.path.relpath(d, root)
         for n in sorted(dirs):
@@ -126,13 +153,7 @@ def main():
             p = os.path.normpath(os.path.join(rel, n))
             mode = os.stat(os.path.join(d, n)).st_mode
             entries.append((p, 0o100000 | (0o755 if mode & stat.S_IXUSR else 0o644), open(os.path.join(d, n), "rb").read()))
-    ramdisk = cpio_newc(entries)
-    img = boot.assemble(gzip_mem(ramdisk))
-    if len(img) > 24 * 1024 * 1024:
-        raise SystemExit(f"{len(img)} bytes: over 24 MiB (swdl + 24 MiB holds the initramfs log)")
-    open(a.out, "wb").write(img)
-    print(f"wrote {a.out}: {len(img)} bytes; kernel {boot.ksz} at {KADDR:#x}, ramdisk cpio {len(ramdisk)}")
-    print("  cmdline:", cmd.decode())
+    return entries
 
 
 if __name__ == "__main__":

@@ -1,15 +1,24 @@
 #!/bin/sh
-# link-kexec-load: load the boot image in swdl (what a tethered cold boot runs) for a kexec restart, so that a
-# software reboot comes back into Linux instead of the bootloader, which boots stock Fire OS without the tether.
+# link-kexec-load: load our boot image for a kexec restart, so that a software reboot comes straight back into Linux
+# (faster than the bootloader, and on a tethered Link the only way back: its bootloader boots stock Fire OS).
+# Where the image is, as the bootloader looks: an unlocked Link boots the running slot's boot partition (boot_a or
+# boot_b, androidboot.slot_suffix), a tethered one swdl, which on an unlocked Link holds TWRP instead.  The first of
+# those that is one of ours: an Android boot image whose own kernel arguments are ours (kernel/mkboot.py's, which
+# start the console on the USB gadget; TWRP's and Fire OS's do not).
 # Needs the kernel's kexec and a static aarch64 kexec (/data/sendspin-linux/mainline/kexec).  Exits 1
-# if either is missing or the image is not one of ours; the caller then reboots the ordinary way.
+# if either is missing or no image is ours; the caller then reboots the ordinary way.
 KEXEC=/data/sendspin-linux/mainline/kexec
-P=$(grep -l '^PARTNAME=swdl$' /sys/class/block/*/uevent 2>/dev/null | head -1)
-[ -n "$P" ] || exit 1
-DEV=/dev/$(basename "$(dirname "$P")")
-[ "$(head -c 8 "$DEV")" = "ANDROID!" ] || exit 1
+part() { p=$(grep -l "^PARTNAME=$1\$" /sys/class/block/*/uevent 2>/dev/null | head -1); [ -n "$p" ] && echo "/dev/$(basename "$(dirname "$p")")"; }
 # the image's own kernel arguments (boot header offset 64, 512 bytes)
-image_args() { dd if="$DEV" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+args_of() { dd if="$1" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+ours() { [ -n "$1" ] && [ "$(head -c 8 "$1" 2>/dev/null)" = "ANDROID!" ] && case " $(args_of "$1") " in *" console=ttyGS0 "*) ;; *) false ;; esac; }
+slot=$(sed -n 's/.*androidboot\.slot_suffix=\(_[ab]\).*/\1/p' /proc/cmdline)
+DEV=
+for c in ${slot:+boot$slot} swdl; do d=$(part "$c"); ours "$d" && { DEV=$d; break; }; done
+[ -n "$DEV" ] || exit 1
+image_args() { args_of "$DEV"; }
+# "link-kexec-load which": the partition it would load
+[ "${1:-}" = which ] && { echo "$DEV"; exit 0; }
 # "link-kexec-load args": print them (link-boot keeps the running image's in /run/link-image-args)
 [ "${1:-}" = args ] && { image_args; echo; exit 0; }
 [ -e /sys/kernel/kexec_loaded ] && [ -x $KEXEC ] || exit 1
@@ -24,7 +33,7 @@ dd if="$DEV" bs="$page" skip=1 count="$kpages" 2>/dev/null | tail -c +513 | head
     | gunzip -c > $W/Image 2>/dev/null
 dd if="$DEV" bs="$page" skip=$((1 + kpages)) count=$(( (rsz + page - 1) / page )) 2>/dev/null \
     | head -c "$rsz" > $W/initramfs.cpio.gz
-[ "$(od -An -tx4 -j 56 -N4 $W/Image | tr -d ' ')" = "644d5241" ] || { echo "link-kexec-load: no arm64 Image in swdl" >&2; exit 1; }
+[ "$(od -An -tx4 -j 56 -N4 $W/Image | tr -d ' ')" = "644d5241" ] || { echo "link-kexec-load: no arm64 Image in $DEV" >&2; exit 1; }
 cp $KEXEC $W/kexec       # /data is unmounted before the jump: link-down runs this copy
 # The command line: lk's own arguments from the running one, plus the new image's in place of the running image's.
 # The running image's are known exactly when link-boot kept them (/run/link-image-args): those tokens are dropped,

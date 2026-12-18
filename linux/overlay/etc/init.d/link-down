@@ -1,7 +1,8 @@
 #!/bin/sh
 # at shutdown: the daemon ends (SIGTERM from init), the LEDs dark, the disks synced.  A reboot (marked by
-# /sbin/reboot) restarts through kexec from swdl: the tether's cold boot is not needed, while a plain hardware
-# reset would boot stock Fire OS.  Falls back to the ordinary reboot if the image cannot be loaded.
+# /sbin/reboot) restarts through kexec from our boot image (link-kexec-load: the running slot's boot partition, or swdl
+# on a tethered Link, where a plain hardware reset would boot stock Fire OS).  Falls back to the ordinary reboot if
+# the image cannot be loaded.
 # its stop says goodbye to Music Assistant (which then dials it again after the reboot, without the mDNS cycle the
 # daemon keeps for drops): waited for, up to 5 s (it takes a quarter of a second)
 killall sendspin-link 2>/dev/null
