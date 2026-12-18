@@ -110,7 +110,7 @@ Straight to card 0 PCM 0 ("Playback"), the TDM output into the CS42526's DACs an
 The PCM itself is behind a small interface (`pcm_io.h`, the kernel's in `pcm_kernel.cpp`), shared by the output
 and the capture; `tests/alsa_io_test.cpp` runs both against a fake device.
 
-The volume is the CS42526's own attenuator (`link_hw.cpp`, `dac_volume.h`), restored at start from `<state>/volume` (the library
+The volume is the CS42526's own attenuator (`link_hw.cpp`, `dac_volume.h`), restored at start from `<state>/config/volume` (the library
 starts every run at 0 and reports that to the server, which would otherwise take it). The level rules there also
 hold the RCA pair at a fixed level (`line_out`), the sub's level and the filters' 3 dB of headroom, the optical and
 coax outputs fixed or following the volume (`digital_out`: the CS8406 has no attenuator, so in the samples), mute on
@@ -178,7 +178,7 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
 With Home Assistant (2026.11 or later) and Music Assistant (2.10.9 or later), adding the Link in Home Assistant is
 enough: Music Assistant pairs through it by itself ([home-assistant.md](home-assistant.md)). By hand:
 
-Sendspin players pair with a token. sendspin-link writes it to `<state>/pairing-token` (mode 0600) on first start
+Sendspin players pair with a token. sendspin-link writes it to `<state>/config/pairing-token` (mode 0600) on first start
 and never logs it (sendspin-cpp logs the Pairing PSK at info level, so the default log level is warnings).
 `tools/ma-pair.py` runs Music Assistant's player setup flow with it:
 
@@ -284,7 +284,7 @@ that asks for no bonding by itself, at any time. Such a key is never kept, and a
 window for a phone not on the list is removed again. A phone paired "for this connection only" in the window is
 let go when the window closes. A phone's name is taken only once it is past the gate (a connection's name is not
 authenticated). SDP answers anyone, as on every Bluetooth device: at most 4 channels (2 a device), each closed
-after 10 s idle. The list, with each phone's link key and name: `<state>/bluetooth-paired` (0600, at most 16
+after 10 s idle. The list, with each phone's link key and name: `<state>/config/bluetooth-paired` (0600, at most 16
 phones: the oldest goes); a factory reset removes it, a backup never holds it, and *Forget* removes a phone from
 it and from the kernel. One phone at a time: a paired phone that connects takes the place of one that only sits
 connected (after its first 10 s), not of one that streams.

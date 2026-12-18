@@ -43,7 +43,7 @@ void App::start_web() {
     // The names the page may be opened by: the announced one, and during a trial the one on trial
     wh.host_names = [this] { return net_.host_names(); };
     wh.status_json = [this] { return status_json(); };
-    wh.settings_json = [this] { return settings_json(); };
+    wh.settings_json = [this](bool on_ap) { return settings_json(on_ap); };
     wh.log_text = [this] {
         const std::string log = opt_.state + "/log";
         return sl::fs::exists(log) ? sl::fs::read_tail(log, 65536) : "(no log at " + log + ")\n";
@@ -133,19 +133,33 @@ void App::start_web() {
         auto get = [&form](const char* k) { auto it = form.find(k); return it == form.end() ? std::string() : it->second; };
         const std::string action = get("action");
         if (action != "add" && action != "remove") return sl::json_fail("action=add or action=remove");
-        const std::string key = get("key");
+        const std::string key = get("key"), id = get("id");
         const long index = sl::to_long(get("index"), -1);
+        if (action == "remove" && (index < 0 || id.empty())) return sl::json_fail("index=<n> and id=<the key> are needed");
+        // the file as it is, refused when larger than the page edits (a hand-written one: edited by hand)
+        auto read_keys = [this](std::string* text) {
+            const std::string file = ssh_keys_file();
+            struct stat st {};
+            if (::stat(file.c_str(), &st) == 0 && static_cast<size_t>(st.st_size) > sl::ssh::MAX_FILE)
+                return std::string("the key file is larger than the page edits: edit it over SSH");
+            text->clear();
+            sl::fs::read_all(file, text, sl::ssh::MAX_FILE + 1);
+            return std::string();
+        };
+        auto change = [&](const std::string& text, std::string* out) {
+            return action == "add" ? sl::ssh::add(text, key, out) : sl::ssh::remove(text, static_cast<size_t>(index), id, out);
+        };
         // checked before the wait, so a bad key is said at once
         std::string text, out;
-        sl::fs::read_all(ssh_keys_file(), &text, 1 << 16);
-        std::string why = action == "add" ? sl::ssh::add(text, key, &out)
-                                          : (index < 0 ? std::string("index=<n> is needed") : sl::ssh::remove(text, static_cast<size_t>(index), &out));
+        std::string why = read_keys(&text);
+        if (why.empty()) why = change(text, &out);
         if (!why.empty()) return sl::json_fail(why);
-        return with_press(action == "add" ? "add an SSH key" : "remove an SSH key", [this, action, key, index] {
+        return with_press(action == "add" ? "add an SSH key" : "remove an SSH key", [this, action, key, id, index, read_keys] {
             // again under the press: the file may have changed while the button was awaited
             std::string now, next;
-            sl::fs::read_all(ssh_keys_file(), &now, 1 << 16);
-            std::string why2 = action == "add" ? sl::ssh::add(now, key, &next) : sl::ssh::remove(now, static_cast<size_t>(index), &next);
+            std::string why2 = read_keys(&now);
+            if (why2.empty())
+                why2 = action == "add" ? sl::ssh::add(now, key, &next) : sl::ssh::remove(now, static_cast<size_t>(index), id, &next);
             if (!why2.empty()) return sl::json_fail(why2);
             const std::string file = ssh_keys_file();
             ::mkdir(file.substr(0, file.rfind('/')).c_str(), 0700);
@@ -276,7 +290,7 @@ std::string App::status_json() {
     return j.str();
 }
 
-std::string App::settings_json() {
+std::string App::settings_json(bool on_ap) {
     sl::Json set;
     {
         std::lock_guard<std::mutex> l(cfg_mu_);
@@ -291,12 +305,13 @@ std::string App::settings_json() {
     uname(&un);
     j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled())
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
-                      .add("factory_reset", ON_LINK && net_.enabled()).add("ssh", true)
+                      .add("factory_reset", ON_LINK && net_.enabled()).add("ssh", ON_LINK)
                       .add("version", SENDSPIN_LINK_VERSION).str());
     if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
-    {
+    // the SSH keys, but not to the open setup network (their comments name people and computers)
+    if (!on_ap) {
         std::string keys;
-        sl::fs::read_all(ssh_keys_file(), &keys, 1 << 16);
+        sl::fs::read_all(ssh_keys_file(), &keys, sl::ssh::MAX_FILE);
         j.raw("ssh_keys", sl::ssh::list_json(keys));
     }
     // the pairing token (it lets a server pair without Home Assistant): only while the page has a password, whoever

@@ -79,13 +79,14 @@ jobs:
         with: { name: kernel, path: kernel/out }
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
         with: { name: rootfs, path: linux/out }
-      - name: the bundle (the player's version under qemu-arm)
+      - name: the bundle (the player's version under qemu-arm), staged through link-update
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user qemu-user-binfmt
           tools/make-bundle.sh "$RUNNER_TEMP/sendspin-link-system.tar"
           mkdir "$RUNNER_TEMP/b" && tar -xf "$RUNNER_TEMP/sendspin-link-system.tar" -C "$RUNNER_TEMP/b"
           (cd "$RUNNER_TEMP/b" && sha256sum -c SHA256SUMS && grep -c . SHA256SUMS | grep -qx 3)
           dd if="$RUNNER_TEMP/b/boot.img" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000' | grep -q 'console=ttyGS0'
+          sudo sh tests/link-update/stage-bundle.sh "$RUNNER_TEMP/sendspin-link-system.tar"
 
   # every fuzzer for 15 minutes from the corpora CI keeps (ci.yml's minute a push finds the shallow things)
   fuzz-long:

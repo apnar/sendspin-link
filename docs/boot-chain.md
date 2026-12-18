@@ -107,6 +107,6 @@ through the bootloader, which boots the active slot's image: on Ethernet the Lin
 - What happened on a boot that did not reach the network: `fastboot reboot recovery`, then from TWRP
   `adb shell cat /data/sendspin-link/system/init.log` (and `boot-diag.txt`).
 - Back to Fire OS: the stock update through TWRP, as the unlock's thread describes; then remove
-  `/data/sendspin-link/system` and `/data/sendspin-link` (a data wipe does it). A stock update writes both slots and
+  `/data/sendspin-link` (a data wipe does it). A stock update writes both slots and
   marks them as Fire OS wants.
 - Keep a backup of the unit's own partitions (the thread's tools can read them) before changing anything.

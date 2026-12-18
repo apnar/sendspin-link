@@ -162,4 +162,4 @@ one by itself if it does not come up.
 ## Undo
 
 Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes (it writes both slots); then
-remove `/data/sendspin-link/system` and `/data/sendspin-link` (a data wipe in TWRP does it).
+remove `/data/sendspin-link` (a data wipe in TWRP does it).

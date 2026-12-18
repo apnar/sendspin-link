@@ -85,8 +85,9 @@ About 25 MB installed.
 ## Boot (`/etc/init.d/link-boot`)
 
 1. `/proc`, `/sys`, `/dev` (devtmpfs), `/dev/pts`, `/run`, `/tmp`;
-2. **the hardware watchdog**: busybox `watchdog -t 10 -T 30 /dev/watchdog`. The bootloader arms it; the kernel
-   feeds it until `/dev/watchdog` is opened, from here busybox does;
+2. **the hardware watchdog**: busybox `watchdog -t 10 -T 30 /dev/watchdog`. The kernel starts it; on a good slot the
+   initramfs fed it until the hand-over (it keeps running across it), on a slot on trial nothing did (the kernel's
+   120 s open timeout); from here busybox does;
 3. the timezone Home Assistant last gave; `link-net up`: host name, loopback, **Ethernet or Wi-Fi** (below), DHCP
    with `udhcpc` (which stays running and renews) or a static address from `network.conf`, `ntpd` unless Home
    Assistant keeps the clock ([settings.md](settings.md#time)); then `link-net watch` in the background, which
@@ -157,7 +158,7 @@ boot image) and links Fire OS's chip patch as
 `/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it wants the radio (the setup from a
 phone, or Bluetooth audio), and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md),
 [daemon.md](daemon.md#bluetooth-audio-bt_audiocpp)). The phones paired for audio and their link keys are in
-`<state>/bluetooth-paired` (0600), which a factory reset removes. The modules stay
+`/data/sendspin-link/config/bluetooth-paired` (0600), which a factory reset removes. The modules stay
 loaded (the kernel cannot unload them).
 
 ## Wi-Fi

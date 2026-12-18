@@ -40,6 +40,12 @@ current() {
 }
 other() { if [ "$1" = a ]; then echo b; else echo a; fi; }
 
+# These two need only the command line: answered before the block is read (a block that cannot be read must not
+# change which slot is said to run)
+case "${1:-}" in
+current) current; exit 0 ;;
+other) other "$(current)"; exit 0 ;;
+esac
 MISC=$(part misc)
 [ -n "$MISC" ] || { echo "link-slot: no misc partition" >&2; exit 1; }
 
@@ -76,8 +82,6 @@ show)
     echo "current=$CUR"
     echo "active=$(active)"
     for s in a b; do echo "${s}_prio=$(prio $s) ${s}_tries=$(tries $s) ${s}_ok=$(ok $s)"; done ;;
-current) echo "$CUR" ;;
-other) other "$CUR" ;;
 activate)
     s=${2:-}; how=${3:-}
     case "$s$how" in atrial | agood | btrial | bgood) ;; *) echo "usage: link-slot activate a|b trial|good" >&2; exit 2 ;; esac
@@ -120,7 +124,8 @@ boot)
         echo "slot $o did not start: marked not bootable"
     fi
     [ "$(ok "$CUR")" = 1 ] && exit 0
-    echo "trial: slot $CUR, $(($(tries "$CUR") - 1)) more starts after this one"
+    t=$(($(tries "$CUR") - 1)); [ "$t" -ge 0 ] || t=0
+    echo "trial: slot $CUR, $t more starts after this one"
     exit 3 ;;
 *) echo "usage: link-slot show|current|other|activate S trial|good|good|bad S|boot" >&2; exit 2 ;;
 esac

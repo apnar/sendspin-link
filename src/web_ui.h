@@ -46,7 +46,7 @@ class WebUi {
 public:
     struct Handlers {
         std::function<std::string()> status_json;
-        std::function<std::string()> settings_json;
+        std::function<std::string(bool on_ap)> settings_json;   // on_ap: asked from the setup network
         std::function<std::string()> log_text;
         // form fields -> JSON result {"ok":..,"errors":..,...}
         std::function<std::string(const std::map<std::string, std::string>&)> save_settings;

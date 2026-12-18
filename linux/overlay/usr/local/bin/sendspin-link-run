@@ -10,7 +10,7 @@ while [ -e /run/sendspin-link.hold ]; do sleep 1; done
 # No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop (on trial,
 # link-boot's 10-minute deadline goes back to the old slot)
 [ -e /proc/asound/card0 ] || { sleep 60; exit 0; }
-# A staged update put in place, or a trial counted (and rolled back after three starts without a minute's run)
+# An update's trial counted (and the old slot booted again after three starts that ended in a crash)
 /usr/local/bin/link-update boot > /dev/null 2>&1
 L=$S/log
 [ -f "$L" ] && [ "$(stat -c %s "$L")" -gt 1048576 ] && mv "$L" "$L.1"
@@ -18,10 +18,11 @@ echo "=== start (Linux) $(date)" >> $L
 # A factory reset asked for on the settings page (the player wrote the marker and stopped): its settings, identity
 # (Music Assistant's pairing, Home Assistant's key), volume, time zone and the network settings gone, the network
 # back to Ethernet/automatic with DHCP under the default host name.  Done here, with the player stopped, so nothing
-# it holds is written back.  The SSH keys, the log and the software (system/) stay
+# it holds is written back: everything in config/ but the SSH keys (ssh/).  The log and the software (system/) stay
 if [ -f $S/factory-reset ]; then
-    rm -f $C/settings.conf $C/volume $C/esphome-key $C/pairing-token $C/sendspin.state $C/been-online $C/bluetooth-paired
-    rm -f $C/network.conf $C/network.conf.prev $C/localtime
+    for e in "$C"/* "$C"/.[!.]*; do
+        [ -e "$e" ] && [ "${e##*/}" != ssh ] && rm -rf "$e"
+    done
     rm -f /etc/localtime   # (the daemon's copy in the root: UTC until Home Assistant gives the zone again)
     rm -f $S/factory-reset
     sync

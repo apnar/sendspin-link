@@ -1,8 +1,8 @@
 // sendspin-link: the device's own settings, kept in files so they outlast a new rootfs or daemon.
 //
-//   <state>/settings.conf   the daemon's: inputs, outputs, controls, LEDs, the web page's password.  KEY=value
+//   <-d>/config/settings.conf  the daemon's: inputs, outputs, controls, LEDs, the web page's password.  KEY=value
 //                           lines, written by the web page (web_ui) or by hand; a missing key keeps its default
-//                           (the command line's, else the built-in one).  0600 in the 0700 state folder.
+//                           (the command line's, else the built-in one).  0600 in the 0700 config folder.
 //   network.conf            Linux on the Link only (/data/sendspin-link/config/network.conf): the address, read by
 //                           link-net at boot and changed through it (a change reverts unless confirmed).  The same
 //                           KEY=value format, shell-sourceable.

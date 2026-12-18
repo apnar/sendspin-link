@@ -15,7 +15,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         for (auto& [k, v] : f) s += k.size() + v.size() > 0 ? "x" : "";
         return s + "}";
     };
-    h.status_json = j; h.settings_json = j; h.log_text = j; h.confirm_network = j; h.restart = j; h.reboot = j;
+    h.status_json = j; h.settings_json = [](bool) { return std::string("{}"); }; h.log_text = j; h.confirm_network = j; h.restart = j; h.reboot = j;
     h.forget_ha = j; h.wifi_scan = j;
     h.save_settings = jf; h.save_network = jf; h.wifi_test = jf;
     h.password = [pw] { return pw ? std::string("secret") : std::string(); };

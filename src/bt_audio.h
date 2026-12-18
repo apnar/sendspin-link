@@ -9,7 +9,7 @@
 // bonding at any time; such a key is never kept, and a key that arrives outside the window for a phone not on the
 // list is removed again.  Pairing is open only in a window the page or Home Assistant opens (2 minutes; the first
 // phone to pair closes it; a guest that paired "for this connection only" is let go when it closes).  The list and
-// its link keys: <state>/bluetooth-paired (0600; at most MAX_PAIRED, the oldest goes; gone with a factory reset,
+// its link keys: <state>/config/bluetooth-paired (0600; at most MAX_PAIRED, the oldest goes; gone with a factory reset,
 // never in a backup).  SDP (PSM 1) is open to anyone, as it must be: a few channels, closed when idle.
 //
 // The audio: decoded into a buffer (BUFFER_MS held back for the phone's uneven delivery), then fed to the output

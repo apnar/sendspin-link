@@ -99,6 +99,11 @@ std::vector<std::string> lines(const std::string& text) {
     return v;
 }
 
+std::string id_of(const std::string& line) {
+    Key k;
+    return parse(line, &k).empty() ? k.blob : trim(line);
+}
+
 std::string list_json(const std::string& text) {
     std::string out = "[";
     size_t i = 0;
@@ -110,6 +115,7 @@ std::string list_json(const std::string& text) {
             j.add("type", k.type).add("comment", k.comment).add("tail", k.blob.substr(k.blob.size() > 12 ? k.blob.size() - 12 : 0));
         else
             j.add("type", "other").add("comment", l.substr(0, 40)).add("tail", "");
+        j.add("id", id_of(l));
         out += (i++ ? "," : "") + j.str();
     }
     return out + "]";
@@ -131,7 +137,7 @@ std::string add(const std::string& text, const std::string& line, std::string* o
     return "";
 }
 
-std::string remove(const std::string& text, size_t index, std::string* out) {
+std::string remove(const std::string& text, size_t index, const std::string& id, std::string* out) {
     std::string t;
     size_t i = 0;
     bool found = false;
@@ -141,8 +147,12 @@ std::string remove(const std::string& text, size_t index, std::string* out) {
         std::string raw = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
         std::string l = trim(raw);
         bool key = !l.empty() && l[0] != '#';
-        if (key && i++ == index) found = true;
-        else t += raw + "\n";
+        if (key && i++ == index) {
+            if (id_of(l) != trim(id)) return "the keys have changed since the page listed them: reload it and try again";
+            found = true;
+        } else {
+            t += raw + "\n";
+        }
         if (nl == std::string::npos) break;
         at = nl + 1;
     }

@@ -76,11 +76,14 @@ int main() {
     add(three, key("ssh-ed25519", '2', "two"), &three);
     add(three, key("ssh-ed25519", '3', "three"), &three);
     three = "# kept\n" + three;
-    check(remove(three, 1, &t2).empty() && lines(t2).size() == 2 && t2.find("two") == std::string::npos &&
+    const std::string two = id_of(lines(three)[1]);
+    check(!remove(three, 1, id_of(lines(three)[0]), &t2).empty(), "remove: another key at that place refused");
+    check(remove(three, 1, two, &t2).empty() && lines(t2).size() == 2 && t2.find("two") == std::string::npos &&
               t2.find("# kept") != std::string::npos, "remove the second key, the comment line kept");
-    check(!remove(three, 3, &t2).empty(), "remove a key that is not there refused");
+    check(!remove(three, 3, two, &t2).empty(), "remove a key that is not there refused");
+    check(remove("no-pty " + ed + "\n", 0, "no-pty " + ed, &t2).empty() && t2.empty(), "remove a hand-written line by its text");
     std::string j = list_json("no-pty " + ed + "\n" + key("ssh-rsa", 'h', "laptop") + "\n");
-    check(j.find("\"type\":\"other\"") != std::string::npos && j.find("\"comment\":\"laptop\"") != std::string::npos &&
+    check(j.find("\"id\":") != std::string::npos && j.find("\"type\":\"other\"") != std::string::npos && j.find("\"comment\":\"laptop\"") != std::string::npos &&
               j.find("\"index\":1") != std::string::npos, "list: a hand-written line as other, a key with its comment");
     check(list_json("") == "[]", "list: none");
 

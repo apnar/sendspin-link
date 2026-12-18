@@ -36,7 +36,7 @@ jobs:
           cmake --build build-link -j"$(nproc)"
           cp build-link/sendspin-link.stripped sendspin-link-armv7
           # the binary released is this one: it runs (under qemu) and says which root it needs
-          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user qemu-user-binfmt
           qemu-arm ./sendspin-link-armv7 -V | tee /dev/stderr | grep -q '^needs-root=[0-9][0-9]*$'
           # the version inside is the tag itself, not a later or dirty build
           grep -a -q -x -F "$GITHUB_REF_NAME" <(strings sendspin-link-armv7)
@@ -50,6 +50,8 @@ jobs:
           sudo sh linux/build-rootfs.sh
           tools/make-bundle.sh sendspin-link-system.tar
           [ "$(tar -xOf sendspin-link-system.tar version)" = "$GITHUB_REF_NAME" ]
+          # installed as a Link would (link-update, against stand-in partitions) before it is published
+          sudo sh tests/link-update/stage-bundle.sh sendspin-link-system.tar
           sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256
       - name: release
         env:

@@ -72,15 +72,19 @@ field() { "$SLOT" show | tr ' ' '\n' | sed -n "s/^${1}_$2=//p"; }
 on_trial() { [ "$(field "$CUR" ok)" = 0 ]; }
 rootdir() { echo "$LX/root-$1"; }
 version_of() { cat "$U/slot-$1.version" 2> /dev/null || echo "?"; }
-# The other slot holds a version to go back to: one recorded, bootable, its image ours and its root there
+# The other slot holds a version to go back to: bootable (a slot an install has taken out, or one that failed, is
+# not), its image ours and its root there (its recorded version only names it: "?" when lost)
 can_go_back() {
-    [ -s "$U/slot-$OTH.version" ] && [ "$(field "$OTH" prio)" -gt 0 ] && [ -d "$(rootdir "$OTH")" ] &&
-        ours "$(part "boot_$OTH")"
+    [ "$(field "$OTH" prio)" -gt 0 ] && [ -d "$(rootdir "$OTH")" ] && ours "$(part "boot_$OTH")"
 }
-# On the network now: an IPv4 address on Ethernet or Wi-Fi (as the player's own test)
+# On the network now: an IPv4 address on Ethernet or Wi-Fi whose link has a carrier (as the player's own test,
+# sl::net::lan_online)
 online() {
     if [ -n "${LINK_UPDATE_ONLINE:-}" ]; then [ "$LINK_UPDATE_ONLINE" = 1 ]; return; fi
-    ip -4 -o addr show 2> /dev/null | grep -qE '^[0-9]+: (eth|wlan)[0-9]+ '
+    for i in $(ip -4 -o addr show 2> /dev/null | sed -n 's/^[0-9]*: \(\(eth\|wlan\)[0-9]*\) .*/\1/p' | sort -u); do
+        [ "$(cat "/sys/class/net/$i/carrier" 2> /dev/null)" = 1 ] && return 0
+    done
+    return 1
 }
 # An image of ours: an Android boot image whose own kernel arguments start the console on the USB gadget (Fire OS's,
 # TWRP's do not), at most 16 MiB
@@ -141,11 +145,13 @@ finish() {
     [ ! -e "$LX/root-$OTH" ] || fail "slot $OTH's old root could not be removed"
     mv "$1" "$LX/root-$OTH" || fail "the new root could not be put in place"
     echo "$2" > "$U/slot-$OTH.version"
-    # (net: the Link was on the network at the install, so the new version must get there too to be kept)
-    if online; then echo "$OTH $2 net" > "$U/pending"; else echo "$OTH $2" > "$U/pending"; fi
+    # (net: the Link was on the network at the install, so the new version must get there too to be kept).  Put in
+    # place only once the slot is the one to boot, so a kill in between reports no "went back" for a slot never booted
+    if online; then echo "$OTH $2 net" > "$U/pending.new"; else echo "$OTH $2" > "$U/pending.new"; fi
     rm -f "$U/starts" "$U/stopped"
     sync
     "$SLOT" activate "$OTH" trial || fail "the slots could not be switched"
+    mv "$U/pending.new" "$U/pending" && sync
     log "installed $2 into slot $OTH: booting it on trial"
     last "installed $2, on trial"
     echo "version=$2"
@@ -157,9 +163,9 @@ stage_bundle() {
     rm -rf "$B" && mkdir -p "$B"
     tar -xf "$1" -C "$B" 2> /dev/null || fail "not a system bundle (not a tar)"
     rm -f "$1"
-    for f in version SHA256SUMS boot.img rootfs.tar.gz; do
-        [ -f "$B/$f" ] || fail "not a system bundle ($f missing)"
-        [ "$f" = SHA256SUMS ] || grep -qE "^[0-9a-f]{64}  $f\$" "$B/SHA256SUMS" || fail "the bundle's checksums leave out $f"
+    for m in version SHA256SUMS boot.img rootfs.tar.gz; do
+        [ -f "$B/$m" ] || fail "not a system bundle ($m missing)"
+        [ "$m" = SHA256SUMS ] || grep -qE "^[0-9a-f]{64}  $m\$" "$B/SHA256SUMS" || fail "the bundle's checksums leave out $m"
     done
     (cd "$B" && sha256sum -c SHA256SUMS > /dev/null 2>&1) || fail "the bundle does not match its checksums"
     ours "$B/boot.img" || fail "the bundle's boot image is not one of ours"
@@ -188,12 +194,30 @@ stage_player() {
     finish "$N" "$V"
 }
 
+# One change of the slots at a time (an install, a download, a rollback): a second is refused while the first runs.
+# A lock left by one that was killed (its process gone) is taken over
+lock() {
+    if ! mkdir "$U/lock" 2> /dev/null; then
+        p=$(cat "$U/lock/pid" 2> /dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2> /dev/null; then fail "another install or rollback is running"; fi
+        rm -rf "$U/lock"; mkdir "$U/lock" 2> /dev/null || fail "another install or rollback is running"
+    fi
+    echo $$ > "$U/lock/pid"
+    LOCKED=1
+}
+LOCKED=
+cleanup() { [ -z "$LOCKED" ] || rm -rf "$U/lock"; }
+trap cleanup EXIT
+
 cmd_stage() {
     f=$1
     case "$f" in /*) ;; *) f=$PWD/$f ;; esac      # (a bare name would be looked up in PATH when it is run)
     [ -f "$f" ] || fail "no such file"
-    # what a refused or cut-short install leaves goes (the file given too: it is never kept)
-    trap 'rm -rf "$U/bundle" "$LX/root-$OTH.new" "$f"' EXIT
+    [ -n "$LOCKED" ] || lock
+    # what an install killed before left (its trap did not run), then what this one leaves if it is refused or cut
+    # short (the file given too: it is never kept)
+    rm -rf "$U/bundle" "$LX"/root-?.new "$U/pending.new"
+    trap 'rm -rf "$U/bundle" "$LX/root-$OTH.new" "$U/pending.new" "$f"; cleanup' EXIT
     writable
     if [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ]; then
         stage_player "$f"
@@ -279,6 +303,7 @@ cmd_stopped() {
 }
 
 cmd_rollback() {
+    lock
     can_go_back || fail "slot $OTH holds no version to go back to"
     v=$(version_of "$OTH")
     if [ "$(field "$OTH" ok)" = 1 ]; then "$SLOT" activate "$OTH" good; else "$SLOT" activate "$OTH" trial; fi ||
@@ -320,6 +345,7 @@ cmd_fetch() {
             *) fail "not an https address" ;;
         esac
     done
+    lock
     writable
     f=$U/download
     rm -f "$f" "$f.sha256"

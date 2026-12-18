@@ -88,8 +88,9 @@ TRIAL=0
 [ $rc = 3 ] && { TRIAL=1; log "no watchdog feeding here"; }
 WD=
 feed() { [ -n "$WD" ] || { watchdog -F -t 10 -T 30 /dev/watchdog 2>/dev/null & WD=$!; }; }
-# (busybox's watchdog closes the device properly on a signal, which stops it until link-boot opens it again)
-unfeed() { [ -z "$WD" ] || { kill "$WD" 2>/dev/null; wait "$WD" 2>/dev/null; WD=; }; }
+# killed outright (busybox's watchdog would close the device properly on a gentler signal, which stops the hardware
+# watchdog): it keeps running with its 30 s across the hand-over, and link-boot takes it over
+unfeed() { [ -z "$WD" ] || { kill -9 "$WD" 2>/dev/null; wait "$WD" 2>/dev/null; WD=; }; }
 [ $TRIAL = 1 ] || feed
 # Staying here: fed on a good slot; on trial too when userdata holds no root for either slot (a first install: there
 # is nothing to go back to, and resets would cut the root's download)
@@ -189,6 +190,6 @@ mount --bind "$RT" /newroot && mount --move /data /newroot/data || {
 # dropbear answers there too
 [ -n "$SHELLS" ] && kill "$SHELLS" 2>/dev/null; pkill -f '^sh -l$' 2>/dev/null
 umount /dev/pts /run 2>/dev/null
-unfeed     # (link-boot opens it again)
+unfeed     # (link-boot opens it again within the hardware's 30 s)
 log "switching to the Alpine root"
 exec switch_root /newroot /sbin/init

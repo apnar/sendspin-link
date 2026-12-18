@@ -166,7 +166,7 @@ private:
     std::vector<int64_t> press_asked_;       // when actions were asked for, for the limit
     std::thread press_worker_;
     sl::proc::Cancel press_cancel_;          // the running action's scripts, killed at the stop (press_join)
-    std::string settings_json();                                      // app_web.cpp
+    std::string settings_json(bool on_ap);                            // app_web.cpp (on_ap: asked from the setup network)
 
     Options opt_;
     const std::string settings_path_, vol_path_;

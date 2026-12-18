@@ -43,6 +43,8 @@ ls $K/dropbear_*_host_key > /dev/null 2>&1 || dropbearkey -t ed25519 -f $K/dropb
 chmod 600 $K/authorized_keys $K/dropbear_*_host_key
 set --
 for k in "$K"/dropbear_*_host_key; do [ -s "$k" ] && set -- "$@" -r "$k"; done
+# no host key could be made there (userdata full or read-only): dropbear makes one of its own on demand
+[ $# -gt 0 ] || set -- -R
 dropbear -s -p 22 "$@"
 
 # After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's state into

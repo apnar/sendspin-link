@@ -709,7 +709,7 @@ async function loadSettings() {
     for (const k of d.ssh_keys)
       h += stat(k.type === "other" ? "Written by hand" : k.type, esc(k.comment || "(no comment)") +
         (k.tail ? sub("…" + esc(k.tail)) : "") +
-        ` <button type="button" class="danger ssh-remove" data-index="${k.index}" data-what="${esc(k.comment || k.type)}">Remove</button>`);
+        ` <button type="button" class="danger ssh-remove" data-index="${k.index}" data-id="${esc(k.id)}" data-what="${esc(k.comment || k.type)}">Remove</button>`);
     setHTML($("#ssh-list"), h || stat("Keys", "none: SSH lets nobody in"));
   }
   show($("#factory-btn"), caps.factory_reset);
@@ -1029,7 +1029,7 @@ $("#ssh-add").addEventListener("click", () => {
 $("#ssh-list").addEventListener("click", (ev) => {
   const b = ev.target.closest(".ssh-remove");
   if (!b || !confirm("Remove the key " + b.dataset.what + "?\n\nIt can no longer log in over SSH.")) return;
-  sshChange({ action: "remove", index: b.dataset.index }, $("#ssh-list-msg"));
+  sshChange({ action: "remove", index: b.dataset.index, id: b.dataset.id }, $("#ssh-list-msg"));
 });
 $("#bt-paired").addEventListener("click", async (ev) => {
   const b = ev.target.closest(".bt-forget");
@@ -1133,8 +1133,8 @@ $("#restart-btn").addEventListener("click", async () => {
 $("#factory-btn").addEventListener("click", async () => {
   if (!confirm("Factory reset?\n\nEverything goes back to the defaults: all settings, this page's password, the " +
       "network (Ethernet with DHCP; the Wi-Fi forgotten) and the host name. Music Assistant sees a new player and " +
-      "Home Assistant has to add the Link again. The software and its log stay.\n\nDownload a backup first if you " +
-      "may want the settings back.")) return;
+      "Home Assistant has to add the Link again. The software, its log and the SSH keys stay (if the Link changes " +
+      "hands, remove them under SSH keys first).\n\nDownload a backup first if you may want the settings back.")) return;
   const m = $("#maint-msg");
   try {
     const r = await viaButton(await post("/api/factory-reset", { confirm: "erase" }), m);

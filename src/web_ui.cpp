@@ -338,7 +338,7 @@ bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) 
     if (method == "GET") {
         if (path == "/" || path == "/index.html") respond(fd, 200, "text/html; charset=utf-8", WEB_PAGE);
         else if (path == "/api/status") respond(fd, 200, "application/json", h_.status_json());
-        else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json());
+        else if (path == "/api/settings") respond(fd, 200, "application/json", h_.settings_json(on_ap));
         else if (path == "/api/log") respond(fd, 200, "text/plain; charset=utf-8", h_.log_text());
         else if (((path == "/api/backup" && h_.backup) || (path == "/api/diagnostics" && h_.diagnostics)) &&
                  hdr["x-sendspin-link"] != "1")

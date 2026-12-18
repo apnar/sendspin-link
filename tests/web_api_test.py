@@ -129,7 +129,9 @@ def main(state):
         check(req("POST", "/api/network", "hostname=x", X, src=AP, to=to)[0] == 403,
               "access point (to %s): a network change refused" % to)
         check(req("GET", "/api/log", src=AP, to=to)[0] == 403, "access point (to %s): the log refused" % to)
-    check(req("GET", "/api/settings", src=AP)[0] == 200, "access point, no password: the settings readable")
+    s, t, _ = req("GET", "/api/settings", src=AP)
+    check(s == 200 and "ssh_keys" not in json.loads(t), "access point, no password: the settings readable, no SSH keys")
+    check("ssh_keys" in json.loads(req("GET", "/api/settings")[1]), "the LAN: the SSH keys listed")
     s, _, h = req("GET", "/generate_204", src=AP, host="connectivitycheck.gstatic.com")
     check(s == 302 and h.get("Location") == "http://10.94.173.1/", "access point: a foreign name sent to the page (302)")
     s, t2, _ = req("POST", "/api/setup/join", "wifi_ssid=x&wifi_password=12345678", X, src=AP)
@@ -151,8 +153,13 @@ def main(state):
     check(wait(lambda: done(r["id"]), 5), "rollback: done on the press")
     s, t, _ = req("POST", "/api/factory-reset", "confirm=erase", X)
     check(s == 200 and json.loads(t).get("press"), "factory reset without a password: a press asked for")
-    s, t, _ = req("POST", "/api/update/rollback", "", X)
+    # the second request: a good SSH key, without a password, while the reset waits: gated like it (both cancelled),
+    # nothing written
+    blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
+    keys = os.path.join(state, "config", "ssh", "authorized_keys")
+    s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s nopw@pc" % blob), X)
     check(s == 200 and "cancelled" in json.loads(t).get("errors", ""), "a second request while one waits: both cancelled")
+    check(not os.path.exists(keys) or open(keys).read() == "", "ssh key without a password and no press: nothing written")
 
     # SSH keys: a bad key is refused at once, without asking for the button
     s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-dss AAAA x"), X)
@@ -197,9 +204,7 @@ def main(state):
     check(wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5), "the job's answer in the status")
     # SSH keys, with the password: adding and removing one are jobs like any hand-over (without one they wait for the
     # button, as the rollback above)
-    blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
     A = {**X, **auth("s3cret-pw")}
-    keys = os.path.join(state, "config", "ssh", "authorized_keys")
     s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s owner@pc\n" % blob), A)
     r = json.loads(t)
     check(s == 200 and r.get("job") and wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5),
@@ -209,10 +214,19 @@ def main(state):
     check(len(ks) == 1 and ks[0]["comment"] == "owner@pc" and ks[0]["type"] == "ssh-ed25519", "ssh key: listed")
     s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s again" % blob), A)
     check(s == 200 and "in already" in json.loads(t).get("errors", ""), "ssh key: the same key again refused")
-    s, t, _ = req("POST", "/api/ssh-keys", "action=remove&index=0", A)
+    s, t, _ = req("POST", "/api/ssh-keys", "action=remove&index=0&id=other", A)
+    check(s == 200 and "changed" in json.loads(t).get("errors", ""), "ssh key: a remove naming another key refused")
+    s, t, _ = req("POST", "/api/ssh-keys", "action=remove&index=0&id=" + urllib.parse.quote(ks[0]["id"]), A)
     r = json.loads(t)
     check(s == 200 and r.get("job") and wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5)
           and open(keys).read() == "", "ssh key: removed (a job)")
+    # a key file larger than the page edits (hand-written) is refused, not cut short
+    big = "".join("# a hand-written comment line %05d\n" % i for i in range(1600))
+    open(keys, "w").write(big)
+    s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s owner@pc" % blob), A)
+    check(s == 200 and "larger" in json.loads(t).get("errors", "") and open(keys).read() == big,
+          "ssh key: a key file larger than the page edits refused, left as it was")
+    open(keys, "w").write("")
     for _ in range(3):
         req("GET", "/api/status")   # browsers asking: not counted
     for _ in range(6):   # a tab still on an old password: the same wrong one again and again counts once

@@ -383,7 +383,8 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
   giving the page its first password (it then vouches for everything below), forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client
   gets the Music Assistant pairing token, as with any unkeyed ESPHome device), installing an update or an uploaded
-  binary (it runs as root), going back to the previous version, and the factory reset. While it waits the button
+  binary (it runs as root), going back to the previous version, adding or removing an SSH key, and the factory
+  reset. While it waits the button
   blinks purple and the page says what the press will do; the action then runs and the page shows its answer.
   One action waits at a time: a second one asked for meanwhile cancels both (a press must never confirm something
   other than what you asked for), and the button can be asked for at most three times in ten minutes. An uploaded
@@ -432,12 +433,13 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/update/install` | downloads and checks the latest release's system bundle and installs it into the other slot; the Link then reboots into it, on trial: `{"ok", "version"}` |
 | `POST /api/update/rollback` | makes the other slot (the version before) the one to boot; the Link reboots into it: `{"ok", "version"}` |
 | `POST /api/update/upload` | the body is a system bundle or a player binary (`Content-Type: application/octet-stream`, up to 64 MB; a player under 32 MB): checked, installed into the other slot, rebooted into |
+| `POST /api/ssh-keys` | `action=add` with `key` (one public key line), or `action=remove` with `index` and `id` (as `GET /api/settings`'s `ssh_keys` lists them: a key whose place now holds another is refused); `{"ok"}` or why not. The list is left out of `GET /api/settings` for a client on the setup network; a key file over 48 KiB (hand-written) is not edited |
 
-Without a page password, a first password, forget, install, rollback, upload and factory reset answer `{"ok": true,
+Without a page password, a first password, forget, install, rollback, upload, SSH keys and factory reset answer `{"ok": true,
 "press": true, "within": 30, "id", "what"}` and wait for the button. `GET /api/status` then has `"press": {"id",
 "what", "left"}` while it waits, `"press_busy": id` while the confirmed action runs, and `"press_done": {"id",
 "result"}` with the action's own answer once it is done; a refusal (another request, the limit, busy) is `{"ok":
-false, "errors"}`. With a password, forget, install, rollback, upload and factory reset need no press but still run in
+false, "errors"}`. With a password, forget, install, rollback, upload, SSH keys and factory reset need no press but still run in
 the background: they answer `{"ok": true, "job": id}`, and the answer comes as `"press_done"` with that id.
 
 The daemon's `-w PORT` moves the page (default 80; 8080 on a PC build), `-w 0` turns it off.

@@ -58,7 +58,8 @@ mkroot() {   # mkroot DIR PLAYER LEVEL
 mkroot "$LX/root-a" "$W/v1" 1
 echo "the unit's host key" > "$LX/root-a/etc/dropbear/dropbear_ed25519_host_key"
 echo "ssh-ed25519 AAAA the owner" > "$LX/root-a/root/.ssh/authorized_keys"
-mkdir -p "$LX/ssh" && echo "ssh-ed25519 BBBB added on the page" > "$LX/ssh/authorized_keys"   # (the unit's own)
+CFG=$R/data/sendspin-link/config
+mkdir -p "$CFG/ssh" && echo "ssh-ed25519 BBBB added on the page" > "$CFG/ssh/authorized_keys"   # (the unit's own)
 echo "a temporary file" > "$LX/root-a/tmp/junk"
 mkdir -p "$R/usr/local/bin" "$R/etc/sendspin-link"
 cp "$LS" "$R/usr/local/bin/link-slot"
@@ -122,7 +123,7 @@ out=$(run stage "$W/v2.up")
 check "$(printf '%s\n' "$out" | grep -qx 'version=v2.0' && printf '%s\n' "$out" | grep -qx 'reboot=1'; echo $?)" \
     "player: installed, a reboot asked for"
 check "$(is [ "$("$LX/root-b/usr/local/bin/sendspin-link" -V)" = v2.0 ])" "player: in slot b's root"
-check "$(is [ "$(cat "$LX/ssh/authorized_keys")" = "ssh-ed25519 BBBB added on the page" ])" \
+check "$(is [ "$(cat "$CFG/ssh/authorized_keys")" = "ssh-ed25519 BBBB added on the page" ])" \
     "player: the unit's SSH keys on userdata left as they were"
 check "$(is [ ! -e "$LX/root-b/tmp/junk" ])" "player: slot a's temporary files left behind"
 check "$(is cmp -s "$P/boot_a" "$P/boot_b")" "player: slot a's image copied to boot_b"
@@ -184,7 +185,7 @@ check "$(run stage "$W/v3.tar" | grep -qx 'version=v3.0'; echo $?)" "bundle: ins
 check "$(is [ "$("$LX/root-b/usr/local/bin/sendspin-link" -V)" = v3.0 ])" "bundle: its root in slot b"
 check "$(is [ ! -e "$LX/root-b/root/.ssh/authorized_keys" ] && [ ! -e "$LX/root-b/etc/dropbear/dropbear_ed25519_host_key" ])" \
     "bundle: no SSH keys put into the new root"
-check "$(is [ "$(cat "$LX/ssh/authorized_keys")" = "ssh-ed25519 BBBB added on the page" ])" \
+check "$(is [ "$(cat "$CFG/ssh/authorized_keys")" = "ssh-ed25519 BBBB added on the page" ])" \
     "bundle: the keys on userdata left as they were"
 check "$(grep -q 'marker=v3.0' "$P/boot_b"; echo $?)" "bundle: its image in boot_b"
 check "$(is [ ! -d "$U/bundle" ] && [ ! -e "$W/v3.tar" ])" "bundle: nothing left behind"
@@ -335,6 +336,37 @@ kill "$SRV" 2> /dev/null
 check "$(run fetch "http://example.com/x" "https://example.com/x.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused"
 # shellcheck disable=SC2016  # (the $(x) is the test: it must reach link-update as it is)
 check "$(run fetch 'https://example.com/$(x)' "https://example.com/x.sha256" | grep -q 'error=an odd address'; echo $?)" "fetch: odd characters refused"
+
+# A bundle staged from a folder that holds files named like its members: none of them is removed
+cur=$(slot current); oth=$(slot other)
+mkbundle "$W/cwd.tar" "$W/v2" v2.0
+mkdir -p "$W/cwd" && for m in version SHA256SUMS boot.img rootfs.tar.gz; do echo mine > "$W/cwd/$m"; done
+cp "$W/cwd.tar" "$W/cwd/cwd.tar"
+(cd "$W/cwd" && run stage cwd.tar > /dev/null)
+check "$(is [ "$(cat "$W/cwd/rootfs.tar.gz" "$W/cwd/boot.img" "$W/cwd/version" "$W/cwd/SHA256SUMS" | grep -c mine)" = 4 ])" \
+    "stage: the files beside the bundle are left alone"
+# a lock: a second change while one runs is refused; one left by a process that is gone is taken over
+mkdir -p "$U/lock" && echo $$ > "$U/lock/pid"
+check "$(run rollback | grep -q '^error=another install or rollback is running'; echo $?)" "lock: a second change refused"
+echo 999999 > "$U/lock/pid"
+out=$(run rollback)
+check "$(printf '%s\n' "$out" | grep -q '^version=' && [ ! -e "$U/lock" ]; echo $?)" "lock: a dead one taken over, and let go"
+boot; run boot
+# the way back does not need the other slot's version file
+cur=$(slot current); oth=$(slot other)
+cp "$W/v3" "$W/v3w.up"; run stage "$W/v3w.up" > /dev/null; boot; run boot
+check "$(is [ "$BOOTED" = "$oth" ])" "no version file: the new version on trial"
+rm -f "$U/slot-$cur.version"
+out=$(run failed)
+check "$(printf '%s\n' "$out" | grep -qx 'fallback=1'; echo $?)" "no version file: the way back still taken"
+boot; run boot
+
+# link-slot current answers from the command line even when misc cannot be read
+M2=$W/badmisc; mkdir -p "$M2"; head -c 100 /dev/zero > "$M2/misc"
+echo "androidboot.slot_suffix=_b" > "$W/cmdline"
+check "$(is [ "$(LINK_PARTS=$M2 "$LS" current)" = b ] && [ "$(LINK_PARTS=$M2 "$LS" other)" = a ])" \
+    "link-slot current/other: from the command line, misc unreadable"
+echo "androidboot.slot_suffix=_$BOOTED" > "$W/cmdline"
 
 # link-slot on its own, on a copy of misc: its edges
 M=$W/slotparts; mkdir -p "$M"; cp "$P/misc" "$M/misc"

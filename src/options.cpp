@@ -38,7 +38,7 @@ void usage(const char* p) {
             "  -w PORT       the settings page's port (default %u; 0: none)\n"
             "  -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)\n"
             "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-link/config/network.conf)\n"
-            "                (-n, -i, -t, -k: defaults; the state folder's settings.conf, which the page writes, wins)\n"
+            "                (-n, -i, -t, -k: defaults; DIR/config/settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
             "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
