@@ -168,33 +168,38 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
 
 ## Updates
 
-`link-update` (in the Linux root) does the work; the page only asks it. A new player binary, downloaded from a
-release (its sha256 from the same release must match; HTTPS with the certificate checked) or uploaded, is first
-checked: an ELF for 32-bit ARM, under 32 MB, that runs here and prints its version (`sendspin-link -V`), and that
-needs no newer Linux root than this Link's (the `needs-root=` line of `-V` against `/etc/sendspin-link/root`: a
-player that calls a script the root does not have yet is refused, and the page shows both levels). It is
-staged in `/data/sendspin-linux/update/`, and the player restarts. At the start, `sendspin-link-run` has
-`link-update boot` put it in place, keeping the one it replaces as `sendspin-link.prev`, and the new one runs on
-trial: once it has run for a minute with its parts up (this page, Home Assistant's API, and the sound card: its
-output device there; not the line-in, which may be off), it is kept. If it crashes three times within its first minute, the fourth start puts the
-previous binary back by itself; an orderly stop (a restart for new settings, a reboot) is not counted. One that runs
-but whose parts are still not up after 5 minutes reports itself failed (`link-update failed`) and ends: the next start
-puts the previous binary back. *Go back* stages the previous binary again (the two swap). The update folder's `log` has
-what happened.
+`link-update` (in the Linux root) does the work; the page only asks it. An update is never written over the
+running system: it goes into the Link's other slot (its boot partition and its root folder), which the Link then
+boots on trial ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them)). What goes in:
 
-A power cut at any point leaves the player whole: every binary is put in place by a copy checked against its sha256
-(kept beside the staged and the kept copy), flushed to disk and renamed, and a staged or kept file that no longer
-matches its sum is never installed (the log says so). The kept copy is replaced only when no trial is running, so a
-second update during a trial still falls back to the last version that was kept, not to the untried one. Over SSH,
-`link-update stage FILE` takes a path or a file name in the current folder.
+- **The latest release** (*Check for an update*, then *Install*): its system bundle, `sendspin-link-system.tar`
+  (the boot image, the Alpine root and the player), downloaded and checked against the sha256 published with it
+  (HTTPS with the certificate checked).
+- **A file** (*Install this file*, up to 64 MB): a system bundle, or a player binary (an ELF for 32-bit ARM, under 32
+  MB, that runs here and prints its version; the other slot becomes a copy of this one with it, the boot image
+  too). A player that needs a newer Linux root than this one (`sendspin-link -V`: `needs-root=`, against
+  `/etc/sendspin-link/root`) is refused: install a system bundle, which brings its root. The page shows the root's
+  level.
+
+The bundle's files are checked against the sums inside it, its image must be one of ours, and its player must run
+and say its version. The new root gets the unit's own SSH host keys and `authorized_keys` from the running one.
+Then the other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
+
+**The trial**: once the new version has run for a minute with its parts up (this page, Home Assistant's API, and
+the sound card: its output device there; not the line-in, which may be off), it is kept: the slot is marked good.
+Until then it goes back to the old slot by itself: when it crashes three times within its first minute (an orderly
+stop, for new settings or a reboot, is not counted), when its parts are still not up after 5 minutes, and when it
+never even gets that far, since the bootloader boots a slot on trial three times at most. The old slot stays as it
+was: *Go back to …* boots it again (the page shows its version as *The other slot*), and the next update replaces
+it. Nothing is installed while the running version is still on trial. The update folder's `log` has what happened.
+
+A power cut at any point leaves the running slot whole: it is never written, the other slot is switched to only once
+everything is in place and read back, and an install that was cut short is simply done again.
 
 Releases are checked against the sha256 published with them, which catches a damaged download; their authenticity
 rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package
 list). Signed releases are on the roadmap. The check needs the Link's clock (HTTPS certificates have dates; the
 Link has no clock of its own): before Home Assistant or the time servers have set it, the check says so.
-
-This covers the player only: the kernel (`boot_a`/`boot_b`) and the Alpine root are updated by hand
-([install.md](install.md#updating)).
 
 ## Backup
 

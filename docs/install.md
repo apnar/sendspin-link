@@ -9,8 +9,8 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
   the setup from a phone, once Linux runs: below).
 - A Linux computer connected to that micro-USB.
 - The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from his Echo Link thread on XDA
-  Developers. It is not part of this project; the thread has the files, the steps, the revisions it applies to and
-  the help.
+  Developers (the link follows once it is published). It is not part of this project; the thread has the files, the
+  steps, the revisions it applies to and the help.
 - To build:
   - zig 0.13 and CMake (the daemon).
   - `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel; `fetch.sh` assumes an x86_64 host).
@@ -24,12 +24,6 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 Follow the thread, by hand, to the end: the Link ends up with an unlocked bootloader, fastboot and TWRP. Back it up
 first, as the thread says.
 
-From TWRP, also keep your Link's stock boot image: the next step takes its header (page size, addresses) from it.
-
-```sh
-adb exec-out dd if=/dev/block/by-name/boot_a bs=1M > boot_a.bin
-```
-
 ## 2. Build
 
 ```sh
@@ -38,7 +32,7 @@ git submodule update --init
 # the kernel and its boot image (docs/kernel.md)
 kernel/fetch.sh
 kernel/build.sh
-STOCK_BOOT=boot_a.bin kernel/mkfull.sh                   # -> kernel/out/boot-mainline-full.img
+kernel/mkfull.sh                                         # -> kernel/out/boot-mainline-full.img
 #   (with the bring-up aid step 4 needs, a root shell on the USB serial port; DEBUG=0 leaves it out, for an
 #    image to keep once the Link runs: docs/linux.md)
 
@@ -51,8 +45,7 @@ sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh            # -> linux/o
 
 ## 3. Write the boot image
 
-From TWRP, `adb reboot bootloader` (or fastboot as the thread describes: the action button held just after power
-goes in), then:
+From TWRP, `adb reboot bootloader` (or fastboot as the thread describes), then:
 
 ```sh
 fastboot getvar current-slot          # a, as a rule
@@ -65,7 +58,8 @@ stay as they are, unused (link-net copies the Wi-Fi firmware from one: below).
 
 ## 4. First boot and the Linux root
 
-The Linux root goes on userdata (`/data/sendspin-linux/root`). Without one, the boot image's initramfs stays put
+The Linux root goes on userdata (`/data/sendspin-linux/root`, which the next boot makes the running slot's,
+`root-a`). Without one, the boot image's initramfs stays put
 after mounting userdata, with a root shell on the USB gadget's serial port (`/dev/ttyACM*` on the computer) and the
 USB network at 10.217.46.2.
 
@@ -83,7 +77,8 @@ USB network at 10.217.46.2.
    ```
 4. Optionally put `/data/sendspin-linux/network.conf` in place for a static address from the first boot;
    everything else can be set on the settings page afterwards ([settings.md](settings.md)).
-5. `reboot -f` on the console.
+5. `cat /sys/class/net/eth0/address` shows the MAC the Link will have on Ethernet (its last three bytes name it:
+   below), then `reboot -f` on the console.
 
 (Run end to end on a fresh, unlocked Link on 2026-12-18.)
 
@@ -143,21 +138,26 @@ settings page): on Ethernet it answers in about 15 s (DHCP on an unplugged cable
 
 ## Updating
 
-- The player: the settings page's *Updates* (a release from GitHub, or a binary file), on trial with the previous
-  version kept ([settings.md](settings.md#updates)). Over SSH: `link-update stage <file>`, then `killall
-  sendspin-link` (the same trial), or copy it to `/usr/local/bin/sendspin-link` by hand (no trial).
-- The root's scripts: copy them over SSH (each to a new name, then `mv` into place: a running shell reads its
-  script as it goes, and a file overwritten in place under it misbehaves), or rebuild `rootfs.tar`. Update the root
-  **before** a player that needs it: a player says which root level it needs (`sendspin-link -V`: `needs-root=N`),
-  the root its own in `/etc/sendspin-link/root`, and `link-update` refuses a player that needs more (the page's
-  *Updates* show both).
-- The kernel: write a new boot image to both boot partitions from the running system (a `DEBUG=0` image once you
-  no longer need the USB serial shell): for each of `boot_a` and `boot_b`, found by its `PARTNAME` in
-  `/sys/class/block/*/uevent`, `dd if=boot-mainline-full.img of=/dev/mmcblk0p<n> conv=fsync`, and check it by
-  reading it back. Then `reboot`. Or from fastboot, as in step 3. To try a kernel
-  without writing it, `kernel/dev/kexec-into.sh`.
+Everything goes through the Link's two slots ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them)):
+the update is written into the slot that does not run, the Link reboots into it on trial, and goes back to the old
+one by itself if it does not come up.
+
+- From the settings page's *Updates*: the latest release from GitHub (its system bundle: the boot image, the root and
+  the player), or a file: a system bundle (`tools/make-bundle.sh` makes one from your own build) or a player binary
+  (the other slot then becomes a copy of this one with it) ([settings.md](settings.md#updates)).
+- Over SSH: `link-update stage <file>`, then `reboot`.
+- A player alone onto a root that is too old for it is refused (`sendspin-link -V`: `needs-root=N`, against the
+  root's `/etc/sendspin-link/root`): install a system bundle, which brings its root.
+- To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
+
+**A Link installed before the slots** (before 2026-12-18) has no `link-slot` yet and one root. Once by hand: copy the
+new root's `/usr/local/bin` scripts and `/etc/sendspin-link/root` into it (each to a new name, then `mv`: a running
+shell reads its script as it goes), then the new player, write the new image to the running slot's boot partition
+(found by its `PARTNAME` in `/sys/class/block/*/uevent`; read it back), and `reboot`. The initramfs then makes the
+root that slot's, and the Ethernet MAC changes once (a new DHCP lease, a new device in Home Assistant). From then on,
+updates go through the slots.
 
 ## Undo
 
-Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes; then remove
-`/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe in TWRP does it).
+Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes (it writes both slots); then
+remove `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe in TWRP does it).

@@ -11,7 +11,10 @@ runs at about 5 s; about 20 MB of RAM in use; the daemon takes a few percent of 
 ## Layout on the Link
 
 ```
-/data/sendspin-linux/root/          the Alpine root (the initramfs binds it at /, with all of userdata at /data)
+/data/sendspin-linux/root-a/, root-b/  the Alpine roots of the two slots (the initramfs binds the running slot's at /,
+                                    with all of userdata at /data; an install's single root/ becomes the first's)
+/data/sendspin-linux/update/        link-update's: its log, the last change, each slot's version, an upload
+/data/sendspin-linux/init.log       the initramfs's log of the last boot; boot-diag.txt: link-boot's 30 s check
 /data/sendspin-linux/network.conf   the network settings (settings.md)
 /data/sendspin-linux/localtime      the timezone Home Assistant last gave
 /data/sendspin-linux/mainline/      the Wi-Fi module (wifi/), copied there by the initramfs from the boot image
@@ -21,7 +24,7 @@ runs at about 5 s; about 20 MB of RAM in use; the daemon takes a few percent of 
 /data/local/sendspin-link/          the daemon's state: identity, pairing, settings, volume, log
 ```
 
-Fire OS ignores all of these; a stock boot is unaffected.
+Fire OS (put back through TWRP) ignores all of these.
 
 ## The boot image's initramfs
 
@@ -54,7 +57,7 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
   difference is shown; `LOCK=strict` fails on it, `LOCK=update` rewrites the lock). Alpine keeps only the latest
   version of a package in a stable branch, so the lock records what a build had rather than forcing it;
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
-  `link-net`, `link-bt`, `link-alive`, `link-update` and
+  `link-net`, `link-bt`, `link-alive`, `link-update`, `link-slot` (the A/B boot control block) and
   `/etc/sendspin-link/root` (the root's level, which a player update must not need more than);
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - your SSH public key as root's `authorized_keys` (there is no password: root's is locked).
@@ -75,8 +78,8 @@ About 25 MB installed.
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written to
    `/data/sendspin-linux/boot-diag.txt`, readable from TWRP even when the network never came up.
 
-The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it installs a staged update first
-(`link-update boot`, below), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
+The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it counts a start of a slot on trial
+first (`link-update boot`, [settings.md](settings.md#updates)), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
 `/run/sendspin-link.hold` makes it wait (for `sendspin-link -L`, maintenance).
 
 **A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
@@ -120,13 +123,10 @@ through the page reverts after 90 s unless confirmed from the new address.
 - `ssh root@<link>`; Dropbear has no SFTP server, so `scp -O` (the legacy protocol, `dropbear-scp`).
 - The USB gadget (the internal micro-USB): SSH at 10.217.46.2, and a root shell on its serial port in a bring-up
   image.
-- **The daemon**: from the settings page (a GitHub release or an uploaded build, through `link-update`: staged,
-  installed at the next start, kept once it has run a minute with its parts up, rolled back by itself if it keeps
-  crashing or never gets its parts up; refused when it needs a newer root than this one: `/etc/sendspin-link/root`
-  holds the root's level, `sendspin-link -V` the level a player needs; [settings.md](settings.md#updates)), or by hand: copy a new build to `/usr/local/bin/sendspin-link`, then
-  `killall sendspin-link` (init starts it again).
-- **The rootfs**: rebuild, copy `rootfs.tar` over, extract into `/data/sendspin-linux/root`.
-- **The kernel**: see [install.md](install.md#updating).
+- **Updates**: the kernel image, the root and the player together, through the two slots: from the settings page
+  (a release's system bundle, or an uploaded bundle or player) or `link-update stage <file>` and `reboot`
+  ([settings.md](settings.md#updates), [install.md](install.md#updating)). By hand for development: copy a new build
+  to `/usr/local/bin/sendspin-link`, then `killall sendspin-link` (init starts it again; no trial, no way back).
 - Logs: `/data/local/sendspin-link/log` (the daemon), `/run/messages` (syslog), `/run/link-boot.log`,
   `/run/link-net.log` (cut to its last 64 kB by the watcher past 256 kB), `dmesg`.
 

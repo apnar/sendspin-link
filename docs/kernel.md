@@ -49,11 +49,12 @@ starts it, is in [boot-chain.md](boot-chain.md).
 ```sh
 kernel/fetch.sh     # kernel source, Alpine's aarch64 busybox and e2fsck, kexec-tools: downloaded and checked
 kernel/build.sh     # Image.gz, the DTB, the Wi-Fi and Bluetooth modules (needs aarch64-linux-gnu-gcc)
-STOCK_BOOT=boot_b.img kernel/mkfull.sh    # the boot image: out/boot-mainline-full.img
+kernel/mkfull.sh    # the boot image: out/boot-mainline-full.img (the initramfs built in; lk's 28 MiB checked)
 ```
 
-`STOCK_BOOT` is your Link's own stock boot image (`boot_a` or `boot_b`, as dumped): its header is the template lk
-expects. Nothing of its kernel or ramdisk goes into the new image.
+The image's header is `mkboot.py`'s own: every Link's stock boot image has the same fields. `STOCK_BOOT=<a dump of
+boot_a or boot_b>` takes them from your own instead; nothing of its kernel or ramdisk goes into the new image.
+`JOBS=` sets `build.sh`'s and `mkfull.sh`'s parallel jobs.
 
 `DEBUG=0` makes an image without the bring-up aid: no root shell on the USB serial port (`ttyGS0`, the internal
 micro-USB). The default (`DEBUG=1`) keeps it: the way in when the network is not, and how the root is installed. A

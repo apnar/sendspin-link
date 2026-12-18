@@ -6,8 +6,8 @@ How an Echo Link boots sendspin-link: its bootloader unlocked, our kernel in its
 
 The Link's boot ROM only starts an Amazon-signed preloader, and Amazon's lk only boots Amazon-signed boot images.
 The unlock is R0rt1z2's **kamakiri for the Echo Link** (the BROM exploit by xyzz and chaosmaster, his TEE payload
-with Ben Grisdale, and his kaeru), published with its procedure in his Echo Link thread on XDA Developers. Run it by
-hand, exactly as the thread says: it rewrites the preloader, the TEE and lk, and the thread is where the steps, the
+with Ben Grisdale, and his kaeru), with its procedure in his Echo Link thread on XDA Developers (the link follows
+once the thread is published). Run it by hand, exactly as the thread says: the thread is where the steps, the
 revisions it applies to and the help are. This project does not ship, wrap, repeat or automate any of it.
 
 What an unlocked Link has, as far as this project is concerned:
@@ -15,9 +15,8 @@ What an unlocked Link has, as far as this project is concerned:
 - **lk boots unsigned images** from the active slot's boot partition (`boot_a`, or `boot_b`), with
   `androidboot.unlocked_kernel=true` on the command line. Fire OS's system partitions stay where they are, unused.
 - **TWRP** is the recovery, and lives in the **`swdl`** partition (TWRP's `recovery`).
-- **Fastboot** (kaeru's, unlocked): hold the action button while the Link powers on, pressed just after power
-  goes in. Held already as power goes in, the Link lands in the boot ROM's download mode instead. From fastboot,
-  `fastboot reboot recovery` starts TWRP. It has `flash`, `erase`, `getvar`, `reboot` and kaeru's `oem` commands
+- **Fastboot** (kaeru's, unlocked): the action button at power-up ([hardware.md](hardware.md#the-action-button-at-power-up);
+  the thread has the details). From fastboot, `fastboot reboot recovery` starts TWRP. It has `flash`, `erase`, `getvar`, `reboot` and kaeru's `oem` commands
   (`fastboot oem help`), but **no `fastboot boot`**: a kernel is tried by flashing it (or with kexec from a running
   Link, [kernel.md](kernel.md)).
 - Stock Fire OS can be put back through TWRP (the thread says how); the unlock survives it.
@@ -33,11 +32,12 @@ Link's own stock boot image (page size, addresses, command line slot), and the m
 DTB in its last 1 MiB by its compatible, and decompresses the kernel to the header's kernel_addr, which must be
 512 KiB aligned for lk and 2 MiB aligned for a modern arm64 kernel: 0x40200000, with at most 28 MiB before lk
 itself at 0x41e00000). lk adds its own console, the memory node, the IDME node and its command line to the device
-tree. Each slot holds 16 MiB; the image is about 8 MiB.
+tree. Each slot holds 16 MiB; the image is about 8 MiB. The header's fields are the same on every Link's stock
+image, so `mkboot.py` makes it itself (a dump of your own can stand in: `STOCK_BOOT`).
 
 **The initramfs is built into the kernel** (`CONFIG_INITRAMFS_SOURCE`, [`kernel/mkfull.sh`](../kernel/mkfull.sh)):
 lk's normal boot, the one that boots `boot_a`/`boot_b`, hands the kernel **no ramdisk** (no `linux,initrd-*` in
-`/chosen`) and adds Android's `skip_initramfs`, `root=/dev/dm-0` and `init=/init`. A mainline kernel ignores the
+`/chosen`) and adds Android's `skip_initramfs`, `root=/dev/dm-0`, `init=/init` and a quoted `dm="..."` verity line. A mainline kernel ignores the
 first, and with an initramfs of its own never looks at the root. The image's own ramdisk is an empty archive. The
 kernel takes 16.4 MiB in memory with it, well within lk's 28 MiB.
 
@@ -46,12 +46,44 @@ its network), Ethernet, checks and mounts userdata, and switches to the Alpine r
 ([linux.md](linux.md)). Its log goes to `/data/sendspin-linux/init.log`, and the Alpine root's 30-second health
 check to `/data/sendspin-linux/boot-diag.txt`: both readable from TWRP when nothing else answers.
 
+## Two slots, and updates through them
+
+The Link is an A/B device: two boot partitions (`boot_a`, `boot_b`) and, for each, a root of our own on userdata
+(`/data/sendspin-linux/root-a`, `root-b`; an install's single `root` becomes the running slot's at the next boot).
+Which slot boots is kept in the misc partition's boot control block (at 0x360: the magic `\0ABB`, then one byte a
+slot: priority, tries left, "successful"). lk boots the slot with the higher priority; for a slot not marked
+successful it takes a try at each boot, and when that try would leave none it boots the other slot instead (the
+block still names the first, with no tries left: the initramfs then marks it not bootable). So 4 tries give 3
+starts. (Seen on the Link: lk's own code reads as though its normal boot leaves the block alone; with the unlock it
+does not.)
+
+An update never writes the running slot ([settings.md](settings.md#updates), `link-update`, `link-slot`):
+
+1. a release's system bundle (the boot image and a root with the player) goes into the other slot: its image into the
+   other boot partition, read back, its root into the other root folder, with the unit's SSH host keys and
+   `authorized_keys` carried over. An uploaded player instead makes the other slot a copy of the running one with
+   that player in it;
+2. that slot gets priority 15, 4 tries (3 starts) and not successful (the running slot keeps 14, still bootable), and
+   the Link reboots into it;
+3. the new version proves itself: the player marks the slot successful once it has run a minute with its parts up
+   (the settings page, Home Assistant's API, the sound card).
+
+Until then the way back is automatic: three crashes of the player, or its parts still not up after 5 minutes, and
+link-update marks the slot not bootable and reboots into the other one; a start that never gets that far is caught
+by lk, whose tries run out: a kernel that hangs, a root that does not come up. For that the initramfs leaves the
+watchdog alone on a slot on trial, and the kernel stops feeding it 120 s after boot unless the root has opened it
+(`CONFIG_WATCHDOG_OPEN_TIMEOUT`), so a stuck start resets and spends its next try. The old slot stays as it was:
+*Go back* boots it whenever it is wanted.
+
+Settings, the player's state and the network settings are on userdata outside both roots, and shared.
+
 ## The Ethernet MAC
 
 lk passes Amazon's factory Ethernet MAC (IDME `eth_mac_addr`) on the command line, and it is **the same on every
-Link** seen: two Links on one network took one DHCP reservation, one name and one Home Assistant device. The
+Link** seen (two): two Links on one network took one DHCP reservation, one name and one Home Assistant device. The
 initramfs therefore gives `eth0` the unit's own Wi-Fi MAC (IDME `mac_addr`, which differs per unit) with the
-locally administered bit set: unique, stable, never the Wi-Fi interface's own address. The default host name
+locally administered bit set and 0x40 flipped: unique, stable, and neither the Wi-Fi interface's address nor the
+setup access point's (the Wi-Fi driver gives `ap0` the Wi-Fi MAC with the locally administered bit alone). The default host name
 (`echo-link-` and the last three bytes) then matches the Wi-Fi MAC's. Bluetooth has the same story: the chip's
 address is a placeholder, and the daemon sets the unit's own from IDME `bt_mac_addr` ([findings.md](findings.md)).
 
@@ -62,10 +94,12 @@ through the bootloader, which boots the active slot's image: on Ethernet the Lin
 
 ## Recovery
 
-- A kernel that does not come up: fastboot (the button at power-on, above), then `fastboot flash boot_a` (and
-  `boot_b`) with a working image. The bootloader comes before `boot_a`, so this always works.
+- A new version that does not come up goes back to the old slot by itself (above). Otherwise: fastboot (the button
+  at power-up, above), then `fastboot flash boot_a` (and `boot_b`) with a working image. The bootloader comes before
+  `boot_a`, so this always works.
 - What happened on a boot that did not reach the network: `fastboot reboot recovery`, then from TWRP
   `adb shell cat /data/sendspin-linux/init.log` (and `boot-diag.txt`).
 - Back to Fire OS: the stock update through TWRP, as the unlock's thread describes; then remove
-  `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe does it).
+  `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe does it). A stock update writes both slots and
+  marks them as Fire OS wants.
 - Keep a backup of the unit's own partitions (the thread's tools can read them) before changing anything.

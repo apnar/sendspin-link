@@ -28,8 +28,9 @@ p3  lk_a       1 MiB     p11 boot_b     16 MiB
 p4  tee1       5 MiB     p12 swdl       32 MiB   empty on a stock Link; TWRP once unlocked (TWRP's "recovery")
 p5  lk_b       1 MiB     p13 system_a   1 GiB
 p6  tee2       5 MiB     p14 system_b   1 GiB
-p7  expdb     10 MiB     p15 cache      32 MiB   (expdb: the unlock's kaeru)
+p7  expdb     10 MiB     p15 cache      32 MiB
 p8  misc     0.5 MiB     p16 userdata   1.5 GiB  ext4, not encrypted
+(misc: the A/B boot control block at 0x360, link-slot; userdata: our roots, root-a and root-b, and the state)
 ```
 
 The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot>` is mounted at `/`; with
@@ -122,8 +123,9 @@ mean the rest are off; `solid 0` is all off; `pulsing` is the boot pulse; `off` 
 
 ## The action button at power-up
 
-- Held as power comes on: the boot ROM waits on USB (`0e8d:0003`).
-- Held ~5 s: the button turns blue; ~10 s: green, and the knob LEDs light: lk's late key check sends it to fastboot.
+- On an unlocked Link, the button held at power-up sends the bootloader to fastboot, for recovery (when to press it
+  and for how long: the unlock's thread). Pressed too early, the Link stays dark and shows only on USB: unplug the
+  power and try again.
 - The Link is powered over its internal micro-USB too: to reset it, pull both that and the barrel power.
 
 ## Kernel

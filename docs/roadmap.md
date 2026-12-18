@@ -12,15 +12,18 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 
 ## Unlocked boot (2026-12-18)
 
-Both Links unlocked with R0rt1z2's kamakiri for the Echo Link and booting our image from `boot_a`
-([boot-chain.md](boot-chain.md)): power cuts, resets, the watchdog, kexec reboots, fastboot and TWRP through the
-button, a stock Fire OS install through TWRP keeping the unlock, a fresh install end to end.
+Both Links unlocked with R0rt1z2's kamakiri for the Echo Link and booting our image from their boot partitions
+([boot-chain.md](boot-chain.md)): power cuts, resets, the watchdog, reboots, fastboot and TWRP through the button, a
+stock Fire OS install through TWRP keeping the unlock, a fresh install end to end, and updates through the two slots
+with their way back (tried on the Link: an install and its keep, a rollback, `failed`, and lk's tries running out).
 
 | Item | Why | Size | Status |
 |---|---|---|---|
 | Link R0rt1z2's Echo Link thread | The docs name it but cannot link it before it is published. | small | open |
 | A numbered release | Was held back until the boot was settled. | small | open |
-| Image updates to both slots from the page | `install.md` has them by hand (`dd` to `boot_a` and `boot_b`); part of N2. | medium | open |
+| Image updates to both slots from the page | `install.md` had them by hand; part of N2. | medium | done 2026-12-18: system bundles through the two slots (link-update, link-slot, the release workflow's `sendspin-link-system.tar`) |
+| The release workflow's bundle | Built and published by the next tag; the kernel and root steps have run in the weekly system build and here, not yet in the release job. | small | check at the first tag |
+| `fastboot set_active` by hand | lk has the command; the way back for a slot that neither lk nor link-update can tell is bad (it boots, but wrongly) is *Go back*, or that. Not tried. | small | check |
 
 ## Code findings (review 2026-12-10)
 
@@ -327,7 +330,7 @@ here. All items **open** unless marked.
 | # | Feature | Value | Effort | Notes | Status |
 |---|---|---|---|---|---|
 | N1 | Signed releases | high | small | R9's open part. An ed25519 signature checked by `link-update` against a key in the root; the sha256 beside the binary only catches corruption. One-click install as root from GitHub wants this before the first tag | open |
-| N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. The kernel part can come now: the image lives in `boot_a`/`boot_b` (2026-12-18), so an A/B kernel update is possible | open |
+| N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. The kernel part can come now: the image lives in `boot_a`/`boot_b` (2026-12-18), so an A/B kernel update is possible | done 2026-12-18 for the whole system: A/B slots, each an image and a root, a system bundle per release (`settings.md#updates`) |
 | N3 | Sources without Music Assistant: AirPlay 2, Spotify Connect, perhaps a UPnP renderer | high for WiiM parity | medium each | The largest gap as a standalone streamer: with Music Assistant down the Link is only a preamp. shairport-sync and librespot as optional helpers feeding a fourth output owner. A design decision: the project may prefer to stay a pure endpoint | open |
 | N4 | Parametric EQ on the RCA pair (5-10 bands, REW import) | med | small-medium | The biquads, glides and headroom rule exist; bass and treble only today | open |
 | N5 | Sync and lip-sync controls on the page | med | small | The output delay is shown but set only from the server; `-l` is command-line only. An AVR on optical adds tens of ms. Also a lower-latency monitor mode for a TV (60 ms today) | open |
@@ -353,7 +356,7 @@ here. All items **open** unless marked.
    Then the second unit and `install.md` end to end.
 4. **File the upstream reports** (drafts 1 and 3) once the owner agrees; the mDNS cycle stays as the fallback.
 5. **G7 and N7**: the web thread never blocked, and a crash that leaves a reason.
-6. **N2** (the boot is settled since 2026-12-18); then the appliance items by taste: N5, N6, N4, N9; N3 only if the Link should
+6. **N2** is done (2026-12-18: updates through the two slots); then the appliance items by taste: N5, N6, N4, N9; N3 only if the Link should
    stand without Music Assistant.
 
 Batch with any of these: G8-G14, N10, N12.

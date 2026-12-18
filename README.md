@@ -92,7 +92,7 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
 | Settings page (`http://<link>/`) | **works**, in six tabs (Home, Sound, Inputs, Device, Network, System; a menu on the left on a wide screen), with rarely needed fields folded under *Advanced*, unsaved changes marked, and tone and sub changes applied as you move them: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), Bluetooth audio (on or off, pairing, forgetting a phone), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
-| Updates and backup | **work** (tested on the Link): the player updated from a GitHub release or an uploaded binary, kept once it has run a minute with its parts up (the page, Home Assistant's API, the sound card) and rolled back by itself if it keeps crashing (a deliberately crashing build came back in 5 s) or never gets its parts up in 5 minutes (the keep checked on the Link, 2026-12-15), or by hand, every step safe against a power cut; a player that needs a newer Linux root than the Link's is refused; without a page password, an install, a rollback, a factory reset or a first page password waits for a press of the action button; the settings as a file and back, the passwords only when asked. The kernel and the Linux root are still updated by hand |
+| Updates and backup | **work** (tested on the Link, 2026-12-18): the whole system (the kernel image, the Alpine root and the player) through the Link's two slots: a release's system bundle, or an uploaded bundle or player, goes into the slot that does not run, with the unit's SSH keys carried over; the Link reboots into it on trial and keeps it once it has run a minute with its parts up (the page, Home Assistant's API, the sound card). It goes back to the old slot by itself when the player keeps crashing, when its parts never come up (checked: back in one reboot), or when it never gets that far, since the bootloader boots a slot on trial three times at most (checked: a root that never started, reset by the watchdog, back after three tries). *Go back* boots the other slot at any time; without a page password, an install, a rollback, a factory reset or a first page password waits for a press of the action button; the settings as a file and back, the passwords only when asked |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
 | Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
@@ -102,15 +102,16 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 ## Unlocking
 
 The Link only boots Amazon-signed bootloaders and images. The unlock is **R0rt1z2's kamakiri for the Echo Link**,
-published with its procedure in his Echo Link thread on XDA Developers. Built on the MediaTek boot ROM exploit
-(xyzz and chaosmaster), it rewrites the preloader, the TEE and lk, and leaves the Link with an unlocked bootloader,
-fastboot and TWRP. *This project does not ship, wrap or repeat it*: run it by hand, as the
+with its procedure in his Echo Link thread on XDA Developers (the link follows once the thread is published). Built
+on the MediaTek boot ROM exploit (xyzz and chaosmaster), it leaves the Link with an unlocked bootloader, fastboot and
+TWRP. *This project does not ship, wrap or repeat it*: run it by hand, as the
 thread says, and ask there if something goes wrong.
 
 On an unlocked Link our image goes into the boot partition (`boot_a`, and `boot_b`) from fastboot, and the Link
 boots it by itself from then on; Fire OS stays on its system partitions, unused, and can be put back through TWRP.
 How the boot works and what had to be found for it (the bootloader hands the kernel no ramdisk; every Link has the
-same factory Ethernet MAC): [docs/boot-chain.md](docs/boot-chain.md).
+same factory Ethernet MAC on every Link seen; updates go through the Link's two slots, with a way back by itself):
+[docs/boot-chain.md](docs/boot-chain.md).
 
 ## How it fits together
 
@@ -148,8 +149,8 @@ same factory Ethernet MAC): [docs/boot-chain.md](docs/boot-chain.md).
 - **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script (the watchdog, the
   network, the filesystem check), the network reset, Dropbear for SSH.
 - **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): what the unlock leaves, our image in `boot_a`/`boot_b`
-  with its initramfs built into the kernel, the Ethernet MAC every Link shares and the one we give it instead,
-  reboots and recovery; nothing of Amazon's is in this repository.
+  with its initramfs built into the kernel, the two slots and how updates use them, the factory Ethernet MAC every
+  Link seen shares and the one we give it instead, reboots and recovery; nothing of Amazon's is in this repository.
 - **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, the sound card's wiring, input
   selection, LED layout, the knob.
 - **Findings** ([docs/findings.md](docs/findings.md)): what was learned, including the dead ends.
@@ -232,9 +233,8 @@ something.
 
 Not from this project:
 
-- **The button held just after power goes in** sends the bootloader to fastboot, for recovery
-  ([docs/boot-chain.md](docs/boot-chain.md#recovery)); held already as power goes in, the Link stays in the boot
-  ROM's download mode, dark, and shows only on USB. Unplug the power to leave either.
+- **The button at power-up** sends the bootloader to fastboot, for recovery
+  ([docs/hardware.md](docs/hardware.md#the-action-button-at-power-up)). Unplug the power to leave it.
 - **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link runs
   stock Fire OS, put back through TWRP.
 
@@ -249,7 +249,7 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as R0rt1z2's thread says
 (back it up first); build the kernel image, the daemon and the Alpine root; write the image to `boot_a` and
 `boot_b` from fastboot; boot it and put the root on userdata; add the Link in Home Assistant (Music Assistant pairs
-through it), or pair by hand with `tools/ma-pair.py`.
+through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
 
 ## Building
 
@@ -267,10 +267,12 @@ sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 
 # the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, make, flex, bison, bc, libssl-dev;
 # downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
-# (STOCK_BOOT: your Link's stock boot_a or boot_b, as backed up before installing; only its header is used)
-cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./mkfull.sh && cd ..
+cd kernel && ./fetch.sh && ./build.sh && ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
 # (DEBUG=0 ./mkfull.sh leaves out the bring-up aid: the root shell on the USB serial port)
+
+# a system bundle for the settings page's update (what a release publishes: DEBUG=0 and SSH_KEY=none above)
+tools/make-bundle.sh sendspin-link-system.tar
 ```
 
 A PC build of the daemon, with stand-ins for the hardware, runs against a real Music Assistant, serves the settings
@@ -325,9 +327,10 @@ kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/,
 linux/build-rootfs.sh   builds the Alpine root (linux/packages.lock: the packages it should install)
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert, the setup access
                         point, the watchdog), link-bt (the Bluetooth driver), link-alive (restarts a hung daemon),
-                        link-update (the player's staged updates), the
+                        link-update + link-slot (updates through the two slots), the
                         daemon's run script
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
+tools/make-bundle.sh    a system bundle (the boot image and the root) for the settings page's updates
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
 tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), web_api_test.py (the

@@ -8,8 +8,8 @@ A log of what was learned bringing the Echo Link up, including what did not work
   modified TEE. The Link's current preloader (2023-11-03) carries a different `BL_SEC_KEY` in its GFH, so the
   Input's preloader cannot boot on a Link. No old Link preloader was in public firmware archives.
 - **A factory-fresh Link had one.** A second, never-updated unit still carried a 2018 preloader (built 2018-10-19)
-  signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link (his XDA thread); the current lk and
-  TEE go back with it, and a stock Fire OS install through TWRP keeps the unlock.
+  signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link (his XDA thread). A stock Fire OS
+  install through TWRP keeps the unlock.
 - **The preloader's fastboot shortcut** (its AT-command handler recognises `FASTBOOT`, `METAMETA`, `FACTFACT`, …
   in the brief USB window after power-up): sending `FASTBOOT` did not take on a stock Link; it booted normally.
 - **The preloader's own USB download** (`usbdl`) verifies the DA (SBC on), so it is no way in by itself.
@@ -21,10 +21,16 @@ A log of what was learned bringing the Echo Link up, including what did not work
   and nothing else. The initramfs is now built into the kernel ([boot-chain.md](boot-chain.md)).
 - **No `fastboot boot`**, in Amazon's lk or in the unlock's fastboot: a kernel is tried by flashing it to the boot
   partition (the bootloader comes before it, so a bad one is always replaceable), or with kexec from a running Link.
-- **Every Link has the same factory Ethernet MAC** (IDME `eth_mac_addr`): a second Link on the network took the
+- **Both Links seen have the same factory Ethernet MAC** (IDME `eth_mac_addr`): a second Link on the network took the
   first one's DHCP reservation, host name, ESPHome node and Home Assistant identity, and Home Assistant offered to
   re-authenticate the first one's entry without encryption (not to be confirmed). The initramfs makes each unit's
   own from its Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)).
+- **lk counts a slot's tries after all.** Its code, read on its own, calls the A/B logic with every flag off on the
+  normal boot. On the Link (with the unlock) one boot of a slot on trial took one of its tries, before the
+  initramfs's own count took another. When a boot's try would leave none, lk boots the other slot instead, and does
+  not mark the first: the block still names it first, with no tries (a slot with 3 tries started twice, then the
+  other came up). So the initramfs does not count, a trial gets 4 tries for 3 starts, and the initramfs (or
+  link-update, under an older image) marks a slot lk gave up on. A new version that never reaches Linux falls back.
 - **lk's idle fastboot timeout** is about 10 minutes.
 
 ## The Fire OS days (the first boots)
