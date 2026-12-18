@@ -31,7 +31,8 @@ tar -xOf "$OUT/sendspin-link-system.tar" rootfs.tar.gz > "$OUT/sendspin-link-roo
 cp build-link/sendspin-link.stripped "$OUT/sendspin-link-armv7"
 cp linux/out/packages.txt "$OUT/sendspin-link-packages.txt"
 cp kernel/out/initramfs-packages.txt "$OUT/sendspin-link-initramfs-packages.txt"
-python3 -I tools/release-sources.py "$OUT/sendspin-link-sources.txt" linux/out/rootfs.tar kernel/dl/apk kernel/dl/apk/e2fs
+ALPINE=$(sed -n 's/^ALPINE=\([0-9.]*\).*/\1/p' linux/build-rootfs.sh | head -n 1) \
+    python3 -I tools/release-sources.py "$OUT/sendspin-link-sources.txt" linux/out/rootfs.tar kernel/dl/apk kernel/dl/apk/e2fs
 tar --owner=0 --group=0 --numeric-owner -czf "$OUT/sendspin-link-licenses.tar.gz" \
     LICENSE THIRD-PARTY.md kernel/COPYING sendspin-cpp/LICENSE
 cd "$OUT"
