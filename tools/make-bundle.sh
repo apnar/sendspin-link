@@ -2,7 +2,7 @@
 # make-bundle.sh: a release's system bundle for link-update (sendspin-link-system.tar), from a boot image and a root.
 #   tools/make-bundle.sh OUT.tar [BOOT_IMG] [ROOTFS_TAR]
 #     BOOT_IMG    kernel/out/boot-mainline-full.img (kernel/mkfull.sh; for a release DEBUG=0: no serial shell)
-#     ROOTFS_TAR  linux/out/rootfs.tar (linux/build-rootfs.sh; for a release SSH_KEY=none: the Link's keys go along)
+#     ROOTFS_TAR  linux/out/rootfs.tar (linux/build-rootfs.sh)
 # Inside, in this order: version (the player's -V, which link-update reports), SHA256SUMS, boot.img, rootfs.tar.gz.
 # The version comes from the root's own player, run under qemu-arm where the host is not ARM (VERSION=... in its
 # place, where there is no qemu-arm: it must be what that player says, link-update reports the player's own).

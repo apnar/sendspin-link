@@ -50,10 +50,9 @@ jobs:
           cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
               -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build-link -j"$(nproc)" --target sendspin-link
-      - name: the root (a throwaway SSH key; owners kept, so as root)
+      - name: the root (owners kept, so as root)
         run: |
-          ssh-keygen -q -t ed25519 -N "" -f "$RUNNER_TEMP/key"
-          sudo env SSH_KEY="$RUNNER_TEMP/key.pub" sh linux/build-rootfs.sh 2>&1 | tee "$RUNNER_TEMP/rootfs.log"
+          sudo sh linux/build-rootfs.sh 2>&1 | tee "$RUNNER_TEMP/rootfs.log"
           {
             echo '### Packages against linux/packages.lock'
             echo '```'

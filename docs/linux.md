@@ -44,8 +44,7 @@ kernel/mkfull.sh` leaves it out, for an image to keep. Without it, TWRP reads th
 ## The root filesystem (`linux/build-rootfs.sh`)
 
 ```sh
-SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.tar (run as root: owners kept)
-                                                         #    (SSH_KEY optional: a key can be added on the page)
+linux/build-rootfs.sh      # -> linux/out/rootfs.tar (run as root: owners kept)
 ```
 
 - Alpine's armv7 **minirootfs**, checked against its published SHA-256;
@@ -61,8 +60,9 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
   `link-net`, `link-bt`, `link-alive`, `link-update`, `link-slot` (the A/B boot control block) and
   `/etc/sendspin-link/root` (the root's level, which a player update must not need more than);
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
-- optionally your SSH public key (`SSH_KEY=`), for a first install: its first boot moves it to userdata. There is
-  no password login (root's is locked); without a key, SSH lets nobody in until one is added on the settings page.
+- no SSH keys: root's `~/.ssh/authorized_keys` is a link to the unit's own file on userdata
+  (`/data/sendspin-linux/ssh/authorized_keys`, edited on the settings page or put there at install). There is no
+  password login (root's is locked).
 
 About 25 MB installed.
 
@@ -77,7 +77,7 @@ About 25 MB installed.
    switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes; `link-alive` (below);
 4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
 5. `dropbear` on port 22, keys only, with the unit's own keys from userdata (`/data/sendspin-linux/ssh`: the host
-   keys and `authorized_keys`, which `/root/.ssh/authorized_keys` points at; the first boot moves a root's keys there);
+   keys, made at the first boot, and `authorized_keys`, which `/root/.ssh/authorized_keys` links to);
 6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written to
    `/data/sendspin-linux/boot-diag.txt`, readable from TWRP even when the network never came up.
 

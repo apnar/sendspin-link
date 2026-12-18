@@ -47,7 +47,7 @@ jobs:
           kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
       - name: "the root (no SSH key: an update carries the Link's own over) and the bundle"
         run: |
-          sudo env SSH_KEY=none sh linux/build-rootfs.sh
+          sudo sh linux/build-rootfs.sh
           tools/make-bundle.sh sendspin-link-system.tar
           [ "$(tar -xOf sendspin-link-system.tar version)" = "$GITHUB_REF_NAME" ]
           sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256

@@ -40,8 +40,7 @@ kernel/mkfull.sh                                         # -> kernel/out/boot-ma
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped)
-sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh            # -> linux/out/rootfs.tar
-# (SSH_KEY is optional: without it, add a key later on the settings page, System: SSH keys)
+sudo linux/build-rootfs.sh                                          # -> linux/out/rootfs.tar
 ```
 
 ## 3. Write the boot image
@@ -76,8 +75,15 @@ USB network at 10.217.46.2.
    wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root
    sync
    ```
-4. Optionally put `/data/sendspin-linux/network.conf` in place for a static address from the first boot;
-   everything else can be set on the settings page afterwards ([settings.md](settings.md)).
+4. For SSH from the first boot, your public key into the Link's own key file (the only place SSH keys live; the
+   settings page's *System: SSH keys* edits the same file, so this can also wait until the page is up):
+   ```sh
+   mkdir -p /data/sendspin-linux/ssh && chmod 700 /data/sendspin-linux/ssh
+   wget -O /data/sendspin-linux/ssh/authorized_keys http://10.217.46.1:8000/id_ed25519.pub   # (copied next to rootfs.tar)
+   chmod 600 /data/sendspin-linux/ssh/authorized_keys
+   ```
+   Optionally also `/data/sendspin-linux/network.conf` for a static address from the first boot; everything else
+   can be set on the settings page afterwards ([settings.md](settings.md)).
 5. `cat /sys/class/net/eth0/address` shows the MAC the Link will have on Ethernet (its last three bytes name it:
    below), then `reboot -f` on the console.
 

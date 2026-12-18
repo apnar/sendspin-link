@@ -195,8 +195,8 @@ Day to day, once installed:
   Assistant.
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
-- **SSH**: `ssh root@echo-link-xxxxxx.local` with a key you built in or added on the settings page (*System*:
-  *SSH keys*; the keys are kept with the unit's settings, so updates leave them). `killall sendspin-link` restarts the daemon,
+- **SSH**: `ssh root@echo-link-xxxxxx.local` with a key added on the settings page (*System*: *SSH keys*) or put
+  there at install; the keys are kept with the unit's settings, so updates leave them. `killall sendspin-link` restarts the daemon,
   `reboot` the Link.
 
 ## The lights
@@ -264,7 +264,7 @@ ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain
 ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped, for the root)
 
 # the Alpine root (downloads Alpine's minirootfs and packages, checks their hashes and signatures)
-sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh     # (SSH_KEY optional: keys can be added on the page)
+sudo linux/build-rootfs.sh
 
 # the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, make, flex, bison, bc, libssl-dev;
 # downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
@@ -272,7 +272,7 @@ cd kernel && ./fetch.sh && ./build.sh && ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
 # (DEBUG=0 ./mkfull.sh leaves out the bring-up aid: the root shell on the USB serial port)
 
-# a system bundle for the settings page's update (what a release publishes: DEBUG=0 and SSH_KEY=none above)
+# a system bundle for the settings page's update (what a release publishes: DEBUG=0 above)
 tools/make-bundle.sh sendspin-link-system.tar
 ```
 

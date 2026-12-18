@@ -156,15 +156,17 @@ if grep -q link.stay /proc/cmdline || [ -e $LX/mainline-stay ] || [ ! -x "$RT"/b
         udhcpc -i eth0 -b -S 2>/dev/null &
     fi
     # SSH as on the Alpine side: its dropbear in a chroot, keys only, with the unit's own keys from userdata
-    # ($LX/ssh: link-boot puts them there; the root's authorized_keys points at them).  A unit that has not moved them
-    # yet: the root's own (-R).  (The USB link also has the ttyGS0 shell)
+    # ($LX/ssh, as link-boot; the root's authorized_keys links there).  (The USB link also has the ttyGS0 shell)
     if [ -x "$RT"/usr/sbin/dropbear ]; then
+        mkdir -p "$LX"/ssh && chmod 700 "$LX"/ssh
         HK=""
-        for k in "$LX"/ssh/dropbear_*_host_key; do [ -s "$k" ] && HK="$HK -r $k"; done
         # shellcheck disable=SC2086
         mount --bind /dev "$RT"/dev && mount --bind /dev/pts "$RT"/dev/pts && mount -t proc proc "$RT"/proc &&
-            mount --bind /data "$RT"/data &&
-            chroot "$RT" /usr/sbin/dropbear ${HK:--R} -s -p 22 && log "dropbear (keys only) from the Alpine root"
+            mount --bind /data "$RT"/data && {
+            ls "$LX"/ssh/dropbear_*_host_key > /dev/null 2>&1 ||
+                chroot "$RT" /usr/bin/dropbearkey -t ed25519 -f "$LX"/ssh/dropbear_ed25519_host_key > /dev/null 2>&1
+            for k in "$LX"/ssh/dropbear_*_host_key; do [ -s "$k" ] && HK="$HK -r $k"; done
+            chroot "$RT" /usr/sbin/dropbear $HK -s -p 22 && log "dropbear (keys only) from the Alpine root"; }
     fi
     save_log; save_later
     stay

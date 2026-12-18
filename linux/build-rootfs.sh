@@ -5,22 +5,17 @@
 # Installed on the Link into /data/sendspin-linux/root-a (a slot's root); the boot image's initramfs (kernel/) switches
 # to it.
 #
-#   linux/build-rootfs.sh                                  (a root with no SSH key: a release's, or add one on the page)
-#   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh    (a first install that SSH lets in at once)
+#   linux/build-rootfs.sh
 #
 # Package versions: every build writes what it installed to linux/out/packages.txt and /etc/sendspin-link/packages in
 # the root, and compares it with linux/packages.lock (the versions last released): a difference is printed (Alpine
 # keeps only the latest version of each package in a stable branch, so a build cannot always get the locked one).
 # LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
 #
-# SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password), for a first install.  The
-# Link's own SSH keys live on userdata (/data/sendspin-linux/ssh), not in a root: at its first boot link-boot moves
-# this one there, and after that keys are added and removed on the settings page (System: SSH keys).  Without it (or
-# SSH_KEY=none, a release's root) SSH lets nobody in until a key is added on the page.
+# No SSH keys in a root: the Link's own (the host keys and authorized_keys) live on userdata, /data/sendspin-linux/ssh,
+# and root's authorized_keys is a link to them there.  Keys are added and removed on the settings page (System: SSH
+# keys), or put into that file during the install (docs/install.md).
 set -e
-if [ -n "$SSH_KEY" ] && [ "$SSH_KEY" != none ] && [ ! -f "$SSH_KEY" ]; then
-    echo "SSH_KEY: no such file ($SSH_KEY)" >&2; exit 2
-fi
 H=$(cd "$(dirname "$0")" && pwd)
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
@@ -69,7 +64,7 @@ fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
-{ [ -z "$SSH_KEY" ] || [ "$SSH_KEY" = none ]; } || install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
+ln -sfn /data/sendspin-linux/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .
