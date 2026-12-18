@@ -26,8 +26,8 @@ anything posted.
 
 ## The image in `boot_a`/`boot_b` (`kernel/`)
 
-An Android boot image v0 laid out as lk wants it ([`kernel/mkboot.py`](../kernel/mkboot.py)): the header of your
-Link's own stock boot image (page size, addresses, command line slot), and the mainline kernel behind a MediaTek
+An Android boot image v0 laid out as lk wants it ([`kernel/mkboot.py`](../kernel/mkboot.py)): a header like the
+stock boot image's (page size, addresses, command line slot), and the mainline kernel behind a MediaTek
 512-byte `KERNEL` header (the gzip'd arm64 Image with the Link's DTB appended: lk loads it at 0x45000000, finds the
 DTB in its last 1 MiB by its compatible, and decompresses the kernel to the header's kernel_addr, which must be
 512 KiB aligned for lk and 2 MiB aligned for a modern arm64 kernel: 0x40200000, with at most 28 MiB before lk
@@ -42,20 +42,22 @@ first, and with an initramfs of its own never looks at the root. The image's own
 kernel takes 16.4 MiB in memory with it, well within lk's 28 MiB.
 
 The initramfs brings up the USB gadget (a root shell on its serial port in a debug image, and 10.217.46.2/30 on
-its network), Ethernet, checks and mounts userdata, and switches to the Alpine root in `/data/sendspin-linux/root`
-([linux.md](linux.md)). Its log goes to `/data/sendspin-linux/init.log`, and the Alpine root's 30-second health
-check to `/data/sendspin-linux/boot-diag.txt`: both readable from TWRP when nothing else answers.
+its network), Ethernet, checks and mounts userdata, and switches to the running slot's Alpine root,
+`/data/sendspin-linux/root-a` or `root-b` ([linux.md](linux.md)). Its log goes to `/data/sendspin-linux/init.log`,
+and the Alpine root's 30-second health check to `/data/sendspin-linux/boot-diag.txt`: both readable from TWRP when
+nothing else answers (both hold the kernel command line, with the unit's serial number: keep them out of public
+reports). When userdata does not mount there is no log on it: the kernel log then reaches only the USB serial shell
+of a debug image.
 
 ## Two slots, and updates through them
 
 The Link is an A/B device: two boot partitions (`boot_a`, `boot_b`) and, for each, a root of our own on userdata
-(`/data/sendspin-linux/root-a`, `root-b`; an install's single `root` becomes the running slot's at the next boot).
+(`/data/sendspin-linux/root-a`, `root-b`).
 Which slot boots is kept in the misc partition's boot control block (at 0x360: the magic `\0ABB`, then one byte a
 slot: priority, tries left, "successful"). lk boots the slot with the higher priority; for a slot not marked
 successful it takes a try at each boot, and when that try would leave none it boots the other slot instead (the
 block still names the first, with no tries left: the initramfs then marks it not bootable). So 4 tries give 3
-starts. (Seen on the Link: lk's own code reads as though its normal boot leaves the block alone; with the unlock it
-does not.)
+starts. (As seen on an unlocked Link: lk's own code reads as though its normal boot leaves the block alone.)
 
 An update never writes the running slot ([settings.md](settings.md#updates), `link-update`, `link-slot`):
 
@@ -67,10 +69,14 @@ An update never writes the running slot ([settings.md](settings.md#updates), `li
 2. that slot gets priority 15, 4 tries (3 starts) and not successful (the running slot keeps 14, still bootable), and
    the Link reboots into it;
 3. the new version proves itself: the player marks the slot successful once it has run a minute with its parts up
-   (the settings page, Home Assistant's API, the sound card).
+   (the settings page, Home Assistant's API, the sound card, and the network when the install had it).
 
-Until then the way back is automatic: three crashes of the player, or its parts still not up after 5 minutes, and
-link-update marks the slot not bootable and reboots into the other one; a start that never gets that far is caught
+The slot being written is taken out of service first (not bootable, its version forgotten), so an install cut short
+anywhere leaves the running slot the one to boot and offers nothing half-written.
+
+Until then the way back is automatic: three crashes of the player, its parts still not up after 5 minutes, or a
+player that never starts (link-boot's 10-minute deadline), and link-update marks the slot not bootable and reboots
+into the other one; a start that never gets that far is caught
 by lk, whose tries run out: a kernel that hangs, a root that does not come up. For that the initramfs leaves the
 watchdog alone on a slot on trial, and the kernel stops feeding it 120 s after boot unless the root has opened it
 (`CONFIG_WATCHDOG_OPEN_TIMEOUT`), so a stuck start resets and spends its next try. The old slot stays as it was:

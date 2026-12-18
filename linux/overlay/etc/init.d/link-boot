@@ -1,7 +1,7 @@
 #!/bin/sh
 # sendspin-link Linux on the Echo Link: the boot after the initramfs.  The initramfs (the boot image's /init)
-# checked and mounted userdata at /data and put this rootfs (/data/sendspin-linux/root) at /.  The kernel is the
-# mainline one (kernel/).
+# checked and mounted userdata at /data and put the running slot's root (/data/sendspin-linux/root-a or root-b) at /.
+# The kernel is the mainline one (kernel/).
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 L=/run/link-boot.log
 mount -t proc proc /proc
@@ -14,9 +14,14 @@ mount -t tmpfs tmpfs /tmp
 exec > $L 2>&1
 echo "link-boot $(cat /proc/uptime)"
 
-# The hardware watchdog, armed by the bootloader (the kernel feeds it until /dev/watchdog is opened): from here
-# busybox's watchdog, 10 s kicks against a 30 s timeout; first, before anything that could take long
+# The hardware watchdog (the initramfs fed it on a good slot, and left it to the kernel's open timeout on a slot on
+# trial): from here busybox's watchdog, 10 s kicks against a 30 s timeout; first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
+# A new version on trial whose player never starts (no sound card, a broken run script) would stay on trial for ever,
+# fed: after 10 minutes still on trial, back to the old slot (the player itself decides within 5 once it runs)
+( sleep 600
+  /usr/local/bin/link-update status 2> /dev/null | grep -qx 'trial=1' &&
+      /usr/local/bin/link-update failed "did not get its player running within 10 minutes" ) < /dev/null > /dev/null 2>&1 &
 
 
 # The timezone Home Assistant last gave (the daemon keeps it there): local time in logs from the start

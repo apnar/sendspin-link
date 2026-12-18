@@ -157,12 +157,12 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   with the SSH host keys, are the unit's own (`/data/sendspin-linux/ssh`): every slot uses them, and an update or a
   factory reset leaves them; they are not in a backup.
 - **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
-  latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
-  (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
+  latest release, only when pressed), *Install* it, *Go back* to the version before, or install a file (a
+  release's system bundle, or a player binary such as a release's `sendspin-link-armv7`). See *Updates* below.
 - **Backup**: the settings as a file, and a restore from one (asked first). See *Backup* below.
 - **Maintenance**: the daemon's log (shown and hidden again with the same button), a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
-  passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon (asked first), reboot the Link (it restarts straight back into
-  sendspin-link, about 20 s), and a **factory
+  passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon (asked first), reboot the Link (through the bootloader,
+  back in about 20 s), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
   Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder, the SSH keys
@@ -192,18 +192,25 @@ boots on trial ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them
 
 The bundle's files are checked against the sums inside it, its image must be one of ours, and its player must run
 and say its version. Nothing of the unit's own goes into the new root: the settings, the player's identity, the
-network settings and the SSH keys are on userdata, and every slot uses the same copy. Then the other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
+network settings and the SSH keys are on userdata, and every slot uses the same copy. A bundle's root replaces the
+other slot's root whole: anything added to a root by hand (packages, files in `/root`) is not carried over. Then the
+other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
 
-**The trial**: once the new version has run for a minute with its parts up (this page, Home Assistant's API, and
-the sound card: its output device there; not the line-in, which may be off), it is kept: the slot is marked good.
+**The trial**: once the new version has run for a minute with its parts up (this page, Home Assistant's API, the
+sound card: its output device there, not the line-in, which may be off; and the network, an IPv4 address on Ethernet
+or Wi-Fi, when the Link had one at the install), it is kept: the slot is marked good.
 Until then it goes back to the old slot by itself: when it crashes three times within its first minute (an orderly
 stop, for new settings or a reboot, is not counted), when its parts are still not up after 5 minutes, and when it
-never even gets that far, since the bootloader boots a slot on trial three times at most. The old slot stays as it
-was: *Go back to …* boots it again (the page shows its version as *The other slot*), and the next update replaces
-it. Nothing is installed while the running version is still on trial. The update folder's `log` has what happened.
+never even gets that far, since the bootloader boots a slot on trial three times at most, and when its player never
+starts at all (10 minutes). The old slot stays as it was: *Go back to …* boots it again (the page shows its version
+and state as *The other slot*), and the next update replaces it. A version that failed its trial is not offered to go
+back to. Nothing is installed while the running version is still on trial. The update folder's `log` has what
+happened.
 
-A power cut at any point leaves the running slot whole: it is never written, the other slot is switched to only once
-everything is in place and read back, and an install that was cut short is simply done again.
+An install takes the other slot out of service before it writes anything (not bootable, its version forgotten),
+and makes it the one to boot only once everything is in place and read back. So a power cut, or an install stopped
+at any point, leaves the running slot whole and the one to boot, and the half-written slot is neither booted nor
+offered: the install is simply done again.
 
 Releases are checked against the sha256 published with them, which catches a damaged download; their authenticity
 rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package
@@ -422,9 +429,9 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
 | `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "password_skipped", "network", "note"}` (`password_skipped`: the file's page password, not taken onto a page without one) |
 | `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`). Like the scan and the test, on a thread of its own: two such at once, a third gets 503 |
-| `POST /api/update/install` | downloads, checks and stages the latest release; the player restarts into it: `{"ok", "version"}` |
-| `POST /api/update/rollback` | stages the previous version; the player restarts into it |
-| `POST /api/update/upload` | the body is a player binary (`Content-Type: application/octet-stream`, up to 32 MB): checked, staged, restarted into |
+| `POST /api/update/install` | downloads and checks the latest release's system bundle and installs it into the other slot; the Link then reboots into it, on trial: `{"ok", "version"}` |
+| `POST /api/update/rollback` | makes the other slot (the version before) the one to boot; the Link reboots into it: `{"ok", "version"}` |
+| `POST /api/update/upload` | the body is a system bundle or a player binary (`Content-Type: application/octet-stream`, up to 64 MB; a player under 32 MB): checked, installed into the other slot, rebooted into |
 
 Without a page password, a first password, forget, install, rollback, upload and factory reset answer `{"ok": true,
 "press": true, "within": 30, "id", "what"}` and wait for the button. `GET /api/status` then has `"press": {"id",

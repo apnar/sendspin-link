@@ -109,8 +109,8 @@ thread says, and ask there if something goes wrong.
 
 On an unlocked Link our image goes into the boot partition (`boot_a`, and `boot_b`) from fastboot, and the Link
 boots it by itself from then on; Fire OS stays on its system partitions, unused, and can be put back through TWRP.
-How the boot works and what had to be found for it (the bootloader hands the kernel no ramdisk; every Link has the
-same factory Ethernet MAC on every Link seen; updates go through the Link's two slots, with a way back by itself):
+How the boot works and what had to be found for it (the bootloader hands the kernel no ramdisk; every Link seen has the
+same factory Ethernet MAC; updates go through the Link's two slots, with a way back by itself):
 [docs/boot-chain.md](docs/boot-chain.md).
 
 ## How it fits together

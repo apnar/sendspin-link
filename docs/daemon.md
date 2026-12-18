@@ -26,7 +26,7 @@ for the hardware, for protocol tests against a real server).
 | `app_bluetooth.cpp` | Bluetooth audio in the App: its start, its turn at the output, the phone's volume, the page's and Home Assistant's actions |
 | `settings.cpp`, `settings_schema.cpp`, `wpa_psk.cpp` | the settings files, each setting defined once, WPA2's key from a passphrase |
 | `net_control.cpp` | the network through `link-net`: trials, the Wi-Fi scan and test, a phone's join (Bluetooth or the setup access point), the access point itself, the connection's status |
-| `updater.cpp`, `backup.cpp` | the player's updates through `link-update` (staged, on trial, rolled back), the settings backup and restore |
+| `updater.cpp`, `backup.cpp` | updates through `link-update` (into the other slot, on trial, kept or gone back from), the settings backup and restore |
 | `clock_sync.cpp` | the wall clock: Home Assistant's time and zone, the hand-over to NTP |
 | `system_info.cpp`, `status.h` | the System panel's readings; the status the page and Home Assistant show |
 | `player_glue.h` | sendspin-cpp's listeners for the player, controller, source, color and visualizer roles |

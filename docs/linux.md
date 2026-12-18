@@ -21,6 +21,8 @@ runs at about 5 s; about 20 MB of RAM in use; the daemon takes a few percent of 
                                     at every boot when it differs
 /data/sendspin-linux/wifi/firmware  Amazon's MT7668 firmware, copied once from Fire OS's system partition
 /data/sendspin-linux/mainline-stay  present: the initramfs stays put (a maintenance shell) instead of booting the root
+                                    (on a slot on trial the watchdog resets it after about 150 s: a try used)
+/data/sendspin-linux/ssh/           the unit's SSH host keys and authorized_keys (the settings page edits it)
 /data/local/sendspin-link/          the daemon's state: identity, pairing, settings, volume, log
 ```
 

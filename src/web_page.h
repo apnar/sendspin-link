@@ -718,7 +718,8 @@ async function loadSettings() {
   if (caps.update && d.update) {
     $("#upd-version").textContent = caps.version + (d.update.slot ? " (slot " + d.update.slot.toUpperCase() + ")" : "") +
       (d.update.trial ? ", on trial" : "");
-    $("#upd-other").textContent = d.update.prev ? (d.update.prev_version || "?") : "-";
+    $("#upd-other").textContent = d.update.other_state === "off" ? "not bootable" + (d.update.prev_version && d.update.prev_version !== "?" ? " (was " + d.update.prev_version + ")" : "") :
+      (d.update.prev_version || "?") + (d.update.other_state === "trial" ? ", not yet proven" : "");
     $("#upd-last").textContent = d.update.last || "-";
     $("#upd-root").textContent = "level " + d.update.root + (d.update.root < d.update.root_needed ?
       " (this player needs " + d.update.root_needed + ": update the root)" : "");
@@ -877,6 +878,22 @@ function netApplied(m, r) {
   m.className = "msg warn";
 }
 
+// After an update or "Go back": the Link reboots (about 20 s on Ethernet, longer on Wi-Fi), so wait for a status
+// from a fresh boot (a small uptime), up to 3 minutes
+async function waitReboot(m) {
+  await sleep(5000);
+  for (let i = 0; i < 175; i++) {
+    try {
+      const r = await fetch("/api/status");
+      if (r.ok && (await r.json()).uptime < 300) {
+        msg(m, "The Link is back after the reboot: the version is shown above (a new one runs on trial for a minute).", "ok");
+        loadSettings(); return;
+      }
+    } catch (e) {}
+    await sleep(1000);
+  }
+  msg(m, "The Link has not come back yet. Reload the page in a minute; if it stays away, it goes back to the previous version by itself.", "err");
+}
 async function waitBack(m) {
   await sleep(2500);
   for (let i = 0; i < 30; i++) {
@@ -1081,8 +1098,8 @@ async function updAction(url, what, body) {
       "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
     r = await viaButton(r, m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
-    msg(m, (r.version ? r.version + " is in place; rebooting" : "Rebooting") + "…", "warn");
-    waitBack(m);
+    msg(m, (r.version ? r.version + " is in place; the Link reboots into it" : "Rebooting") + "…", "warn");
+    waitReboot(m);
   } catch (e) { msg(m, e.message, "err"); }
 }
 $("#upd-install").addEventListener("click", () => {

@@ -4,7 +4,7 @@
 #   kexec-into.sh [--dtb]     --dtb: the freshly built DTB instead of the running one (which lk filled in); it is
 #                             loaded with kexec -c (kexec_load), since kexec_file_load on arm64 ignores a DTB.  That
 #                             DTB has no IDME node (lk adds it), so the Link comes up with lk's MAC: Amazon's, the
-#                             same on every Link (docs/boot-chain.md): another name and Home Assistant device
+#                             same on every Link seen (docs/boot-chain.md): another name and Home Assistant device
 # Copies Image, its initramfs (out/initramfs.cpio from mkfull.sh, sent as the initrd too: an Image from build.sh
 # alone has none built in) and kexec to /data/sendspin-linux/mainline on the Link, loads them with the running
 # command line (lk's) and jumps.  A hang ends in a watchdog reset: the bootloader boots the installed image again.

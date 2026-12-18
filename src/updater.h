@@ -6,6 +6,7 @@
 // page; true in *reboot when the Link should reboot into the other slot (after the page has had the answer).
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 class Updater {
@@ -20,7 +21,8 @@ public:
     std::string stage_json(const std::string& file, bool* reboot) const;    // an uploaded bundle or player
     std::string upload_path() const;                          // where the page's upload goes first
     // the main loop: a slot on trial kept after a minute's run with its parts up (healthy: the settings page, Home
-    // Assistant's API and the sound card all started; link-update knows whether the slot is on trial).  One still
+    // Assistant's API and the sound card all started, and the network when the install had it; link-update knows
+    // whether the slot is on trial).  One still
     // not healthy after FAIL_AFTER_MS is reported to link-update as failed (on trial, it reboots into the old slot)
     // and true is returned once: the caller ends the player without the orderly stop's report
     bool confirm_if_due(int64_t running_ms, bool healthy);
@@ -34,4 +36,6 @@ private:
     bool enabled_;
     std::string version_;
     bool confirmed_ = false, failed_ = false;
+    bool trial_known_ = false, need_network_ = false;   // link-update's answer, once it gave one
+    int64_t next_ask_ms_ = 0;
 };

@@ -393,7 +393,8 @@ bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) 
     return false;
 }
 
-// A new player binary as the body: straight into a file (not held in memory), 2 minutes for it all, then staged
+// A system bundle or a player binary as the body: straight into a file (not held in memory), 2 minutes for it all,
+// then installed into the other slot (link-update)
 void WebUi::upload(int fd, size_t len, const std::string& start) {
     if (len == 0 || len > MAX_UPLOAD) { respond(fd, 413, "text/plain", "a file of up to 64 MB\n"); return; }
     const std::string& path = h_.update_upload_path;

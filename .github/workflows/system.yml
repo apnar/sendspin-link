@@ -2,7 +2,8 @@
 # and the Linux root (linux/build-rootfs.sh).  Catches what the player's CI cannot: a source that moved or vanished
 # (kernel.org, Alpine's CDN, the pinned apk-tools-static), a patch that no longer applies, and Alpine's package
 # versions drifting from linux/packages.lock (shown, not a failure: a stable branch keeps only the latest), and the
-# boot image (kernel/mkfull.sh: the initramfs built into the kernel, lk's 28 MiB checked).  Also every fuzzer for 15
+# boot image (kernel/mkfull.sh: the initramfs built into the kernel, lk's 28 MiB checked), and the release's system
+# bundle from the two.  Also every fuzzer for 15
 # minutes, from the corpora ci.yml keeps.
 name: system
 on:
@@ -63,6 +64,28 @@ jobs:
         with:
           name: rootfs-packages
           path: linux/out/packages.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: rootfs
+          path: linux/out/rootfs.tar
+
+  # the system bundle a release publishes, made from the two (so a tag is not its first run): its format and sums
+  bundle:
+    needs: [kernel, rootfs]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
+        with: { name: kernel, path: kernel/out }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
+        with: { name: rootfs, path: linux/out }
+      - name: the bundle (the player's version under qemu-arm)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          tools/make-bundle.sh "$RUNNER_TEMP/sendspin-link-system.tar"
+          mkdir "$RUNNER_TEMP/b" && tar -xf "$RUNNER_TEMP/sendspin-link-system.tar" -C "$RUNNER_TEMP/b"
+          (cd "$RUNNER_TEMP/b" && sha256sum -c SHA256SUMS && grep -c . SHA256SUMS | grep -qx 3)
+          dd if="$RUNNER_TEMP/b/boot.img" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000' | grep -q 'console=ttyGS0'
 
   # every fuzzer for 15 minutes from the corpora CI keeps (ci.yml's minute a push finds the shallow things)
   fuzz-long:

@@ -10,6 +10,7 @@
 #include <sstream>
 
 #include "util/log.h"
+#include "util/netinfo.h"
 #include "util/proc.h"
 #include "util/text.h"
 
@@ -59,6 +60,7 @@ std::string Updater::status_json() const {
         .add("slot", r["slot"])
         .add("prev", r["prev"] == "1")
         .add("prev_version", r["other_version"])
+        .add("other_state", r["other_state"])
         .add("trial", !r["trial"].empty())
         .add("last", r["last"])
         .add("root", static_cast<int>(sl::to_long(r["root"], 0)))
@@ -116,12 +118,24 @@ std::string Updater::stage_json(const std::string& file, bool* reboot) const {
 
 bool Updater::confirm_if_due(int64_t running_ms, bool healthy) {
     if (!enabled_ || confirmed_ || failed_ || running_ms < 60000) return false;
-    // link-update decides whether the slot is on trial: once is enough for a slot that is not
-    const bool trial = !kv(sl::proc::capture({LINK_UPDATE, "status"}, 10))["trial"].empty();
-    if (!trial) {
-        confirmed_ = true;
-        return false;
+    // link-update decides whether the slot is on trial: asked until it answers (every 10 s), then the answer kept
+    if (!trial_known_) {
+        if (running_ms < next_ask_ms_) return false;
+        auto r = kv(sl::proc::capture({LINK_UPDATE, "status"}, 10));
+        if (!r.count("slot")) {
+            next_ask_ms_ = running_ms + 10000;
+            return false;
+        }
+        trial_known_ = true;
+        need_network_ = r["need_network"] == "1";
+        if (r["trial"].empty()) {
+            confirmed_ = true;
+            return false;
+        }
     }
+    // installed while on the network: kept only once it is on the network again (a kernel or root that loses
+    // Ethernet and Wi-Fi must not be kept on a Link nobody can reach)
+    if (need_network_ && !sl::net::lan_online()) healthy = false;
     if (healthy) {
         confirmed_ = true;
         LOGI("update", "%s has run for a minute with its parts up: kept", version_.c_str());
@@ -129,7 +143,7 @@ bool Updater::confirm_if_due(int64_t running_ms, bool healthy) {
         return false;
     }
     if (running_ms < FAIL_AFTER_MS) return false;
-    // runs, but does not work (its page, Home Assistant's API or the sound card never came up): not kept
+    // runs, but does not work (its page, Home Assistant's API, the sound card or the network never came up): not kept
     failed_ = true;
     LOGW("update", "%s is still not working after %lld minutes: going back to the previous version", version_.c_str(),
          static_cast<long long>(FAIL_AFTER_MS / 60000));

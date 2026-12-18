@@ -4,4 +4,3 @@ linux/out/
 linux/rootfs/
 ref/
 __pycache__/
-tramp.bin

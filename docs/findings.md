@@ -26,11 +26,11 @@ A log of what was learned bringing the Echo Link up, including what did not work
   re-authenticate the first one's entry without encryption (not to be confirmed). The initramfs makes each unit's
   own from its Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)).
 - **lk counts a slot's tries after all.** Its code, read on its own, calls the A/B logic with every flag off on the
-  normal boot. On the Link (with the unlock) one boot of a slot on trial took one of its tries, before the
+  normal boot. On an unlocked Link one boot of a slot on trial took one of its tries, before the
   initramfs's own count took another. When a boot's try would leave none, lk boots the other slot instead, and does
   not mark the first: the block still names it first, with no tries (a slot with 3 tries started twice, then the
-  other came up). So the initramfs does not count, a trial gets 4 tries for 3 starts, and the initramfs (or
-  link-update, under an older image) marks a slot lk gave up on. A new version that never reaches Linux falls back.
+  other came up). So the initramfs does not count, a trial gets 4 tries for 3 starts, and the initramfs marks a
+  slot lk gave up on. A new version that never reaches Linux falls back.
 - **lk's idle fastboot timeout** is about 10 minutes.
 
 ## The Fire OS days (the first boots)

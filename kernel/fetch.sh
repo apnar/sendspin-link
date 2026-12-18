@@ -8,8 +8,9 @@
 #     apk, every package's signature checked against Alpine's keys (from the same pinned minirootfs that
 #     linux/build-rootfs.sh uses)
 #   - kexec-tools from kernel.org (its sha256 pinned below too), built static for aarch64
-# An x86_64 build host (Alpine's x86_64 apk.static; kexec-tools' --build).  The apk-tools-static version is pinned:
-# if Alpine replaces it, update the name here and in linux/build-rootfs.sh.
+# An x86_64 build host (Alpine's x86_64 apk.static; kexec-tools' --build).  The apk-tools-static version is pinned,
+# as in linux/build-rootfs.sh: when Alpine has replaced it (it keeps one version a branch), the branch's current one
+# is taken, its signature checked all the same.
 #
 # Needs: curl, openssl, tar, xz, make, gcc and aarch64-linux-gnu-gcc (Debian/Ubuntu: gcc-aarch64-linux-gnu).
 set -e
@@ -27,7 +28,7 @@ KEXEC_SHA=8a8f350ddc66e1c905a3ab525a7e9ba96c81e04e70ef69397b0155b67b922c31
 ALPINE=3.25
 MINI=alpine-minirootfs-3.25.0-armv7.tar.gz
 MINI_SHA=0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f
-APK_STATIC=apk-tools-static-3.0.11-r0.apk
+APK_STATIC=apk-tools-static-3.0.12-r0.apk
 mkdir -p "$D" "$O"
 
 
@@ -45,7 +46,13 @@ echo "$MINI_SHA  $D/$MINI" | sha256sum -c -
 rm -rf "$D/keys" && mkdir -p "$D/keys" && tar -xzf "$D/$MINI" -C "$D/keys" ./usr/share/apk/keys
 KEYS=$D/keys/usr/share/apk/keys
 if [ ! -x "$D/apk-static/sbin/apk.static" ]; then
-    curl -fsSL -o "$D/$APK_STATIC" "https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64/$APK_STATIC"
+    AU="https://dl-cdn.alpinelinux.org/alpine/v$ALPINE/main/x86_64"
+    if ! curl -fsSL -o "$D/$APK_STATIC" "$AU/$APK_STATIC"; then
+        cur=$(curl -fsSL "$AU/" | grep -o 'apk-tools-static-[0-9][^"<>]*\.apk' | sort -uV | tail -1)
+        [ -n "$cur" ] || { echo "fetch.sh: $APK_STATIC gone, and no apk-tools-static in $AU" >&2; exit 1; }
+        echo "fetch.sh: $APK_STATIC gone from the mirror: $cur instead (update APK_STATIC)" >&2
+        curl -fsSL -o "$D/$APK_STATIC" "$AU/$cur"
+    fi
     mkdir -p "$D/apk-static" && tar -xzf "$D/$APK_STATIC" -C "$D/apk-static" 2>/dev/null
 fi
 openssl dgst -sha256 -verify "$KEYS/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub" \

@@ -53,13 +53,14 @@ fastboot flash boot_a kernel/out/boot-mainline-full.img
 fastboot flash boot_b kernel/out/boot-mainline-full.img
 ```
 
-The image goes into both slots, so it does not matter which one the bootloader picks. Fire OS's system partitions
-stay as they are, unused (link-net copies the Wi-Fi firmware from one: below).
+The image goes into both slots; the root (next step) goes into the folder of the slot that boots, which the
+initramfs reports (`link-slot current`). Fire OS's system partitions stay as they are, unused (link-net copies the
+Wi-Fi firmware from one: below).
 
 ## 4. First boot and the Linux root
 
-The Linux root goes on userdata (`/data/sendspin-linux/root`, which the next boot makes the running slot's,
-`root-a`). Without one, the boot image's initramfs stays put
+The Linux root goes on userdata, into the folder of the slot that boots (`/data/sendspin-linux/root-a` as a
+rule). Without one, the boot image's initramfs stays put
 after mounting userdata, with a root shell on the USB gadget's serial port (`/dev/ttyACM*` on the computer) and the
 USB network at 10.217.46.2.
 
@@ -71,8 +72,9 @@ USB network at 10.217.46.2.
    `cd linux/out && python3 -m http.server 8000 --bind 10.217.46.1`.
 3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
    ```sh
-   mkdir -p /data/sendspin-linux/root
-   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root
+   S=$(link-slot current)                    # the slot that booted: a, as a rule
+   mkdir -p /data/sendspin-linux/root-$S
+   wget -O - http://10.217.46.1:8000/rootfs.tar | tar -x -C /data/sendspin-linux/root-$S
    sync
    ```
 4. For SSH from the first boot, your public key into the Link's own key file (the only place SSH keys live; the
@@ -156,13 +158,6 @@ one by itself if it does not come up.
 - A player alone onto a root that is too old for it is refused (`sendspin-link -V`: `needs-root=N`, against the
   root's `/etc/sendspin-link/root`): install a system bundle, which brings its root.
 - To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
-
-**A Link installed before the slots** (before 2026-12-18) has no `link-slot` yet and one root. Once by hand: copy the
-new root's `/usr/local/bin` scripts and `/etc/sendspin-link/root` into it (each to a new name, then `mv`: a running
-shell reads its script as it goes), then the new player, write the new image to the running slot's boot partition
-(found by its `PARTNAME` in `/sys/class/block/*/uevent`; read it back), and `reboot`. The initramfs then makes the
-root that slot's, and the Ethernet MAC changes once (a new DHCP lease, a new device in Home Assistant). From then on,
-updates go through the slots.
 
 ## Undo
 

@@ -45,7 +45,7 @@ jobs:
         run: |
           sudo apt-get install -y -q gcc-aarch64-linux-gnu flex bison bc libssl-dev xz-utils
           kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
-      - name: "the root (no SSH key: an update carries the Link's own over) and the bundle"
+      - name: "the root (no SSH keys: the Link's own are on userdata) and the bundle"
         run: |
           sudo sh linux/build-rootfs.sh
           tools/make-bundle.sh sendspin-link-system.tar

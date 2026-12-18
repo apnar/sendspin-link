@@ -2,11 +2,13 @@
 # link-update (linux/overlay/usr/local/bin/link-update) and link-slot on a PC: a folder stands for /, files stand for
 # the misc, boot_a and boot_b partitions, small C programs for the player (one that prints its version, one that
 # does not run).  A boot is played as the Link does it: lk picks the slot with the higher priority and, for one that
-# has not proven itself, takes a try (none left: that slot marked not bootable, the other one booted), the command
-# line names the slot, the initramfs runs link-slot boot, and that slot's root becomes / (its player runs).  Installs into the other slot (a
-# player, a system bundle) and their refusals, the trial kept, the way back after three crashes, after `failed` and
-# after the initramfs's tries, rollback, an install during a trial refused, status, check's parsing of a release (a
-# local HTTP server for GitHub) and fetch (its sum checked).  Needs cc, wget, tar, gzip and python3.
+# has not proven itself, takes a try (when that leaves none, it boots the other slot and leaves the first named, with
+# no tries: the initramfs's link-slot boot marks it not bootable), the command line names the slot, and that slot's
+# root becomes / (its player runs).  Installs into the other slot (a player, a system bundle) and their refusals, the
+# trial kept, the way back after three crashes, after `failed` and after lk's tries, rollback, an install during a
+# trial refused, an install cut short and one done twice, the network a trial needs, a late confirm, status, check's
+# parsing of a release (a local HTTP server for GitHub), fetch (its sum checked), and link-slot's edges.  Needs cc,
+# wget, tar, gzip and python3.
 #   tests/link-update/run.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -199,7 +201,8 @@ check "$(is [ "$(field b_prio)" = 0 ] && [ "$(field a_prio)" = 15 ])" "crashes: 
 check "$(grep -q 'went back to v1.0' "$U/last"; echo $?)" "crashes: noted"
 boot
 check "$(is [ "$BOOTED" = a ] && [ "$(ver)" = v1.0 ])" "crashes: slot a runs v1 again"
-check "$(run status | grep -qx 'prev=1'; echo $?)" "crashes: v3 still there to try again (rollback)"
+check "$(run status | grep -qx 'prev=0' && run status | grep -qx 'other_state=off'; echo $?)" \
+    "crashes: the version that failed is not offered to go back to"
 
 # an orderly stop is not a failed start; a crash is
 mkbundle "$W/v3b.tar" "$W/v3" v3.0
@@ -240,25 +243,53 @@ run boot
 check "$(is [ "$(field b_prio)" = 0 ] && [ "$(field a_prio)" = 15 ])" "older initramfs: link-update marks b not bootable"
 check "$(grep -q 'the new version v3.0 did not start' "$U/last"; echo $?)" "older initramfs: noted"
 
-# an install from before the slots (one root, /data/sendspin-linux/root): the running slot's
-mv "$LX/root-a" "$LX/root"
-rm -rf "$LX/root-b"
-cp "$W/v2" "$W/v2b.up"
-check "$(run stage "$W/v2b.up" | grep -qx 'version=v2.0'; echo $?)" "one root: installed into slot b"
-check "$(is [ -f "$LX/root-b/root/.ssh/authorized_keys" ] && [ -d "$LX/root" ])" "one root: copied from it, left in place"
-mv "$LX/root" "$LX/root-a"
-boot; run boot; run confirm v2.0
-# the next install, from slot b (its own root): the one root from before, slot a's, goes with slot a's new version
-cp -a "$LX/root-a" "$LX/root"
-cp "$W/v3" "$W/v3d.up"
-run stage "$W/v3d.up" > /dev/null
-check "$(is [ ! -e "$LX/root" ] && [ -d "$LX/root-a" ] && [ -d "$LX/root-b" ])" "one root: removed once both slots have their own"
-boot; run boot; run confirm v3.0
-
 # stage with a bare file name (in the current folder)
 cp "$W/v3" "$W/bare.up"
 check "$(cd "$W" && run stage bare.up | grep -qx 'version=v3.0'; echo $?)" "stage: a bare file name"
 boot; run boot; run confirm v3.0
+
+# An install cut short after the other slot was taken out (here: an image too large, found only when it is written):
+# that slot is off, its version forgotten, nothing offers it, and nothing of the install is left
+cur=$BOOTED; oth=$( [ "$cur" = a ] && echo b || echo a )
+mkbundle "$W/big.tar" "$W/v2" v2.0
+mkdir -p "$W/bigx" && tar -xf "$W/big.tar" -C "$W/bigx"
+head -c 17000000 /dev/zero >> "$W/bigx/boot.img"
+(cd "$W/bigx" && sha256sum version boot.img rootfs.tar.gz > SHA256SUMS && tar --format=ustar -cf "$W/big.tar" version SHA256SUMS boot.img rootfs.tar.gz)
+check "$(run stage "$W/big.tar" | grep -q '^error=the boot image is too large'; echo $?)" "cut short: the install fails part way"
+check "$(is [ "$(field "${oth}_prio")" = 0 ] && [ "$(field "${cur}_prio")" = 15 ] && [ ! -e "$U/slot-$oth.version" ])" \
+    "cut short: the other slot off and its version forgotten, the running slot to boot"
+check "$(run status | grep -qx 'prev=0' && run rollback | grep -q '^error=slot'; echo $?)" "cut short: not offered, rollback refused"
+check "$(is [ ! -d "$U/bundle" ] && [ ! -e "$LX/root-$oth.new" ] && [ ! -e "$W/big.tar" ])" "cut short: nothing left behind"
+boot
+check "$(is [ "$BOOTED" = "$cur" ])" "cut short: the next boot is the running slot's"
+
+# a bundle whose checksums leave a file out is refused
+mkbundle "$W/part.tar" "$W/v2" v2.0
+mkdir -p "$W/partx" && tar -xf "$W/part.tar" -C "$W/partx"
+(cd "$W/partx" && sha256sum version boot.img > SHA256SUMS && tar --format=ustar -cf "$W/part.tar" version SHA256SUMS boot.img rootfs.tar.gz)
+check "$(run stage "$W/part.tar" | grep -q '^error=the bundle.s checksums leave out rootfs.tar.gz'; echo $?)" \
+    "bundle: checksums that leave a file out refused"
+
+# a second install before the reboot: the slot taken out again and rewritten, then the one to boot on trial
+cp "$W/v2" "$W/v2c.up"; cp "$W/v3" "$W/v3c.up"
+run stage "$W/v2c.up" > /dev/null
+check "$(LINK_UPDATE_ONLINE=1 run stage "$W/v3c.up" | grep -qx 'version=v3.0'; echo $?)" "again: a second install before the reboot"
+check "$(is [ "$(field "${oth}_prio")" = 15 ] && [ "$(field "${oth}_tries")" = 4 ] && [ "$(field "${oth}_ok")" = 0 ] &&
+          [ "$(cat "$U/pending")" = "$oth v3.0 net" ])" "again: the second one pending, on trial, the network noted"
+boot
+check "$(is [ "$BOOTED" = "$oth" ] && [ "$(ver)" = v3.0 ])" "again: it boots"
+run boot
+check "$(run status | grep -qx 'need_network=1' && run status | grep -qx 'trial=1'; echo $?)" \
+    "trial: the network needed, as the install had it"
+check "$(is [ -f "$U/pending" ])" "trial: still pending after its first start"
+# "Go back" during the trial, then a late confirm: not kept, and the way back stands
+run rollback > /dev/null
+run confirm v3.0
+check "$(is [ "$(field "${oth}_ok")" = 0 ] && [ "$(field "${cur}_prio")" = 15 ])" "trial: a confirm after a Go back does not keep it"
+check "$(grep -q 'went back to' "$U/last"; echo $?)" "trial: the Go back is what is noted"
+boot
+check "$(is [ "$BOOTED" = "$cur" ])" "trial: back on the old slot"
+run boot
 
 # check: a release's tag and assets out of GitHub's JSON (a local HTTP server stands in for the API)
 mkdir -p "$W/api/repos/o/r/releases"
@@ -304,6 +335,28 @@ kill "$SRV" 2> /dev/null
 check "$(run fetch "http://example.com/x" "https://example.com/x.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused"
 # shellcheck disable=SC2016  # (the $(x) is the test: it must reach link-update as it is)
 check "$(run fetch 'https://example.com/$(x)' "https://example.com/x.sha256" | grep -q 'error=an odd address'; echo $?)" "fetch: odd characters refused"
+
+# link-slot on its own, on a copy of misc: its edges
+M=$W/slotparts; mkdir -p "$M"; cp "$P/misc" "$M/misc"
+ls_() { LINK_PARTS=$M "$LS" "$@"; }
+blk() { dd if="$M/misc" bs=1 skip=864 count=8 2> /dev/null | od -An -tu1 | tr -s ' ' | sed 's/^ //;s/ $//'; }
+echo "androidboot.slot_suffix=_a" > "$W/cmdline"
+printf '\000ABB\002\217\216\000' | dd of="$M/misc" bs=1 seek=864 conv=notrunc 2> /dev/null
+ls_ activate b trial
+check "$(is [ "$(blk)" = "0 65 66 66 2 142 79 0" ])" "link-slot: the block's version byte kept (2), a 14, b on trial"
+ls_ boot > /dev/null; rc=$?
+check "$(is [ $rc = 0 ])" "link-slot boot: 0 on a good slot"
+echo "androidboot.slot_suffix=_b" > "$W/cmdline"
+ls_ boot > /dev/null; rc=$?
+check "$(is [ $rc = 3 ])" "link-slot boot: 3 on a slot on trial"
+printf '\000ABB\001\000\217\000' | dd of="$M/misc" bs=1 seek=864 conv=notrunc 2> /dev/null
+echo "androidboot.slot_suffix=_a" > "$W/cmdline"
+ls_ good
+check "$(is [ "$(LINK_PARTS=$M "$LS" show | tr ' ' '\n' | sed -n 's/^a_prio=//p')" = 15 ] &&
+          [ "$(LINK_PARTS=$M "$LS" show | tr ' ' '\n' | sed -n 's/^b_prio=//p')" = 14 ])" \
+    "link-slot good: back from off at 15, the other lowered to 14 (never two alike)"
+head -c 800 /dev/zero > "$M/misc"
+check "$(is [ "$(ls_ show > /dev/null 2>&1; echo $?)" = 1 ])" "link-slot: a short read exits 1"
 
 echo
 [ $fails = 0 ] && echo "all passed" || echo "$fails failed"

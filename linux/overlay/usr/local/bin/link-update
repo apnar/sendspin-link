@@ -7,8 +7,11 @@
 #   - lk takes a try at every boot of the slot and boots the old one after 3 starts (link-slot); a start stuck
 #     before the root's watchdog opens is reset by the kernel's watchdog open timeout (120 s);
 #   - three starts of the player that ended in a crash (`boot`, not after an orderly stop: `stopped`), or one start
-#     that never got its parts up in 5 minutes (`failed`): the old slot is booted at once.
-# The old slot stays as it was, so "Go back" (`rollback`) boots it again whenever it is wanted.
+#     that never got its parts up in 5 minutes (`failed`; the parts include the network when the Link had one at the
+#     install), or a player that never starts at all (link-boot's deadline, 10 minutes): the old slot is booted.
+# The old slot stays as it was, so "Go back" (`rollback`) boots it again whenever it is wanted.  The slot being
+# written is taken out of service first (not bootable, its version forgotten): an install cut short anywhere leaves
+# the running slot as the one to boot, and nothing offers the half-written one.
 #
 # What goes in:
 #   - a release's system bundle (sendspin-link-system.tar: version, SHA256SUMS, boot.img, rootfs.tar.gz): the image
@@ -26,16 +29,19 @@
 #                                   slot, if on trial
 #   link-update check               the latest release on GitHub: tag=, url=, sum= lines
 #   link-update fetch URL SUM_URL   download a release's bundle and its .sha256, check, install
-#   link-update stage FILE          an uploaded bundle or player: check, install (the file is removed)
+#   link-update stage FILE          an uploaded bundle or player: check, install (the file is removed, also when it is
+#                                   refused)
 #   link-update rollback            boot the other slot (the version before)
-#   link-update status              slot=, version=, other=, other_version=, prev=, trial=, last=, root= lines
+#   link-update status              slot=, version=, other=, other_version=, other_state= (good, trial, off), prev=,
+#                                   trial=, need_network=, last=, root= lines
 # An install answers version= and reboot=1 (the caller reboots, after it has answered the page); a way back that
 # reboots by itself answers fallback=1.
 #
 # Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
 # happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_PARTS and LINK_CMDLINE (as link-slot's),
 # LINK_UPDATE_REBOOT (the command that reboots), LINK_UPDATE_MACHINE (the ELF machine a binary must be for: 40, ARM),
-# LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too).
+# LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too), LINK_UPDATE_ONLINE=1|0 (on the
+# network or not, in place of looking).
 set -u
 R=${LINK_UPDATE_ROOT:-}
 LX=$R/data/sendspin-linux
@@ -47,7 +53,7 @@ REPO=${LINK_UPDATE_REPO:-apnar/sendspin-link}
 API=${LINK_UPDATE_API:-https://api.github.com}
 MACHINE=${LINK_UPDATE_MACHINE:-40}
 ASSET=sendspin-link-system.tar
-TRIES=3
+CRASHES=3        # player starts that may end in a crash on trial (lk's tries are link-slot's)
 mkdir -p "$U"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
 fail() { echo "error=$*"; log "failed: $*"; exit 1; }
@@ -64,12 +70,18 @@ OTH=$("$SLOT" other)
 # a slot's fields from link-slot show: field SLOT prio|tries|ok
 field() { "$SLOT" show | tr ' ' '\n' | sed -n "s/^${1}_$2=//p"; }
 on_trial() { [ "$(field "$CUR" ok)" = 0 ]; }
-# a slot's root folder; an install from before the slots has one root (the running slot's, until the initramfs of
-# a newer image renames it)
-rootdir() {
-    if [ -d "$LX/root-$1" ] || [ "$1" != "$CUR" ] || [ ! -d "$LX/root" ]; then echo "$LX/root-$1"; else echo "$LX/root"; fi
-}
+rootdir() { echo "$LX/root-$1"; }
 version_of() { cat "$U/slot-$1.version" 2> /dev/null || echo "?"; }
+# The other slot holds a version to go back to: one recorded, bootable, its image ours and its root there
+can_go_back() {
+    [ -s "$U/slot-$OTH.version" ] && [ "$(field "$OTH" prio)" -gt 0 ] && [ -d "$(rootdir "$OTH")" ] &&
+        ours "$(part "boot_$OTH")"
+}
+# On the network now: an IPv4 address on Ethernet or Wi-Fi (as the player's own test)
+online() {
+    if [ -n "${LINK_UPDATE_ONLINE:-}" ]; then [ "$LINK_UPDATE_ONLINE" = 1 ]; return; fi
+    ip -4 -o addr show 2> /dev/null | grep -qE '^[0-9]+: (eth|wlan)[0-9]+ '
+}
 # An image of ours: an Android boot image whose own kernel arguments start the console on the USB gadget (Fire OS's,
 # TWRP's do not), at most 16 MiB
 ours() {
@@ -105,24 +117,32 @@ writable() {
     ! on_trial || fail "this version is still on trial (a minute after its start): try again then, or go back first"
     [ -n "$(part "boot_$OTH")" ] || fail "no boot_$OTH partition"
 }
-# IMG (a file or a partition) into the other slot's boot partition, read back
+# Before the first write into the other slot: out of service (lk will not boot it, nothing offers it), its version
+# forgotten, and an earlier install's pending trial with it.  The running slot is the one to boot again
+take_out() {
+    "$SLOT" bad "$OTH" || fail "the slots could not be switched"
+    rm -f "$U/slot-$OTH.version" "$U/pending"
+    sync
+}
+# IMG (a file or a partition) into the other slot's boot partition, read back from the device itself
 put_image() {
     d=$(part "boot_$OTH")
     n=$(stat -L -c %s "$1" 2> /dev/null)
     case "$1" in /dev/*) n=16777216 ;; esac
     [ "${n:-0}" -gt 0 ] && [ "$n" -le 16777216 ] || fail "the boot image is too large"
     dd if="$1" of="$d" bs=1M count=16 conv=fsync 2> /dev/null || fail "boot_$OTH could not be written"
+    [ -n "${LINK_PARTS:-}" ] || { sync; echo 3 > /proc/sys/vm/drop_caches; } 2> /dev/null
     [ "$(head -c "$n" "$1" | sha256sum)" = "$(head -c "$n" "$d" | sha256sum)" ] || fail "boot_$OTH did not read back right"
     ours "$d" || fail "boot_$OTH does not hold the image after writing"
 }
 # NEW becomes the other slot's root, the other slot the one to boot on trial
 finish() {
     rm -rf "$LX/root-$OTH"
+    [ ! -e "$LX/root-$OTH" ] || fail "slot $OTH's old root could not be removed"
     mv "$1" "$LX/root-$OTH" || fail "the new root could not be put in place"
-    # the one root from before the slots, once the running slot has its own: it was the other slot's, now replaced
-    [ -d "$LX/root-$CUR" ] && [ -d "$LX/root" ] && [ ! -L "$LX/root" ] && rm -rf "${LX:?}/root"
     echo "$2" > "$U/slot-$OTH.version"
-    echo "$OTH $2" > "$U/pending"
+    # (net: the Link was on the network at the install, so the new version must get there too to be kept)
+    if online; then echo "$OTH $2 net" > "$U/pending"; else echo "$OTH $2" > "$U/pending"; fi
     rm -f "$U/starts" "$U/stopped"
     sync
     "$SLOT" activate "$OTH" trial || fail "the slots could not be switched"
@@ -135,17 +155,19 @@ finish() {
 stage_bundle() {
     B=$U/bundle
     rm -rf "$B" && mkdir -p "$B"
-    tar -xf "$1" -C "$B" 2> /dev/null || { rm -rf "$B"; fail "not a system bundle (not a tar)"; }
+    tar -xf "$1" -C "$B" 2> /dev/null || fail "not a system bundle (not a tar)"
     rm -f "$1"
     for f in version SHA256SUMS boot.img rootfs.tar.gz; do
-        [ -f "$B/$f" ] || { rm -rf "$B"; fail "not a system bundle ($f missing)"; }
+        [ -f "$B/$f" ] || fail "not a system bundle ($f missing)"
+        [ "$f" = SHA256SUMS ] || grep -qE "^[0-9a-f]{64}  $f\$" "$B/SHA256SUMS" || fail "the bundle's checksums leave out $f"
     done
-    (cd "$B" && sha256sum -c SHA256SUMS > /dev/null 2>&1) || { rm -rf "$B"; fail "the bundle does not match its checksums"; }
-    ours "$B/boot.img" || { rm -rf "$B"; fail "the bundle's boot image is not one of ours"; }
+    (cd "$B" && sha256sum -c SHA256SUMS > /dev/null 2>&1) || fail "the bundle does not match its checksums"
+    ours "$B/boot.img" || fail "the bundle's boot image is not one of ours"
     N=$LX/root-$OTH.new
     rm -rf "$N" && mkdir -p "$N"
-    tar -xzf "$B/rootfs.tar.gz" -C "$N" 2> /dev/null || { rm -rf "$B" "$N"; fail "the bundle's root could not be unpacked"; }
+    tar -xzf "$B/rootfs.tar.gz" -C "$N" 2> /dev/null || fail "the bundle's root could not be unpacked"
     check_bin "$N/usr/local/bin/sendspin-link" "$(root_level "$N")"
+    take_out
     put_image "$B/boot.img"
     rm -rf "$B"
     finish "$N" "$V"
@@ -153,13 +175,15 @@ stage_bundle() {
 
 stage_player() {
     check_bin "$1" "$(root_level "$(rootdir "$CUR")")"
+    ours "$(part "boot_$CUR")" || fail "the running slot's boot partition does not hold one of our images"
     N=$LX/root-$OTH.new
     rm -rf "$N" && mkdir -p "$N"
-    cp -a "$(rootdir "$CUR")/." "$N/" || { rm -rf "$N"; fail "the running root could not be copied"; }
+    cp -a "$(rootdir "$CUR")/." "$N/" || fail "the running root could not be copied"
     rm -rf "${N:?}/tmp/"* "${N:?}/run/"* 2> /dev/null
     if ! mv -f "$1" "$N/usr/local/bin/sendspin-link" || ! chmod 755 "$N/usr/local/bin/sendspin-link"; then
-        rm -rf "$N"; fail "the player could not be put in the new root"
+        fail "the player could not be put in the new root"
     fi
+    take_out
     put_image "$(part "boot_$CUR")"
     finish "$N" "$V"
 }
@@ -168,20 +192,21 @@ cmd_stage() {
     f=$1
     case "$f" in /*) ;; *) f=$PWD/$f ;; esac      # (a bare name would be looked up in PATH when it is run)
     [ -f "$f" ] || fail "no such file"
+    # what a refused or cut-short install leaves goes (the file given too: it is never kept)
+    trap 'rm -rf "$U/bundle" "$LX/root-$OTH.new" "$f"' EXIT
     writable
     if [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ]; then
         stage_player "$f"
     elif [ "$(dd if="$f" bs=1 skip=257 count=5 2> /dev/null)" = ustar ]; then
         stage_bundle "$f"
     else
-        rm -f "$f"
         fail "neither a system bundle nor a player binary"
     fi
 }
 
 # Back to the other slot now, when it can boot: the running one marked bad
 fall_back() {
-    if [ "$(field "$OTH" prio)" -gt 0 ] && [ -d "$(rootdir "$OTH")" ] && ours "$(part "boot_$OTH")"; then
+    if can_go_back; then
         "$SLOT" bad "$CUR"
         rm -f "$U/starts" "$U/stopped" "$U/pending"
         log "back to slot $OTH ($(version_of "$OTH")): $(version_of "$CUR") $1"
@@ -203,15 +228,15 @@ cmd_boot() {
        [ "$(field "$OTH" ok)" = 0 ] && ! on_trial; then
         "$SLOT" bad "$OTH"
     fi
+    # an install still to be kept (pending stays until confirm, fall_back or rollback): back on the old slot with the
+    # new one off, lk went back (the new version never started, or kept failing before it was kept)
     if [ -f "$U/pending" ]; then
-        # shellcheck disable=SC2046  # (its two words, slot and version, into $1 $2)
+        # shellcheck disable=SC2046  # (its words, slot, version and maybe net, into $1 $2 $3)
         set -- $(cat "$U/pending")
-        if [ "${1:-}" = "$CUR" ]; then
+        if [ "${1:-}" != "$CUR" ] && [ "$(field "$OTH" prio)" = 0 ]; then
             rm -f "$U/pending"
-        elif [ "$(field "$OTH" prio)" = 0 ]; then
-            rm -f "$U/pending"
-            log "slot $OTH (${2:-?}) did not start: back on slot $CUR ($(version_of "$CUR"))"
-            last "went back to $(version_of "$CUR"): the new version ${2:-} did not start"
+            log "slot $OTH (${2:-?}) did not prove itself: back on slot $CUR ($(version_of "$CUR"))"
+            last "went back to $(version_of "$CUR"): the new version ${2:-} did not start properly"
         fi
     fi
     on_trial || { rm -f "$U/starts" "$U/stopped"; return 0; }
@@ -223,7 +248,7 @@ cmd_boot() {
     n=$(cat "$U/starts" 2> /dev/null)
     case "$n" in '' | *[!0-9]*) n=0 ;; esac
     n=$((n + 1))
-    if [ "$n" -le "$TRIES" ]; then
+    if [ "$n" -le "$CRASHES" ]; then
         echo "$n" > "$U/starts"
         return 0
     fi
@@ -232,6 +257,8 @@ cmd_boot() {
 
 cmd_confirm() {
     on_trial || return 0
+    # not when another slot has been made the one to boot meanwhile (a "Go back" asked for during the trial)
+    [ "$(field "$CUR" prio)" -ge "$(field "$OTH" prio)" ] || return 0
     "$SLOT" good || { log "could not mark slot $CUR good"; return 0; }
     echo "$1" > "$U/slot-$CUR.version"
     rm -f "$U/starts" "$U/stopped" "$U/pending"
@@ -242,7 +269,7 @@ cmd_confirm() {
 
 cmd_failed() {
     on_trial || return 0
-    fall_back "did not get its parts up within 5 minutes"
+    fall_back "${1:-did not get its parts up within 5 minutes}"
 }
 
 cmd_stopped() {
@@ -252,8 +279,7 @@ cmd_stopped() {
 }
 
 cmd_rollback() {
-    ours "$(part "boot_$OTH")" || fail "slot $OTH holds no version to go back to"
-    [ -d "$(rootdir "$OTH")" ] || fail "slot $OTH has no root"
+    can_go_back || fail "slot $OTH holds no version to go back to"
     v=$(version_of "$OTH")
     if [ "$(field "$OTH" ok)" = 1 ]; then "$SLOT" activate "$OTH" good; else "$SLOT" activate "$OTH" trial; fi ||
         fail "the slots could not be switched"
@@ -313,8 +339,18 @@ cmd_status() {
     echo "version=$(version_of "$CUR")"
     echo "other=$OTH"
     echo "other_version=$(version_of "$OTH")"
-    if ours "$(part "boot_$OTH")" && [ -d "$(rootdir "$OTH")" ]; then echo "prev=1"; else echo "prev=0"; fi
+    if [ "$(field "$OTH" prio)" = 0 ]; then echo "other_state=off"
+    elif [ "$(field "$OTH" ok)" = 1 ]; then echo "other_state=good"; else echo "other_state=trial"; fi
+    if can_go_back; then echo "prev=1"; else echo "prev=0"; fi
     if on_trial; then echo "trial=1"; else echo "trial="; fi
+    # the trial must see the network again when the install had it
+    n=""
+    if on_trial && [ -f "$U/pending" ]; then
+        # shellcheck disable=SC2046
+        set -- $(cat "$U/pending")
+        [ "${1:-}" = "$CUR" ] && [ "${3:-}" = net ] && n=1
+    fi
+    echo "need_network=$n"
     echo "root=$(root_level "$R")"
     echo "last=$(cat "$U/last" 2> /dev/null)"
 }
@@ -323,7 +359,7 @@ case "${1:-}" in
     boot) cmd_boot ;;
     confirm) cmd_confirm "${2:-?}" ;;
     stopped) cmd_stopped ;;
-    failed) cmd_failed ;;
+    failed) cmd_failed "${2:-}" ;;
     check) cmd_check ;;
     fetch) [ $# = 3 ] || fail "fetch URL SUM_URL"; cmd_fetch "$2" "$3" ;;
     stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;

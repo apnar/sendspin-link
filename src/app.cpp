@@ -331,7 +331,7 @@ bool App::loop_once() {
     }
     controls();
     // the trial of an update: kept once its parts are up; one that never gets there ends, unreported as orderly, and
-    // the previous version comes back at the next start
+    // link-update has rebooted into the previous version's slot
     if (updater_ && updater_->confirm_if_due(mono_ms() - started_ms_, parts_up())) {
         trial_failed_ = true;
         stop_reason_.store("the update on trial did not work");

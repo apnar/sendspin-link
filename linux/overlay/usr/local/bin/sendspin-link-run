@@ -6,7 +6,8 @@ S=/data/local/sendspin-link
 mkdir -p $S && chmod 700 $S
 # /run/sendspin-link.hold: paused (a measurement, maintenance): init's respawn waits here instead of starting it
 while [ -e /run/sendspin-link.hold ]; do sleep 1; done
-# No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop
+# No sound card (a kernel built without the Link's audio drivers): idle instead of a respawn loop (on trial,
+# link-boot's 10-minute deadline goes back to the old slot)
 [ -e /proc/asound/card0 ] || { sleep 60; exit 0; }
 # A staged update put in place, or a trial counted (and rolled back after three starts without a minute's run)
 /usr/local/bin/link-update boot > /dev/null 2>&1
