@@ -293,49 +293,80 @@ check "$(is [ "$BOOTED" = "$cur" ])" "trial: back on the old slot"
 run boot
 
 # check: a release's tag and assets out of GitHub's JSON (a local HTTP server stands in for the API)
-mkdir -p "$W/api/repos/o/r/releases"
-cat > "$W/api/repos/o/r/releases/latest" << 'JSON'
-{
-  "tag_name": "v0.2.0",
-  "name": "v0.2.0",
-  "assets": [
-    { "name": "sendspin-link-system.tar", "browser_download_url": "https://github.com/o/r/releases/download/v0.2.0/sendspin-link-system.tar" },
-    { "name": "sendspin-link-system.tar.sha256", "browser_download_url": "https://github.com/o/r/releases/download/v0.2.0/sendspin-link-system.tar.sha256" }
-  ]
+mkdir -p "$W/api/repos/o/r/releases" "$W/api/repos/o/unsigned/releases"
+rel() {   # rel TAG [unsigned]: a release's JSON
+    printf '{\n  "tag_name": "%s",\n  "assets": [\n' "$1"
+    for a in sendspin-link-system.tar sendspin-link-system.tar.sha256 SHA256SUMS; do
+        printf '    { "name": "%s", "browser_download_url": "https://github.com/o/r/releases/download/%s/%s" },\n' "$a" "$1" "$a"
+    done
+    [ "${2:-}" = unsigned ] ||
+        printf '    { "name": "SHA256SUMS.minisig", "browser_download_url": "https://github.com/o/r/releases/download/%s/SHA256SUMS.minisig" },\n' "$1"
+    printf '    { "name": "sendspin-link-armv7", "browser_download_url": "https://github.com/o/r/releases/download/%s/sendspin-link-armv7" }\n  ]\n}\n' "$1"
 }
-JSON
+rel v0.2.0 > "$W/api/repos/o/r/releases/latest"
+rel v0.2.0 unsigned > "$W/api/repos/o/unsigned/releases/latest"
 PORT=$((20000 + $$ % 20000))
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$W/api" > /dev/null 2>&1 &
 SRV=$!
 i=0; while [ $i -lt 50 ] && ! wget -q -O /dev/null "http://127.0.0.1:$PORT/repos/o/r/releases/latest" 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
 out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/r run check)
+G=https://github.com/o/r/releases/download/v0.2.0
 check "$(printf '%s\n' "$out" | grep -qx 'tag=v0.2.0'; echo $?)" "check: the tag"
-check "$(printf '%s\n' "$out" | grep -qx 'url=https://github.com/o/r/releases/download/v0.2.0/sendspin-link-system.tar'; echo $?)" "check: the bundle"
-check "$(printf '%s\n' "$out" | grep -qx 'sum=https://github.com/o/r/releases/download/v0.2.0/sendspin-link-system.tar.sha256'; echo $?)" "check: its checksum"
+check "$(printf '%s\n' "$out" | grep -qx "url=$G/sendspin-link-system.tar"; echo $?)" "check: the bundle"
+check "$(printf '%s\n' "$out" | grep -qx "sums=$G/SHA256SUMS" && printf '%s\n' "$out" | grep -qx "sig=$G/SHA256SUMS.minisig"; echo $?)" \
+    "check: its checksums and their signature"
+out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/unsigned run check)
+check "$(printf '%s\n' "$out" | grep -q '^error=the latest release (v0.2.0) is not signed yet'; echo $?)" "check: not signed yet, said so"
 out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/none run check)
 check "$(printf '%s\n' "$out" | grep -q '^error='; echo $?)" "check: no release"
 # a clock not set yet (earlier than the root's build: here, a copy of the script dated tomorrow)
 cp "$LU" "$W/link-update-new" && touch -d tomorrow "$W/link-update-new"
 out=$(LINK_UPDATE_API="http://127.0.0.1:$PORT" LINK_UPDATE_REPO=o/r sh "$W/link-update-new" check)
 check "$(printf '%s\n' "$out" | grep -q "^error=the Link's clock is not set yet"; echo $?)" "check: a clock not set is said so"
-# fetch: the download checked against its sum (http allowed for the test only)
-mkbundle "$W/api/sys.tar" "$W/v2" v2.1
-(cd "$W/api" && sha256sum sys.tar > sys.tar.sha256)
-echo "0000000000000000000000000000000000000000000000000000000000000000  sys.tar" > "$W/api/wrong.sha256"
-echo "not a sum" > "$W/api/junk.sha256"
-B=http://127.0.0.1:$PORT
-check "$(run fetch "$B/sys.tar" "$B/sys.tar.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused outside the tests"
-check "$(LINK_UPDATE_HTTP=1 run fetch "$B/sys.tar" "$B/wrong.sha256" | grep -q 'error=the download does not match'; echo $?)" "fetch: a wrong sum refused"
-check "$(LINK_UPDATE_HTTP=1 run fetch "$B/sys.tar" "$B/junk.sha256" | grep -q 'error=no checksum'; echo $?)" "fetch: no sum in the file refused"
-check "$(LINK_UPDATE_HTTP=1 run fetch "$B/sys.tar" "$B/none.sha256" | grep -q 'error=the checksum could not be downloaded'; echo $?)" "fetch: a missing sum refused"
-check "$(LINK_UPDATE_HTTP=1 run fetch "$B/sys.tar" "$B/sys.tar.sha256" | grep -qx 'version=v2.0'; echo $?)" \
-    "fetch: a matching bundle installed (its player's version)"
-boot
-check "$(is [ "$(ver)" = v2.0 ] && grep -q 'marker=v2.1' "$P/boot_$BOOTED")" "fetch: its slot boots"
+
+# fetch: the release's SHA256SUMS signed with the release key (here a test key; minisign), its trusted comment naming
+# the tag; then the bundle checked against its line (http allowed for the test only)
+if command -v minisign > /dev/null; then
+    K=$W/keys; mkdir -p "$K"
+    minisign -G -W -s "$K/test.key" -p "$K/test.pub" > /dev/null
+    minisign -G -W -s "$K/other.key" -p "$K/other.pub" > /dev/null
+    export LINK_UPDATE_PUB="$K/test.pub"
+    mkbundle "$W/api/sendspin-link-system.tar" "$W/v2" v2.1
+    sign() {   # sign DIR KEY COMMENT
+        minisign -S -s "$2" -m "$1/SHA256SUMS" -x "$1/SHA256SUMS.minisig" -t "$3" > /dev/null
+    }
+    mkdir -p "$W/api/good" "$W/api/oldtag" "$W/api/otherkey" "$W/api/wrongsum" "$W/api/nosig"
+    for d in good oldtag otherkey nosig; do (cd "$W/api" && sha256sum sendspin-link-system.tar > "$d/SHA256SUMS"); done
+    echo "0000000000000000000000000000000000000000000000000000000000000000  sendspin-link-system.tar" > "$W/api/wrongsum/SHA256SUMS"
+    sign "$W/api/good" "$K/test.key" "sendspin-link v0.2.0"
+    sign "$W/api/oldtag" "$K/test.key" "sendspin-link v0.1.0"
+    sign "$W/api/otherkey" "$K/other.key" "sendspin-link v0.2.0"
+    sign "$W/api/wrongsum" "$K/test.key" "sendspin-link v0.2.0"
+    B=http://127.0.0.1:$PORT
+    f() { LINK_UPDATE_HTTP=1 run fetch v0.2.0 "$B/sendspin-link-system.tar" "$B/$1/SHA256SUMS" "$B/$1/SHA256SUMS.minisig"; }
+    check "$(run fetch v0.2.0 "$B/sendspin-link-system.tar" "$B/good/SHA256SUMS" "$B/good/SHA256SUMS.minisig" |
+             grep -q 'error=not an https address'; echo $?)" "fetch: http refused outside the tests"
+    check "$(f nosig | grep -q 'error=the release.s signature could not be downloaded'; echo $?)" "fetch: no signature refused"
+    check "$(f otherkey | grep -q 'error=the release.s signature does not check out'; echo $?)" "fetch: a signature by another key refused"
+    check "$(f oldtag | grep -q 'error=the release.s signature is for another release (sendspin-link v0.1.0)'; echo $?)" \
+        "fetch: a signature for another tag refused"
+    check "$(f wrongsum | grep -q 'error=the download does not match'; echo $?)" "fetch: signed sums the bundle does not match refused"
+    check "$(LINK_UPDATE_PUB=$W/none.pub f good | grep -q 'error=this root has no release key'; echo $?)" "fetch: no release key, refused"
+    check "$(f good | grep -qx 'version=v2.0'; echo $?)" "fetch: a signed release installed (its player's version)"
+    check "$(grep -q 'v0.2.0: its signed checksums check out' "$U/log"; echo $?)" "fetch: the signature noted in the log"
+    boot
+    check "$(is [ "$(ver)" = v2.0 ] && grep -q 'marker=v2.1' "$P/boot_$BOOTED")" "fetch: its slot boots"
+    run boot; run confirm v2.0
+    unset LINK_UPDATE_PUB
+else
+    echo "skip fetch: no minisign here"
+fi
 kill "$SRV" 2> /dev/null
-check "$(run fetch "http://example.com/x" "https://example.com/x.sha256" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused"
+check "$(run fetch v1 "http://example.com/x" "https://example.com/S" "https://example.com/S.minisig" | grep -q 'error=not an https address'; echo $?)" "fetch: http refused"
 # shellcheck disable=SC2016  # (the $(x) is the test: it must reach link-update as it is)
-check "$(run fetch 'https://example.com/$(x)' "https://example.com/x.sha256" | grep -q 'error=an odd address'; echo $?)" "fetch: odd characters refused"
+check "$(run fetch v1 'https://example.com/$(x)' "https://example.com/S" "https://example.com/S.minisig" | grep -q 'error=an odd address'; echo $?)" "fetch: odd characters refused"
+# shellcheck disable=SC2016
+check "$(run fetch 'v1;x' "https://example.com/x" "https://example.com/S" "https://example.com/S.minisig" | grep -q 'error=an odd tag'; echo $?)" "fetch: an odd tag refused"
 
 # A bundle staged from a folder that holds files named like its members: none of them is removed
 cur=$(slot current); oth=$(slot other)
@@ -351,7 +382,7 @@ check "$(run rollback | grep -q '^error=another install or rollback is running';
 echo 999999 > "$U/lock/pid"
 out=$(run rollback)
 check "$(printf '%s\n' "$out" | grep -q '^version=' && [ ! -e "$U/lock" ]; echo $?)" "lock: a dead one taken over, and let go"
-boot; run boot
+boot; run boot; run confirm "$(ver)"     # (the version gone back to, kept as the player would)
 # the way back does not need the other slot's version file
 cur=$(slot current); oth=$(slot other)
 cp "$W/v3" "$W/v3w.up"; run stage "$W/v3w.up" > /dev/null; boot; run boot

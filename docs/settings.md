@@ -185,9 +185,14 @@ running system: it goes into the Link's other slot (its boot partition and its r
 boots on trial ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them)). What goes in:
 
 - **The latest release** (*Check for an update*, then *Install*): its system bundle, `sendspin-link-system.tar`
-  (the boot image, the Alpine root and the player), downloaded and checked against the sha256 published with it
-  (HTTPS with the certificate checked).
-- **A file** (*Install this file*, up to 64 MB): a system bundle, or a player binary (an ELF for 32-bit ARM, under 32
+  (the boot image, the Alpine root and the player), over HTTPS with the certificate checked, and only once the
+  release is **signed**: its `SHA256SUMS` must carry a signature by the project's release key (built into the root:
+  `/etc/sendspin-link/release.pub`, from the repository's `keys/release.pub`) whose trusted comment names that very
+  release (`sendspin-link <tag>`), and the bundle must match its line there. The signature is made offline after the
+  release is built ([releasing.md](releasing.md)), so the GitHub account alone cannot ship an update a Link installs.
+  A release not signed yet is said so, and installs once it is. Pre-releases (`v0.2.0-rc1`) are never offered.
+- **A file** (*Install this file*, up to 64 MB; no signature needed: it is yours, and the page's password or the
+  action button guards it): a system bundle, or a player binary (an ELF for 32-bit ARM, under 32
   MB, that runs here and prints its version; the other slot becomes a copy of this one with it, the boot image
   too). A player that needs a newer Linux root than this one (`sendspin-link -V`: `needs-root=`, against
   `/etc/sendspin-link/root`) is refused: install a system bundle, which brings its root. The page shows the root's

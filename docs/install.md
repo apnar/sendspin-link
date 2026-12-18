@@ -31,6 +31,8 @@ for f in sendspin-link-boot.img sendspin-link-rootfs.tar.gz SHA256SUMS; do curl 
 sha256sum -c --ignore-missing SHA256SUMS          # both files: OK
 ```
 
+Optionally check the release's signature first: [Checking a release's signature](#checking-a-releases-signature).
+
 ## 3. Write the boot image
 
 In fastboot (the action button held about 1 s after power goes in, or `adb reboot bootloader` from TWRP):
@@ -147,6 +149,19 @@ one by itself if it does not come up.
 - A player alone onto a root that is too old for it is refused (`sendspin-link -V`: `needs-root=N`, against the
   root's `/etc/sendspin-link/root`): install a system bundle, which brings its root.
 - To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
+
+## Checking a release's signature
+
+Each release's `SHA256SUMS` lists all of its files, and `SHA256SUMS.minisig` is its signature with the project's
+release key, made offline once the release is built ([releasing.md](releasing.md)); a Link checks the same before it
+installs an update. With [minisign](https://jedisct1.github.io/minisign/) and `keys/release.pub` from this
+repository:
+
+```sh
+curl -fLO "$U/SHA256SUMS.minisig"
+minisign -V -p keys/release.pub -m SHA256SUMS      # "Trusted comment: sendspin-link <the release's tag>"
+sha256sum -c --ignore-missing SHA256SUMS
+```
 
 ## Building it yourself
 

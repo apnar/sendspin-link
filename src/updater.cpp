@@ -86,7 +86,7 @@ std::string Updater::install_json(bool* reboot) const {
     if (!c.count("tag")) return failed(c);
     if (compare(version_, c["tag"]) == "same") return sl::json_fail("already on " + c["tag"]);
     LOGI("update", "downloading %s", c["tag"].c_str());
-    auto r = kv(sl::proc::capture({LINK_UPDATE, "fetch", c["url"], c["sum"]}, 360));
+    auto r = kv(sl::proc::capture({LINK_UPDATE, "fetch", c["tag"], c["url"], c["sums"], c["sig"]}, 360));
     if (!r.count("version")) return failed(r);
     LOGI("update", "%s installed into the other slot: rebooting into it", r["version"].c_str());
     *reboot = r["reboot"] == "1";

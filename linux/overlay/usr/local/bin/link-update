@@ -27,8 +27,15 @@
 #   link-update stopped             the player, after an orderly stop (that start is not counted)
 #   link-update failed              the player, when its parts are still not up after 5 minutes: back to the old
 #                                   slot, if on trial
-#   link-update check               the latest release on GitHub: tag=, url=, sum= lines
-#   link-update fetch URL SUM_URL   download a release's bundle and its .sha256, check, install
+#   link-update check               the latest release on GitHub: tag=, url=, sums=, sig= lines (refused when it is
+#                                   not signed yet)
+#   link-update fetch TAG URL SUMS_URL SIG_URL
+#                                   a release's bundle: its SHA256SUMS and their signature downloaded, the signature
+#                                   checked against the project's release key (/etc/sendspin-link/release.pub) and
+#                                   its trusted comment against the tag ("sendspin-link TAG": an older release's
+#                                   signature cannot stand in), then the bundle downloaded, checked against its line
+#                                   there, and installed.  Files given to `stage` (an upload, your own build) are the
+#                                   owner's and need no signature
 #   link-update stage FILE          an uploaded bundle or player: check, install (the file is removed, also when it is
 #                                   refused)
 #   link-update rollback            boot the other slot (the version before)
@@ -41,7 +48,7 @@
 # happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_PARTS and LINK_CMDLINE (as link-slot's),
 # LINK_UPDATE_REBOOT (the command that reboots), LINK_UPDATE_MACHINE (the ELF machine a binary must be for: 40, ARM),
 # LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too), LINK_UPDATE_ONLINE=1|0 (on the
-# network or not, in place of looking).
+# network or not, in place of looking), LINK_UPDATE_PUB (the release key, in place of the root's).
 set -u
 R=${LINK_UPDATE_ROOT:-}
 LX=$R/data/sendspin-link/system
@@ -53,6 +60,7 @@ REPO=${LINK_UPDATE_REPO:-apnar/sendspin-link}
 API=${LINK_UPDATE_API:-https://api.github.com}
 MACHINE=${LINK_UPDATE_MACHINE:-40}
 ASSET=sendspin-link-system.tar
+PUB=${LINK_UPDATE_PUB:-$R/etc/sendspin-link/release.pub}
 CRASHES=3        # player starts that may end in a crash on trial (lk's tries are link-slot's)
 mkdir -p "$U"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
@@ -327,33 +335,47 @@ cmd_check() {
     # shellcheck disable=SC2020  # (each of the three characters to a line end)
     lines=$(printf '%s' "$j" | tr ',{}' '\n\n\n')
     tag=$(printf '%s\n' "$lines" | sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
-    url=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET\)\".*|\1|p" | head -n 1)
-    sum=$(printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$ASSET.sha256\)\".*|\1|p" | head -n 1)
+    asset() { printf '%s\n' "$lines" | sed -n "s|^ *\"browser_download_url\": *\"\(https://[^\"]*/$1\)\".*|\1|p" | head -n 1; }
+    url=$(asset "$ASSET")
+    sums=$(asset SHA256SUMS)
+    sig=$(asset SHA256SUMS.minisig)
     [ -n "$tag" ] || fail "no release found"
-    if [ -z "$url" ] || [ -z "$sum" ]; then fail "the latest release ($tag) has no system bundle for the Link"; fi
+    if [ -z "$url" ] || [ -z "$sums" ]; then fail "the latest release ($tag) has no system bundle for the Link"; fi
+    [ -n "$sig" ] || fail "the latest release ($tag) is not signed yet: try again later"
     echo "tag=$tag"
     echo "url=$url"
-    echo "sum=$sum"
+    echo "sums=$sums"
+    echo "sig=$sig"
 }
 
 cmd_fetch() {
-    case "$1$2" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
-    for a in "$1" "$2"; do
+    tag=$1; shift
+    case "$tag" in '' | *[!A-Za-z0-9._+-]*) fail "an odd tag" ;; esac
+    case "$1$2$3" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
+    for a in "$1" "$2" "$3"; do
         case "$a" in
             https://*) ;;
             http://*) [ "${LINK_UPDATE_HTTP:-}" = 1 ] || fail "not an https address" ;;
             *) fail "not an https address" ;;
         esac
     done
+    [ -s "$PUB" ] || fail "this root has no release key ($PUB)"
+    command -v minisign > /dev/null || fail "this root has no minisign to check a release's signature"
     lock
     writable
     f=$U/download
-    rm -f "$f" "$f.sha256"
-    wget -q -T 20 -O "$f.sha256" "$2" || { rm -f "$f.sha256"; fail "the checksum could not be downloaded"; }
-    want=$(cut -d ' ' -f 1 "$f.sha256" | head -n 1)
-    rm -f "$f.sha256"
-    case "$want" in *[!0-9a-f]* | '') fail "no checksum in the release" ;; esac
-    [ ${#want} = 64 ] || fail "no checksum in the release"
+    rm -f "$f" "$f.sums" "$f.sig"
+    wget -q -T 20 -O "$f.sums" "$2" || { rm -f "$f.sums"; fail "the release's checksums could not be downloaded"; }
+    wget -q -T 20 -O "$f.sig" "$3" || { rm -f "$f.sums" "$f.sig"; fail "the release's signature could not be downloaded"; }
+    tc=$(minisign -V -Q -p "$PUB" -m "$f.sums" -x "$f.sig" 2> /dev/null) || tc=
+    [ -n "$tc" ] || { rm -f "$f.sums" "$f.sig"; fail "the release's signature does not check out against the release key"; }
+    [ "$tc" = "sendspin-link $tag" ] ||
+        { rm -f "$f.sums" "$f.sig"; fail "the release's signature is for another release ($tc), not $tag"; }
+    want=$(awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1; exit }' "$f.sums")
+    rm -f "$f.sums" "$f.sig"
+    case "$want" in *[!0-9a-f]* | '') fail "no checksum for $ASSET in the release" ;; esac
+    [ ${#want} = 64 ] || fail "no checksum for $ASSET in the release"
+    log "$tag: its signed checksums check out"
     wget -q -T 300 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
     got=$(sha256sum "$f" | cut -d ' ' -f 1)
     [ "$got" = "$want" ] || { rm -f "$f"; fail "the download does not match its checksum"; }
@@ -387,9 +409,9 @@ case "${1:-}" in
     stopped) cmd_stopped ;;
     failed) cmd_failed "${2:-}" ;;
     check) cmd_check ;;
-    fetch) [ $# = 3 ] || fail "fetch URL SUM_URL"; cmd_fetch "$2" "$3" ;;
+    fetch) [ $# = 5 ] || fail "fetch TAG URL SUMS_URL SIG_URL"; cmd_fetch "$2" "$3" "$4" "$5" ;;
     stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;
     rollback) cmd_rollback ;;
     status) cmd_status ;;
-    *) echo "usage: link-update boot|confirm VERSION|stopped|failed|check|fetch URL SUM_URL|stage FILE|rollback|status" >&2; exit 2 ;;
+    *) echo "usage: link-update boot|confirm VERSION|stopped|failed|check|fetch TAG URL SUMS_URL SIG_URL|stage FILE|rollback|status" >&2; exit 2 ;;
 esac

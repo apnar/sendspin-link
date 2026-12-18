@@ -252,7 +252,9 @@ Installing from scratch: [docs/install.md](docs/install.md). In short: unlock th
 [release](https://github.com/apnar/sendspin-link/releases) (or build them); write the image to `boot_a` and
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
 pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
-Releases are built by CI from the tagged source; where each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).
+Releases are built by CI from the tagged source and signed offline with the project's release key
+(`keys/release.pub`), which a Link checks before it installs one ([docs/releasing.md](docs/releasing.md)); where
+each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## Building
 
@@ -334,6 +336,10 @@ linux/overlay/          inittab, link-boot, link-down, link-net (network, trial 
                         daemon's run script
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/make-bundle.sh    a system bundle (the boot image and the root) for the settings page's updates
+tools/release-assets.sh a release's files (the bundle, the first-install files, package lists, sources, licenses)
+tools/release-sources.py  the complete source of the Alpine packages a release carries
+tools/sign-release.sh   signs a published release offline with the release key (docs/releasing.md)
+keys/release.pub        the release key's public half, built into every root
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
 tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), web_api_test.py (the
@@ -345,17 +351,17 @@ fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings f
                         Bluetooth audio), seeds,
                         run.sh
 .github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
-                        clang-tidy, shellcheck, ruff), release (for a tag: the system bundle, the boot image
-                        and root for a first install, the player, the package lists),
-                        system (weekly: the kernel, the root and a bundle from scratch)
+                        clang-tidy, shellcheck, ruff), release (for a tag: tools/release-assets.sh's files,
+                        the bundle staged as a Link would; a pre-release for an -rc tag),
+                        system (weekly: the kernel, the root and a release's files from scratch)
 docs/                   everything found
 ```
 
 ## Not affiliated, no warranty
 
 Amazon, Echo, Echo Link, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates; this project is
-not endorsed by or affiliated with Amazon. It contains no Amazon software: the boot image takes only the header of
-your own Link's stock boot image, the Wi-Fi and Bluetooth firmware is copied on the device from its
+not endorsed by or affiliated with Amazon. It contains no Amazon software: the boot image builds a header with the stock boot
+image's fields, the Wi-Fi and Bluetooth firmware is copied on the device from its
 own system partition (or extracted by `tools/wifi-firmware.py` from Amazon's update file, which you download), and the drivers ported from Amazon's GPL kernel source are GPL-2.0. Use at your own risk.
 
 ## Credits
