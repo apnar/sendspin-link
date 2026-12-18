@@ -4,8 +4,8 @@
 # boot_b, and its root, /data/sendspin-linux/root-a or root-b), which is then made the one to boot, on trial, and the
 # Link reboots into it.  On trial the new slot has to prove itself: the player confirms it once it has run for a
 # minute with its parts up (`confirm`: link-slot marks it good).  Until then the way back is automatic:
-#   - the initramfs takes one of its 3 tries at every boot (link-slot boot), and resets into the old slot when none
-#     is left; a start stuck before the root's watchdog opens is reset by the kernel's watchdog open timeout (120 s);
+#   - lk takes a try at every boot of the slot and boots the old one after 3 starts (link-slot); a start stuck
+#     before the root's watchdog opens is reset by the kernel's watchdog open timeout (120 s);
 #   - three starts of the player that ended in a crash (`boot`, not after an orderly stop: `stopped`), or one start
 #     that never got its parts up in 5 minutes (`failed`): the old slot is booted at once.
 # The old slot stays as it was, so "Go back" (`rollback`) boots it again whenever it is wanted.
@@ -206,7 +206,12 @@ fall_back() {
 cmd_boot() {
     # this slot's version, the first time it is not known (a slot set up by hand)
     [ -s "$U/slot-$CUR.version" ] || { v=$(timeout 10 "$BIN" -V 2> /dev/null | head -n 1); [ -n "$v" ] && echo "$v" > "$U/slot-$CUR.version"; }
-    # an install that never got to run: the other slot it went to is off again (its tries used up)
+    # an install that never got to run: lk gave up on the other slot it went to (the initramfs marks it off; an
+    # older initramfs did not: here then, when it is still first with no tries left and never proven)
+    if [ "$(field "$OTH" prio)" -gt "$(field "$CUR" prio)" ] && [ "$(field "$OTH" tries)" = 0 ] &&
+       [ "$(field "$OTH" ok)" = 0 ] && ! on_trial; then
+        "$SLOT" bad "$OTH"
+    fi
     if [ -f "$U/pending" ]; then
         # shellcheck disable=SC2046  # (its two words, slot and version, into $1 $2)
         set -- $(cat "$U/pending")

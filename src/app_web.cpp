@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 
 #include "app.h"
@@ -325,6 +326,16 @@ std::string App::diagnostics() {
     }
     const std::string log = opt_.state + "/log";
     out += "\n== player log (the last 64 kB)\n" + (sl::fs::exists(log) ? sl::fs::read_tail(log, 65536) : std::string("(none)\n"));
+    // the unit's own values lk puts on the kernel command line, which the kernel log repeats: its serial number and a
+    // per-device code; not for a file that goes into a bug report
+    for (const char* key : {"androidboot.serialno=", "androidboot.tu_code="}) {
+        const size_t klen = std::strlen(key);
+        for (size_t at = out.find(key); at != std::string::npos; at = out.find(key, at + klen)) {
+            size_t end = out.find_first_of(" \n\"", at + klen);
+            if (end == std::string::npos) end = out.size();
+            out.replace(at + klen, end - at - klen, "(hidden)");
+        }
+    }
     return out;
 }
 

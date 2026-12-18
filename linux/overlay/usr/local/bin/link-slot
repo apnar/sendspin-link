@@ -2,8 +2,9 @@
 # link-slot: the bootloader's A/B slots, kept in the misc partition (the boot control block at 0x360: the magic
 # "\0ABB", a version byte, then one byte a slot: priority in bits 0-3, tries left in bits 4-6, "successful" in bit 7).
 # lk boots the slot with the higher priority, and at each boot of a slot that has not proven itself it takes a try
-# (writes the block); a slot with none left is marked not bootable and the other one boots (seen on the Link: lk's
-# code reads otherwise on its own, docs/boot-chain.md).  link-update marks a slot good once it has proven itself
+# (writes the block); when that try would leave none, it boots the other slot instead, and leaves the block saying
+# the first is still the one to boot, with no tries (seen on the Link: lk's code reads otherwise on its own,
+# docs/boot-chain.md).  So a slot on trial gets 4 tries for 3 starts, and `boot` marks a slot lk has given up on.  link-update marks a slot good once it has proven itself
 # (`good`), and goes back by itself for what lk cannot see (a player that keeps crashing, or never gets its parts up).
 # Priorities: the slot to boot 15, the other 14 while it is bootable, 0 when it is not (never two alike above 0:
 # lk resets the block to its defaults then).
@@ -11,18 +12,19 @@
 #   link-slot show              current=, active=, a_prio= a_tries= a_ok= and the same for b
 #   link-slot current           the running slot (androidboot.slot_suffix; a without one)
 #   link-slot other             the other one
-#   link-slot activate S trial  boot S next, on trial (3 tries, not good yet); the running slot stays bootable
+#   link-slot activate S trial  boot S next, on trial (3 starts, not good yet); the running slot stays bootable
 #   link-slot activate S good   boot S next, as a known good slot
 #   link-slot good              the running slot has proven itself (no write when it already is)
 #   link-slot bad S             S not bootable
-#   link-slot boot              the initramfs, at each boot: a block that is not valid set up (this slot good),
-#                               and "trial" printed for a slot on trial (lk has taken this boot's try already)
+#   link-slot boot              the initramfs, at each boot: a block that is not valid set up (this slot good), a
+#                               slot lk gave up on (the other: no tries, not good, still first) marked not
+#                               bootable, and "trial" printed for a slot on trial (lk took this boot's try already)
 #
 # For the tests: LINK_PARTS (a folder with a file for each partition, by name), LINK_CMDLINE (a file in place of
 # /proc/cmdline).
 set -u
 OFF=864          # 0x360
-TRIES=3
+TRIES=4          # lk's count: it boots the other slot instead of the start that would use the last try
 
 part() {
     if [ -n "${LINK_PARTS:-}" ]; then echo "$LINK_PARTS/$1"; return; fi
@@ -103,7 +105,13 @@ boot)
         echo "boot control set up: slot $CUR"
         exit 0
     fi
+    # the other slot first in the block while this one runs: lk gave up on it (no tries left, never proven)
+    if [ "$(prio "$o")" -gt "$(prio "$CUR")" ] && [ "$(tries "$o")" = 0 ] && [ "$(ok "$o")" = 0 ]; then
+        setb "$o" 0; setb "$CUR" "$(mk 15 "$(tries "$CUR")" "$(ok "$CUR")")"
+        save
+        echo "slot $o did not start: marked not bootable"
+    fi
     [ "$(ok "$CUR")" = 1 ] && exit 0
-    echo "trial: slot $CUR, $(tries "$CUR") more starts after this one" ;;
+    echo "trial: slot $CUR, $(($(tries "$CUR") - 1)) more starts after this one" ;;
 *) echo "usage: link-slot show|current|other|activate S trial|good|good|bad S|boot" >&2; exit 2 ;;
 esac

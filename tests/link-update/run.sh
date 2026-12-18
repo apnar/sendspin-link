@@ -67,8 +67,8 @@ slot() { "$LS" "$@"; }
 field() { slot show | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 ver() { "$R/usr/local/bin/sendspin-link" -V; }
 reboots() { cat "$W/reboots" 2> /dev/null | wc -l | tr -d ' '; }
-# lk at power-up, as seen on the Link: the higher priority; a slot not proven takes a try, or with none left is
-# marked not bootable and the other boots.  Prints the slot
+# lk at power-up, as seen on the Link: the higher priority; a slot not proven takes a try, and when that leaves it
+# none, the other slot boots instead (the block still names the first, with no tries).  Prints the slot
 lk() {
     python3 -I - "$P/misc" << 'PY'
 import sys
@@ -76,11 +76,9 @@ f = open(sys.argv[1], "r+b"); f.seek(864); b = bytearray(f.read(8))
 s = 0 if (b[5] & 15) >= (b[6] & 15) else 1
 x = b[5 + s]
 if not x >> 7:
-    t = (x >> 4) & 7
-    if t:
-        b[5 + s] = (x & 0x8f) | ((t - 1) << 4)
-    else:
-        b[5 + s] = 0
+    t = max(((x >> 4) & 7) - 1, 0)
+    b[5 + s] = (x & 0x8f) | (t << 4)
+    if t == 0:
         s ^= 1
 f.seek(864); f.write(b); f.close()
 print("ab"[s])
@@ -133,7 +131,7 @@ run boot
 check "$(is [ -f "$U/pending" ] && [ "$(field b_prio)" = 15 ])" "respawn before the reboot: the install still pending"
 boot
 check "$(is [ "$BOOTED" = b ] && [ "$(ver)" = v2.0 ])" "reboot: slot b runs v2"
-check "$(is [ "$(field b_tries)" = 2 ])" "reboot: lk took a try"
+check "$(is [ "$(field b_tries)" = 3 ])" "reboot: lk took a try"
 run boot
 check "$(run status | grep -qx 'trial=1'; echo $?)" "status: on trial"
 cp "$W/v3" "$W/v3.up"
@@ -222,12 +220,22 @@ check "$(run failed | grep -q fallback && echo 1 || echo 0)" "failed off trial: 
 mkbundle "$W/v3c.tar" "$W/v3" v3.0
 run stage "$W/v3c.tar" > /dev/null
 boot; boot; boot      # three starts of slot b, nothing confirmed, the player never ran
-check "$(is [ "$BOOTED" = b ] && [ "$(field b_tries)" = 0 ])" "tries: slot b's three starts"
-boot                  # the fourth: lk marks b not bootable and boots a
-check "$(is [ "$BOOTED" = a ] && [ "$(field b_prio)" = 0 ])" "tries: back on slot a, slot b off"
+check "$(is [ "$BOOTED" = b ] && [ "$(field b_tries)" = 1 ])" "tries: slot b's three starts"
+boot                  # the fourth: lk boots a instead; the initramfs marks b not bootable
+check "$(is [ "$BOOTED" = a ] && [ "$(field b_prio)" = 0 ] && [ "$(field a_prio)" = 15 ])" "tries: back on slot a, slot b off"
 run boot
 check "$(grep -q 'the new version v3.0 did not start' "$U/last"; echo $?)" "tries: noted at the next start"
 check "$(is [ ! -e "$U/pending" ])" "tries: no install pending any more"
+
+# the same under an older initramfs that does not mark the slot lk gave up on: link-update does, at the next start
+mkbundle "$W/v3e.tar" "$W/v3" v3.0
+run stage "$W/v3e.tar" > /dev/null
+lk > /dev/null; lk > /dev/null; lk > /dev/null; s=$(lk)      # four power-ups, no initramfs (b never got far)
+echo "androidboot.slot_suffix=_$s" > "$W/cmdline"
+check "$(is [ "$s" = a ] && [ "$(field b_prio)" = 15 ] && [ "$(field b_tries)" = 0 ])" "older initramfs: lk boots a, b still first"
+run boot
+check "$(is [ "$(field b_prio)" = 0 ] && [ "$(field a_prio)" = 15 ])" "older initramfs: link-update marks b not bootable"
+check "$(grep -q 'the new version v3.0 did not start' "$U/last"; echo $?)" "older initramfs: noted"
 
 # an install from before the slots (one root, /data/sendspin-linux/root): the running slot's
 mv "$LX/root-a" "$LX/root"
