@@ -154,7 +154,7 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **Backup**: the settings as a file, and a restore from one (asked first). See *Backup* below.
 - **Maintenance**: the daemon's log (shown and hidden again with the same button), a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
   passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon (asked first), reboot the Link (it restarts straight back into
-  sendspin-link through kexec, about 15 s; through the bootloader, about 40 s, where kexec cannot load), and a **factory
+  sendspin-link, about 20 s), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
   Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log stay.

@@ -14,8 +14,8 @@ runs at about 5 s; about 20 MB of RAM in use; the daemon takes a few percent of 
 /data/sendspin-linux/root/          the Alpine root (the initramfs binds it at /, with all of userdata at /data)
 /data/sendspin-linux/network.conf   the network settings (settings.md)
 /data/sendspin-linux/localtime      the timezone Home Assistant last gave
-/data/sendspin-linux/mainline/      kexec and the Wi-Fi module (wifi/), copied there by the initramfs from the
-                                    boot image at every boot when they differ
+/data/sendspin-linux/mainline/      the Wi-Fi module (wifi/), copied there by the initramfs from the boot image
+                                    at every boot when it differs
 /data/sendspin-linux/wifi/firmware  Amazon's MT7668 firmware, copied once from Fire OS's system partition
 /data/sendspin-linux/mainline-stay  present: the initramfs stays put (a maintenance shell) instead of booting the root
 /data/local/sendspin-link/          the daemon's state: identity, pairing, settings, volume, log
@@ -29,7 +29,7 @@ Fire OS ignores all of these; a stock boot is unaffected.
 in a bring-up image, below) and 10.217.46.2/30 on its network interface for the computer at the USB port (at .1);
 Ethernet's MAC made from the unit's Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)); userdata found by
 its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to 10 minutes) and
-mounted; kexec and the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspin-linux/init.log`; then
+mounted; the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspin-linux/init.log`; then
 `switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
 and the Alpine root's dropbear if there is one.
 
@@ -54,7 +54,7 @@ SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh      # -> linux/out/rootfs.t
   difference is shown; `LOCK=strict` fails on it, `LOCK=update` rewrites the lock). Alpine keeps only the latest
   version of a package in a stable branch, so the lock records what a build had rather than forcing it;
 - `linux/overlay/`: busybox init's `inittab`, `/etc/init.d/link-boot` and `link-down`, the daemon's run script,
-  `link-net`, `link-bt`, `link-alive`, `link-update`, `link-kexec-load`, the `reboot` wrapper and
+  `link-net`, `link-bt`, `link-alive`, `link-update` and
   `/etc/sendspin-link/root` (the root's level, which a player update must not need more than);
 - the static sendspin-link (`build-link/sendspin-link.stripped`);
 - your SSH public key as root's `authorized_keys` (there is no password: root's is locked).
@@ -81,7 +81,7 @@ The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it
 
 **A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
 `link-alive` kills it (init starts it again) when that is 60 s old while it runs. The hardware watchdog stays with
-busybox's `watchdog`: a reset there is a full reboot (40 s without music), so a hung daemon must not stop it. Tested
+busybox's `watchdog`: a reset there is a full reboot (music gone for 20 s), so a hung daemon must not stop it. Tested
 (2026-12-10): a daemon frozen with `SIGSTOP` was restarted after 68 s.
 
 **A silent network** is restarted too. Every 30 s `link-net watch` looks at the received-packet count of the
@@ -90,21 +90,18 @@ counts too. A live LAN always carries broadcasts (ARP, mDNS), so a router that r
 look dead; nothing received at all does. After 4 checks with nothing received (2 min) it saves the kernel's log and
 the interface's state to `/data/local/sendspin-link/netloss-<date>.txt` (the newest three kept: `/run` is lost at a
 power cycle), restarts the interface (Ethernet down and up, which resets the driver's rings) and sets it up again.
-Still silent 5 min later (with or without a lease), the Link reboots (kexec), at most once in 6 h; otherwise the
+Still silent 5 min later (with or without a lease), the Link reboots, at most once in 6 h; otherwise the
 interface is restarted again every 10 min. Why: on 2026-12-14 the Ethernet went silent with its link up and the
 daemon running, and stayed so for two hours until a power cycle; nothing on the Link noticed, and the kernel's log
 was lost with the power cycle.
 
 ## Shutdown and reboot
 
-`reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
-`link-down` stops the daemon, darkens the LEDs, loads the boot image from the running slot's boot partition
-(`link-kexec-load`: the kernel and the image's own command-line arguments in place of the running image's, loaded with kexec_file_load
-so the new kernel gets a fresh KASLR seed (kexec_load as the fallback), which `link-boot` keeps
-in `/run/link-image-args`, with lk's from the running command line, on the running device tree: an argument a
-new image drops is gone after a software reboot too), syncs, remounts read-only and jumps. Back in Linux in about
-15 s, against about 40 through the bootloader, which a plain hardware reset takes. `reboot -f` takes the kexec path
-directly. If kexec cannot load, the ordinary reset follows.
+`reboot` (and the settings page's *Reboot*, Home Assistant's button) is busybox's: `link-down` stops the daemon
+(which says goodbye to Music Assistant), darkens the LEDs, syncs and remounts read-only, and the hardware resets.
+The bootloader boots the active slot's image again: on Ethernet the Link answers in about 15 s and Music Assistant
+is connected again within 20 (2026-12-18). Until then a reboot went through kexec, which skipped the bootloader;
+since the boot no longer needs a tether, a reboot is a real one.
 
 **Recovery**: holding the action button for 10 s (the ring fills from 3 s, the button blinks amber; three green
 flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial, and a change on trial is

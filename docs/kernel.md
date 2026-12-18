@@ -19,7 +19,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | CPU supply (RT5738), frequency scaling 598 MHz–1.3 GHz, thermal sensors and throttling | work |
 | Wi-Fi (MT7668 on SDIO): scan 2.4 + 5 GHz, WPA2-PSK, WPA3-Personal (SAE with PMF); an access point on `ap0` beside `wlan0` (the setup network) | works |
 | Bluetooth (MT7668 SDIO function 2, `btmtksdio`) | LE works: advertising and one connection (the setup from a phone). Classic (BR/EDR) is on as configured (connectable, Secure Simple Pairing, discoverable in a pairing window) for Bluetooth audio: an iPhone's stream played (2026-12-16) |
-| Software reboot through kexec (back into this image, not the bootloader) | works, about 10–15 s |
+| Reboot (a hardware reset through the bootloader) | works, about 15 s to the network |
 | userdata checked with e2fsck at every boot | works |
 
 ## The patches
@@ -62,8 +62,8 @@ shell and no SSH (dropbear comes with the root): fastboot and TWRP bring it back
 
 The kernel carries an initramfs of its own ([`kernel/initramfs/init`](../kernel/initramfs/init), built in with
 `CONFIG_INITRAMFS_SOURCE`: lk boots `boot_a`/`boot_b` without handing over a ramdisk; [boot-chain.md](boot-chain.md))
-with busybox, e2fsck, kexec and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module
-and kexec to `/data/sendspin-linux/mainline/` when they differ (so they always match the kernel that booted), and
+with busybox, e2fsck and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module to
+`/data/sendspin-linux/mainline/` when it differs (so it always matches the kernel that booted), and
 switches to the Alpine root in `/data/sendspin-linux/root` ([linux.md](linux.md)).
 
 Development: [`kernel/dev/`](../kernel/dev/README.md) has the tools used while porting: `kexec-into.sh` starts a
@@ -154,9 +154,9 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
 
 ## Hardening
 
-- KASLR (`CONFIG_RANDOMIZE_BASE`): lk gives the kernel no seed, so a cold boot runs at the fixed address; a software
-  reboot loads the next kernel with kexec_file_load, which writes a fresh `kaslr-seed` into its device tree, so from
-  the first reboot on the kernel is randomized.
+- KASLR (`CONFIG_RANDOMIZE_BASE`) is built in, but lk gives the kernel no seed and the Cortex-A35 has no hardware
+  random number instruction, so the kernel runs at its fixed address. (While reboots went through kexec,
+  kexec_file_load gave each next kernel a seed; a real reboot has none.)
 - The player (the one process that parses network input, as root) is built with stack canaries
   (`-fstack-protector-strong`, for its libraries too); it is a static binary, not PIE (zig 0.13 makes no static PIE
   for this target). The settings page sends a Content-Security-Policy (nothing loaded from elsewhere, no framing).
@@ -165,5 +165,4 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
 
 - No suspend support worth the name (the codecs lose their state); nothing on the Link suspends. `CONFIG_SUSPEND`
   stays on because arm64 kexec needs CPU hotplug.
-- A software reboot reuses the running device tree until the next cold boot.
 - No real-time clock: the time comes from Home Assistant or NTP after boot.

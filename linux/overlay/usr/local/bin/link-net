@@ -342,7 +342,7 @@ ipv6_set() {
 # would not do: a router that restarts (or a LAN with none) would make a healthy Link look dead.
 #   Four checks in a row with nothing received (2 min): the kernel's log and the interface's state saved to userdata
 # (/run is lost at the power cycle that would otherwise follow), the interface restarted (Ethernet down and up: the
-# driver's rings reset) and set up again.  Still silent 5 min later: a reboot (kexec), at most one in 6 h; otherwise
+# driver's rings reset) and set up again.  Still silent 5 min later: a reboot, at most one in 6 h; otherwise
 # the interface restarted again every 10 min.  Not during a trial, without a carrier (the watcher's own business), or
 # in the first 2 min after boot.
 EVIDENCE=$R/data/local/sendspin-link

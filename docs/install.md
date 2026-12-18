@@ -138,8 +138,8 @@ Amazon's and MediaTek's: keep them to your own Link.
 
 ## Every boot after
 
-The Link boots Linux by itself after a power cut, a reset or the watchdog (about 40 s to the network). A software
-reboot (`reboot`, the settings page) restarts through kexec, about 15 s.
+The Link boots Linux by itself after a power cut, a reset or the watchdog, and after a reboot (`reboot`, the
+settings page): on Ethernet it answers in about 15 s (DHCP on an unplugged cable adds 30 s).
 
 ## Updating
 
@@ -154,7 +154,7 @@ reboot (`reboot`, the settings page) restarts through kexec, about 15 s.
 - The kernel: write a new boot image to both boot partitions from the running system (a `DEBUG=0` image once you
   no longer need the USB serial shell): for each of `boot_a` and `boot_b`, found by its `PARTNAME` in
   `/sys/class/block/*/uevent`, `dd if=boot-mainline-full.img of=/dev/mmcblk0p<n> conv=fsync`, and check it by
-  reading it back. Then `reboot` (kexec loads the new image). Or from fastboot, as in step 3. To try a kernel
+  reading it back. Then `reboot`. Or from fastboot, as in step 3. To try a kernel
   without writing it, `kernel/dev/kexec-into.sh`.
 
 ## Undo

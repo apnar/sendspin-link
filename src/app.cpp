@@ -814,7 +814,7 @@ void App::network_light() {
 // withdrawn and announced again, 5 s after the drop, then 1, 2 and 5 min apart and every 5 min after that.  An unpair
 // in Music Assistant stays: its block outlives a removal.  (Cut off from MA for 15 min, the Link was never dialled
 // again until this: docs/findings.md.)  The same holds across a crash or a power cut while idle, so a start with no
-// server after 20 s runs the same cycle.  A clean stop (a restart, a kexec reboot: link-down waits for it) says goodbye
+// server after 20 s runs the same cycle.  A clean stop (a restart, a reboot: link-down waits for it) says goodbye
 // and MA dials within seconds, so the cycle is a fallback; each use is logged.  (A workaround for aiosendspin:
 // docs/upstream.md)
 void App::announce_cycle() {

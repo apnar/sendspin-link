@@ -80,7 +80,7 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Booting our image | **works**: from the boot partition of an unlocked Link, by itself at every power-up; power cuts, hardware resets and the watchdog come back into Linux (checked on two Links, 2026-12-18), and fastboot and TWRP stay a button press away |
 | Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, Wi-Fi, Bluetooth LE, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
 | Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static; IPv6 by SLAAC beside IPv4, a setting), SSH, mDNS (A and AAAA records), logging (optionally also to a syslog server), a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise; a network watchdog: an interface that has received nothing for 2 min with its link up is restarted (the kernel's log saved first), and the Link reboots if that did not help (at most once in 6 h); a hung player is restarted |
-| Reboots | **work**: a software reboot restarts through kexec into the image in the running slot's boot partition (with that image's kernel arguments), back in Linux in about 15 s; through the bootloader (a power cut, a reset) about 40 s |
+| Reboots | **work**: a real reboot through the bootloader (`reboot`, the settings page, Home Assistant), answering again in about 15 s on Ethernet and with Music Assistant connected within 20 |
 | Playback from Music Assistant | **works**: FLAC 44.1, 48, 88.2 and 96 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level); bass and treble shelves, balance and mono on the RCA pair (flat is an exact bypass); headphones plugged in can silence the RCA outputs and the sub (a setting) |
 | Optical/coax outputs | **work** (verified by loopback): as the stream is, or volume-controlled (a setting); muted with the player |
@@ -146,7 +146,7 @@ same factory Ethernet MAC): [docs/boot-chain.md](docs/boot-chain.md).
 - **The kernel** ([docs/kernel.md](docs/kernel.md)): Linux 6.18 LTS with patches for the Link (device tree, audio
   front end and codecs, LEDs, Wi-Fi, Bluetooth, thermal), its initramfs and the boot image builder.
 - **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script (the watchdog, the
-  network, the filesystem check), the kexec reboot, the network reset, Dropbear for SSH.
+  network, the filesystem check), the network reset, Dropbear for SSH.
 - **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): what the unlock leaves, our image in `boot_a`/`boot_b`
   with its initramfs built into the kernel, the Ethernet MAC every Link shares and the one we give it instead,
   reboots and recovery; nothing of Amazon's is in this repository.
@@ -325,7 +325,7 @@ kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/,
 linux/build-rootfs.sh   builds the Alpine root (linux/packages.lock: the packages it should install)
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert, the setup access
                         point, the watchdog), link-bt (the Bluetooth driver), link-alive (restarts a hung daemon),
-                        link-update (the player's staged updates), link-kexec-load, the reboot wrapper, the
+                        link-update (the player's staged updates), the
                         daemon's run script
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone

@@ -15,9 +15,6 @@ E=dl/apk/e2fs/x
 [ -x $E/sbin/e2fsck ] || { echo "mkfull.sh: no e2fsck in $E (run ./fetch.sh)" >&2; exit 1; }
 mkdir -p "$T/initramfs/sbin" "$T/initramfs/lib" "$T/initramfs/usr/lib" "$T/initramfs/etc"
 cp -L $E/sbin/e2fsck "$T/initramfs/sbin/"
-# kexec (static aarch64, from kexec-tools: out/kexec)
-[ -x out/kexec ] || { echo "mkfull.sh: no out/kexec (run ./fetch.sh)" >&2; exit 1; }
-cp out/kexec "$T/initramfs/sbin/kexec"
 cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/"
 cp -L $E/lib/ld-musl-aarch64.so.1 "$T/initramfs/lib/libc.musl-aarch64.so.1"
 for l in libext2fs.so.2 libcom_err.so.2 libblkid.so.1 libuuid.so.1 libe2p.so.2 libeconf.so.0; do

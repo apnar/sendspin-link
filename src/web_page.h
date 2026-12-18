@@ -1079,9 +1079,7 @@ $("#factory-btn").addEventListener("click", async () => {
   } catch (e) { msg(m, e.message, "err"); }
 });
 $("#reboot-btn").addEventListener("click", async () => {
-  if (!confirm(caps.reboot_returns ?
-      "Reboot the Link?\n\nIt restarts straight back into sendspin-link (about 15 s)." :
-      "Reboot the Link?\n\nIt restarts through the bootloader (about 40 s).")) return;
+  if (!confirm("Reboot the Link?\n\nIt is back in about 20 s.")) return;
   const m = $("#maint-msg");
   try { await post("/api/reboot", {}); msg(m, "Rebooting.", "warn"); } catch (e) { msg(m, e.message, "err"); }
 });

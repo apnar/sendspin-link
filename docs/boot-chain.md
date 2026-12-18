@@ -57,10 +57,8 @@ address is a placeholder, and the daemon sets the unit's own from IDME `bt_mac_a
 
 ## Reboots
 
-A **software reboot** (`reboot`, the settings page, Home Assistant) restarts through kexec: `link-down` loads the
-image from the running slot's boot partition and jumps into it, about 15 s back to Linux instead of the
-bootloader's 40. A power cut, a hardware reset or the watchdog goes through the bootloader, which boots the same
-image.
+A reboot (`reboot`, the settings page, Home Assistant), a power cut, a hardware reset and the watchdog all go
+through the bootloader, which boots the active slot's image: on Ethernet the Link answers again in about 15 s.
 
 ## Recovery
 

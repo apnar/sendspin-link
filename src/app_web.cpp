@@ -257,11 +257,9 @@ std::string App::settings_json() {
     sl::Json j;
     j.raw("settings", set.str());
     if (net_.enabled()) j.raw("network", net_.settings_json());
-    // a reboot comes back into Linux where the kernel has kexec and link-down can use it (mainline kernel)
-    bool reboot_returns = access("/sys/kernel/kexec_loaded", F_OK) == 0 && access("/data/sendspin-linux/mainline/kexec", X_OK) == 0;
     struct utsname un {};
     uname(&un);
-    j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled()).add("reboot_returns", reboot_returns)
+    j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled())
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
                       .add("factory_reset", ON_LINK && net_.enabled())
                       .add("version", SENDSPIN_LINK_VERSION).str());

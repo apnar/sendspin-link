@@ -66,7 +66,7 @@ fetch_apk() {   # fetch_apk DIR PACKAGE...
 [ -x "$D/apk/x/bin/busybox.static" ] || fetch_apk "$D/apk" busybox-static
 [ -x "$D/apk/e2fs/x/sbin/e2fsck" ] || fetch_apk "$D/apk/e2fs" e2fsprogs
 
-# kexec, static aarch64 (the initramfs carries it; software reboots go through it)
+# kexec, static aarch64 (for kernel/dev/kexec-into.sh: a new kernel tried on a running Link without flashing it)
 if [ ! -x "$O/kexec" ]; then
     [ -f "$D/$KEXEC.tar.xz" ] ||
         curl -fsSL -o "$D/$KEXEC.tar.xz" "https://mirrors.edge.kernel.org/pub/linux/utils/kernel/kexec/$KEXEC.tar.xz"

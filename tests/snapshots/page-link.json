@@ -78,7 +78,6 @@
    "hw": "bool",
    "kernel": "string",
    "network": "bool",
-   "reboot_returns": "bool",
    "update": "bool",
    "version": "string"
   },

@@ -110,10 +110,9 @@ rm -f /data/sendspin-linux/boot-release      # (an older image's marker: nothing
 LX=/data/sendspin-linux
 # the modules built with this kernel (the Wi-Fi driver) travel in this image; the copy on userdata, which link-net
 # loads, is refreshed when it differs, so it always matches the kernel that booted
-# kexec (software reboots back into this image: link-kexec-load in the root) travels the same way
-for m in /lib/modules/*.ko /sbin/kexec; do
+for m in /lib/modules/*.ko; do
     [ -f "$m" ] || continue
-    case "$m" in *.ko) d=$LX/mainline/wifi/${m##*/} ;; *) d=$LX/mainline/${m##*/} ;; esac
+    d=$LX/mainline/wifi/${m##*/}
     [ -f "$d" ] && [ "$(md5sum < "$m")" = "$(md5sum < "$d")" ] && continue
     mkdir -p "${d%/*}" && cp "$m" "$d.new" && chmod 755 "$d.new" && mv "$d.new" "$d" && log "${m##*/} refreshed"
 done

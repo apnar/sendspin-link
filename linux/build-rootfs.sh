@@ -60,7 +60,7 @@ elif [ -f "$H"/packages.lock ] && ! diff -u "$H"/packages.lock "$O"/packages.txt
     echo "the packages differ from linux/packages.lock (above)" >&2
     [ "${LOCK:-}" = strict ] && exit 1
 fi
-cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (sbin/reboot) instead of writing through them
+cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
 install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys

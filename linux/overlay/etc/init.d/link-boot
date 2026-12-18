@@ -18,9 +18,6 @@ echo "link-boot $(cat /proc/uptime)"
 # busybox's watchdog, 10 s kicks against a 30 s timeout; first, before anything that could take long
 watchdog -t 10 -T 30 /dev/watchdog && echo "watchdog: kicked every 10 s"
 
-# The running image's own kernel arguments (its boot header, link-kexec-load's pick): a software reboot puts
-# the next image's in place of exactly these (link-kexec-load)
-/usr/local/sbin/link-kexec-load args > /run/link-image-args 2>/dev/null || rm -f /run/link-image-args
 
 # The timezone Home Assistant last gave (the daemon keeps it there): local time in logs from the start
 [ -f /data/sendspin-linux/localtime ] && cp /data/sendspin-linux/localtime /etc/localtime

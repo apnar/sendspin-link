@@ -163,8 +163,9 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
   removal).
 - **The same after a restart**: a start with no server after 20 s runs the same cycle. It is a fallback now: the
   daemon's stop says goodbye (sendspin-cpp sends `client/goodbye` with reason `shutdown` and a WebSocket close) and
-  `link-down` waits for it before a reboot, so after a restart or a kexec reboot Music Assistant dials within seconds
-  with no cycle (2026-12-13: 0.4 s after a restart, 6.6 s into a kexec reboot). Music Assistant also redials a
+  `link-down` waits for it before a reboot, so after a restart or a reboot Music Assistant dials within seconds
+  with no cycle (2026-12-13: 0.4 s after a restart, 6.6 s into a reboot through kexec; 2026-12-18 a real reboot:
+  connected 18 s after the command, about 2 s after the Link was back on the network). Music Assistant also redials a
   player it was playing to however it dropped (a `kill -9` while playing: back in 2 s). What still needs the cycle
   is a drop with no goodbye while nothing plays: a crash, a power cut or a network cut when idle. The log says
   `Music Assistant connected`, `... connection lost` and each cycle (`not dialled for N s`), so how often the

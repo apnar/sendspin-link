@@ -74,7 +74,7 @@ from either side shows on the other at once.
 | Status light | switch | `status_light` |
 | Button in the music's colour | switch | `button_color` |
 | Restart | button | restarts the player |
-| Reboot | button | reboots the Link (back into sendspin-link through kexec) |
+| Reboot | button | reboots the Link (back in about 20 s) |
 | Test tone | button | left, right, then 50 Hz for the sub, while nothing plays |
 | Pair a phone over Bluetooth | button | opens Bluetooth audio's pairing for 2 minutes (while it is on) |
 

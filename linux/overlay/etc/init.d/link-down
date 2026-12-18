@@ -1,21 +1,13 @@
 #!/bin/sh
-# at shutdown: the daemon ends (SIGTERM from init), the LEDs dark, the disks synced.  A reboot (marked by
-# /sbin/reboot) restarts through kexec from our boot image (link-kexec-load: the running slot's boot partition),
-# quicker than the bootloader.  Falls back to the ordinary reboot (the bootloader boots the same image) if the image
-# cannot be loaded.
+# at shutdown (a reboot, halt or poweroff): the daemon ends (SIGTERM from init), the LEDs dark, the disks synced.
+# A reboot is a hardware reset: the bootloader boots the active slot's image again.
 # its stop says goodbye to Music Assistant (which then dials it again after the reboot, without the mDNS cycle the
 # daemon keeps for drops): waited for, up to 5 s (it takes a quarter of a second)
 killall sendspin-link 2>/dev/null
 i=0; while [ $i -lt 50 ] && pidof sendspin-link > /dev/null; do sleep 0.1; i=$((i + 1)); done
 echo "solid 0" > /sys/class/leds/aw9120_led/echoux 2>/dev/null
-KX=
-if [ -e /run/link-reboot ] && /usr/local/sbin/link-kexec-load; then KX=1; fi
 sync
-# other daemons still run here (init kills them after this script): an unmount that fails is logged; kexec -e syncs
-# and ext4 replays its journal either way
+# other daemons still run here (init kills them after this script): an unmount that fails is logged; ext4 replays
+# its journal either way
 umount -r /data 2>/dev/null || echo "link-down: /data stayed mounted read-write" > /dev/kmsg
 mount -o remount,ro / 2>/dev/null || echo "link-down: / stayed read-write" > /dev/kmsg
-if [ -n "$KX" ]; then
-    echo "link-down: restarting through kexec" > /dev/kmsg
-    exec /run/kexec/kexec -e
-fi
