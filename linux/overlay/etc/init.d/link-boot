@@ -43,7 +43,7 @@ fi
 [ -f $K/authorized_keys ] || { [ -f /root/.ssh/authorized_keys ] && [ ! -L /root/.ssh/authorized_keys ] &&
                                cp -p /root/.ssh/authorized_keys $K/; }
 ls $K/dropbear_*_host_key > /dev/null 2>&1 || dropbearkey -t ed25519 -f $K/dropbear_ed25519_host_key > /dev/null 2>&1
-touch $K/authorized_keys && chmod 600 $K/authorized_keys $K/dropbear_*_host_key
+{ [ -f $K/authorized_keys ] || : > $K/authorized_keys; } && chmod 600 $K/authorized_keys $K/dropbear_*_host_key
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
 [ -L /root/.ssh/authorized_keys ] || { rm -f /root/.ssh/authorized_keys; ln -s $K/authorized_keys /root/.ssh/authorized_keys; }
 set --

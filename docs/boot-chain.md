@@ -60,8 +60,9 @@ does not.)
 An update never writes the running slot ([settings.md](settings.md#updates), `link-update`, `link-slot`):
 
 1. a release's system bundle (the boot image and a root with the player) goes into the other slot: its image into the
-   other boot partition, read back, its root into the other root folder, with the unit's SSH host keys and
-   `authorized_keys` carried over. An uploaded player instead makes the other slot a copy of the running one with
+   other boot partition, read back, its root into the other root folder. Nothing of the unit's own is in a root:
+   settings, identity, network settings and SSH keys (`/data/sendspin-linux/ssh`) are on userdata and shared by
+   both slots. An uploaded player instead makes the other slot a copy of the running one with
    that player in it;
 2. that slot gets priority 15, 4 tries (3 starts) and not successful (the running slot keeps 14, still bootable), and
    the Link reboots into it;

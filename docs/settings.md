@@ -148,6 +148,14 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
 ### System
 
 - **Password**: optional, see *Security*.
+- **SSH keys** (Linux only): the public keys that may log in over SSH as root (there is no password login), each
+  shown with its type, comment and last characters; *Add* one (the `.pub` file's line, as it is) or *Remove* one.
+  Plain public keys only: a known type (`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-*`, the `sk-` security-key types), a
+  key whose first field names that type, and a comment of plain ASCII; no options such as `command=`, 16 keys at
+  most. A line written into the file by hand is listed as such and can be removed. A change is a hand-over like an
+  update: with a page password it is done at once, without one it waits for a press of the action button. The keys,
+  with the SSH host keys, are the unit's own (`/data/sendspin-linux/ssh`): every slot uses them, and an update or a
+  factory reset leaves them; they are not in a backup.
 - **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
   latest release, only when pressed), *Install* it, *Go back* to the version before, or install a binary file
   (a release's `sendspin-link-armv7`, or your own build). See *Updates* below.
@@ -157,7 +165,8 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   sendspin-link, about 20 s), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
-  Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log stay.
+  Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder, the SSH keys
+  and the log stay.
   `sendspin-link-run` does it at the next start, with the player stopped. The 10 s button hold is the hardware's
   way back to this page (network and password); the page does the rest. Under *Advanced*: a syslog server the player's log also goes to (optional).
 - **Diagnostics** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
@@ -182,8 +191,8 @@ boots on trial ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them
   level.
 
 The bundle's files are checked against the sums inside it, its image must be one of ours, and its player must run
-and say its version. The new root gets the unit's own SSH host keys and `authorized_keys` from the running one.
-Then the other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
+and say its version. Nothing of the unit's own goes into the new root: the settings, the player's identity, the
+network settings and the SSH keys are on userdata, and every slot uses the same copy. Then the other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
 
 **The trial**: once the new version has run for a minute with its parts up (this page, Home Assistant's API, and
 the sound card: its output device there; not the line-in, which may be off), it is kept: the slot is marked good.

@@ -41,6 +41,7 @@ ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link (+ .stripped)
 sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh            # -> linux/out/rootfs.tar
+# (SSH_KEY is optional: without it, add a key later on the settings page, System: SSH keys)
 ```
 
 ## 3. Write the boot image
