@@ -4,7 +4,7 @@
 # then hands over to the Alpine root (/data/sendspin-linux/root).
 #   - the USB gadget (CDC ACM + ECM, built into the kernel) on the micro-USB to the tether host: a root shell on
 #     ttyGS0 and 10.217.46.2/30 on usb0 (SSH there too once the Alpine root's dropbear runs)
-#   - eth0 with the Link's own MAC (lk passes it on the command line as star_eth.default_eth_mac=)
+#   - eth0 with a MAC of the unit's own: its Wi-Fi MAC, locally administered (below: lk's is the same on every Link)
 #   - its log into swdl + 24 MiB (1 MiB), for a BROM read when nothing else answers
 # Holding /data/sendspin-linux/mainline-stay (or "link.stay" on the command line) keeps it here, with the shells.
 # The shell on ttyGS0 and the logs in swdl are bring-up aids: an image made with DEBUG=0 (kernel/mkfull.sh: no
@@ -42,8 +42,19 @@ else
     log "no usb0"
 fi
 
-# Ethernet with the Link's MAC
-mac=$(sed -n 's/.*star_eth\.default_eth_mac=\([0-9A-Fa-f]\{12\}\).*/\1/p' /proc/cmdline)
+# Ethernet with a MAC of the unit's own.  lk passes Amazon's factory Ethernet MAC (star_eth.default_eth_mac=, IDME
+# eth_mac_addr), and that is the same on every Link seen (two units, one Amazon MAC): two Links on one
+# network got one address, one name and one Home Assistant device.  The unit's Wi-Fi MAC (IDME mac_addr, Amazon's,
+# different on each) with the locally administered bit set is its own and never its Wi-Fi interface's; the host name
+# (echo-link- and the last three bytes) is then the same as the Wi-Fi MAC's.  lk's is the fallback only without one.
+mac=
+wmac=$(tr -d '\000' < /proc/device-tree/idme/mac_addr/value 2>/dev/null)
+if echo "$wmac" | grep -qE '^[0-9A-Fa-f]{12}$'; then
+    mac=$(printf '%02x' $(( (0x$(echo "$wmac" | cut -c1-2) | 2) & 0xfe )))$(echo "$wmac" | cut -c3-12 | tr 'A-F' 'a-f')
+else
+    mac=$(sed -n 's/.*star_eth\.default_eth_mac=\([0-9A-Fa-f]\{12\}\).*/\1/p' /proc/cmdline)
+    log "no Wi-Fi MAC in IDME: Ethernet keeps lk's MAC"
+fi
 for _ in $(seq 50); do [ -e /sys/class/net/eth0 ] && break; sleep 0.2; done
 if [ -e /sys/class/net/eth0 ]; then
     [ -n "$mac" ] && ip link set eth0 address "$(echo "$mac" | sed 's/../&:/g; s/:$//')"
