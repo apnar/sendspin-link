@@ -154,7 +154,7 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
 - **Backup**: the settings as a file, and a restore from one (asked first). See *Backup* below.
 - **Maintenance**: the daemon's log (shown and hidden again with the same button), a diagnostics file for a bug report (version, status with a pairing code hidden, the settings without
   passwords, the update and network state, the kernel's last messages and the player's log), restart the daemon (asked first), reboot the Link (it restarts straight back into
-  sendspin-link through kexec, about 10–15 s; only a power cut needs the tethered boot again), and a **factory
+  sendspin-link through kexec, about 15 s; through the bootloader, about 40 s, where kexec cannot load), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
   Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log stay.
@@ -193,7 +193,7 @@ rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, b
 list). Signed releases are on the roadmap. The check needs the Link's clock (HTTPS certificates have dates; the
 Link has no clock of its own): before Home Assistant or the time servers have set it, the check says so.
 
-This covers the player only: the kernel (`swdl`) and the Alpine root are updated by hand
+This covers the player only: the kernel (`boot_a`/`boot_b`) and the Alpine root are updated by hand
 ([install.md](install.md#updating)).
 
 ## Backup

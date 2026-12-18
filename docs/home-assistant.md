@@ -32,7 +32,7 @@ Home Assistant; Music Assistant logged "Paired <client id> with the token from H
 | | |
 |---|---|
 | Node name | `echo-link-` and the Ethernet MAC's last three bytes, e.g. `echo-link-5a1b2c`. Stable: it does not follow the host name or the player name, because Home Assistant matches the device by it |
-| Unique id | the Ethernet MAC |
+| Unique id | the Ethernet MAC (each unit's own, made from its Wi-Fi MAC: Amazon gave every Link the same one; [boot-chain.md](boot-chain.md#the-ethernet-mac)) |
 | Shown as | the player name (*Echo Link* by default), model "Echo Link", manufacturer "sendspin-link", firmware the daemon's version |
 | Visit link | the settings page (the device info names its port) |
 
@@ -138,6 +138,12 @@ the keyed connection, and falls back to NTP when Home Assistant has been away fo
   happen until Music Assistant restarts. A new Link, or one Music Assistant never unpaired, pairs at once.
 - **Two Links.** The node names and the default host names both end in the MAC's last three bytes
   (`echo-link-xxxxxx`), so two Links need no renaming; a name set alike by hand shows as a conflict on the page.
+  (Before 2026-12-18 every Link used Amazon's factory Ethernet MAC, the same on all of them: a Link that ran an older
+  image comes back as a new device once, under its new MAC.)
+- **A player removed in Music Assistant** does not pair again by itself: the Link still holds its half of the
+  pairing and refuses Music Assistant, which then stops dialling it. Factory-reset the Link (or drop its pairing,
+  [findings.md](findings.md#music-assistant-pairing)) and reload Music Assistant's Sendspin provider (Settings,
+  Providers); it then pairs through Home Assistant again.
 - **Not from the setup access point.** The API refuses connections from a client on the Link's setup Wi-Fi network
   (an open network: a Link without a key would be adopted by anyone in range), whichever of the Link's addresses it
   dials; Home Assistant reaches the Link on its own network.

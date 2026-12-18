@@ -1,117 +1,73 @@
-# The tethered boot
+# The boot chain
 
-How a stock Echo Link boots our image without any change to its bootloaders, and what had to be found to get
-there. Addresses are for preloader `9eb982d-20231103_070703` and lk `6f7225e-20230407_000633` (Fire OS `NS6564`);
-the tools refuse other builds.
+How an Echo Link boots sendspin-link: its bootloader unlocked, our kernel in its boot partition, Linux on userdata.
 
-## Why tethered
+## The unlock (not part of this project)
 
-The Link's boot ROM only starts an Amazon-signed preloader (target config `0xe5`: SBC on, SLA off, DAA on). The
-persistent unlocks for its relatives (the Echo Input, the Echo Dot 3) flash an *old* signed preloader with a known
-bug; for the Link no such old preloader is known (its current one is signed with a different key than the Echo
-Input's, so theirs does not fit). What remains is the boot ROM itself: held in download mode (the action button at
-power-up), it can be made to run code before any preloader is checked. From there:
+The Link's boot ROM only starts an Amazon-signed preloader, and Amazon's lk only boots Amazon-signed boot images.
+The unlock is R0rt1z2's **kamakiri for the Echo Link** (the BROM exploit by xyzz and chaosmaster, his TEE payload
+with Ben Grisdale, and his kaeru), published with its procedure in his Echo Link thread on XDA Developers. Run it by
+hand, exactly as the thread says: it rewrites the preloader, the TEE and lk, and the thread is where the steps, the
+revisions it applies to and the help are. This project does not ship, wrap, repeat or automate any of it.
 
-1. a **BROM exploit** loads a **patched copy of the Link's own preloader** into SRAM and jumps to it (no signature
-   check: the boot ROM is not the one starting it);
-2. that preloader verifies and starts the stock, signed lk and TEE exactly as it always does, but just before the
-   hand-over it **patches lk in RAM**;
-3. the patched lk thinks the Link is unlocked, and boots the image in the **`swdl` partition**;
-4. that image is our **mainline kernel** with its initramfs, which starts **Linux** (Alpine, on userdata).
+What an unlocked Link has, as far as this project is concerned:
 
-Nothing in the boot chain on flash changes; a power-up without step 1 boots stock Fire OS (Alexa) as before. The
-only flash writes are the `swdl` partition (empty on a stock Link) and a directory on userdata.
+- **lk boots unsigned images** from the active slot's boot partition (`boot_a`, or `boot_b`), with
+  `androidboot.unlocked_kernel=true` on the command line. Fire OS's system partitions stay where they are, unused.
+- **TWRP** is the recovery, and lives in the **`swdl`** partition (TWRP's `recovery`).
+- **Fastboot** (kaeru's, unlocked): hold the action button while the Link powers on, pressed just after power
+  goes in. Held already as power goes in, the Link lands in the boot ROM's download mode instead. From fastboot,
+  `fastboot reboot recovery` starts TWRP. It has `flash`, `erase`, `getvar`, `reboot` and kaeru's `oem` commands
+  (`fastboot oem help`), but **no `fastboot boot`**: a kernel is tried by flashing it (or with kexec from a running
+  Link, [kernel.md](kernel.md)).
+- Stock Fire OS can be put back through TWRP (the thread says how); the unlock survives it.
 
-**The cost:** every cold boot needs the BROM step, i.e. the button held at power-up and a computer running the
-exploit. A software reboot does not: it restarts through kexec ("Reboots" below). A hardware reset (the watchdog,
-a crash) comes back as stock Fire OS.
+`fastboot getvar all` prints the unit's unlock and TU codes among the rest: device-unique values, best left out of
+anything posted.
 
-## Step 1: entering the patched preloader (not part of this project)
+## The image in `boot_a`/`boot_b` (`kernel/`)
 
-This project does **not** ship, wrap or automate a BROM exploit. For this SoC family the known one is R0rt1z2's,
-from his [Echo Input thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-input-2018-cupcake.4797603/);
-he asks that his tools be run by hand as the thread describes. What the boot needs from whatever runs in BROM:
+An Android boot image v0 laid out as lk wants it ([`kernel/mkboot.py`](../kernel/mkboot.py)): the header of your
+Link's own stock boot image (page size, addresses, command line slot), and the mainline kernel behind a MediaTek
+512-byte `KERNEL` header (the gzip'd arm64 Image with the Link's DTB appended: lk loads it at 0x45000000, finds the
+DTB in its last 1 MiB by its compatible, and decompresses the kernel to the header's kernel_addr, which must be
+512 KiB aligned for lk and 2 MiB aligned for a modern arm64 kernel: 0x40200000, with at most 28 MiB before lk
+itself at 0x41e00000). lk adds its own console, the memory node, the IDME node and its command line to the device
+tree. Each slot holds 16 MiB; the image is about 8 MiB.
 
-- write the patched preloader (`boot/patch_preloader.py` output, 0x23c34 bytes) to SRAM at **0x200D00**;
-- write the trampoline (`boot/build_tramp.py` output) to free SRAM at **0x100D00**;
-- jump to **0x100D00**.
+**The initramfs is built into the kernel** (`CONFIG_INITRAMFS_SOURCE`, [`kernel/mkfull.sh`](../kernel/mkfull.sh)):
+lk's normal boot, the one that boots `boot_a`/`boot_b`, hands the kernel **no ramdisk** (no `linux,initrd-*` in
+`/chosen`) and adds Android's `skip_initramfs`, `root=/dev/dm-0` and `init=/init`. A mainline kernel ignores the
+first, and with an initramfs of its own never looks at the root. The image's own ramdisk is an empty archive. The
+kernel takes 16.4 MiB in memory with it, well within lk's 28 MiB.
 
-Two things that cost days, for anyone redoing this:
+The initramfs brings up the USB gadget (a root shell on its serial port in a debug image, and 10.217.46.2/30 on
+its network), Ethernet, checks and mounts userdata, and switches to the Alpine root in `/data/sendspin-linux/root`
+([linux.md](linux.md)). Its log goes to `/data/sendspin-linux/init.log`, and the Alpine root's 30-second health
+check to `/data/sendspin-linux/boot-diag.txt`: both readable from TWRP when nothing else answers.
 
-- In a raw `boot0` dump the image that loads to 0x200D00 starts at **offset 0x800** (after the `EMMC_BOOT` and
-  `BRLYT` headers). Read from offset 0 and you jump into header bytes; every early "hang" here was that.
-- Jumping straight to the preloader's entry (0x201000) from the exploit's context hangs, the stock preloader as
-  much as the patched one. The **trampoline** fixes it: interrupts off, SVC mode, the D-cache cleaned and
-  invalidated by set/way, I-cache, branch predictor and TLB invalidated, MMU and caches off, then 0x201000.
+## The Ethernet MAC
 
-## Step 2: the preloader hook (`boot/patch_preloader.py`)
-
-The preloader (`EMMC_BOOT`, loads at 0x200D00, entry 0x201000) checks RPMB anti-rollback, loads tee1/tee2, loads
-and RSA-verifies lk to **0x41e00000**, and then hands over through one of two calls in its main routine:
-
-```
-0x20e59a  bl 0x20e138   "jump to LK"
-0x20e5b4  bl 0x20e198   "jump to ATF"   <- the Link takes this one (tee1 begins with "atf")
-```
-
-Both calls are redirected to thunks in the image's trailing RSA signature block (0x224810; unused, since nothing
-checks this copy's signature). Each thunk saves r0–r3, runs a small table-driven patcher, restores, and branches
-on to the original target. The table writes halfwords (two sites are only 2-byte aligned, and with the MMU off an
-unaligned 32-bit store faults), then the routine invalidates the I-cache. The patches, in lk in DRAM:
-
-| lk address | stock | becomes | effect |
-|---|---|---|---|
-| `0x41e0196c` | is-unlocked check (reads idme `unlock_code`, `amzn_verify_unlock`) | `movs r0,#1; bx lr` | "Device is unlocked kernel verification skipped!", `androidboot.unlocked_kernel=true` |
-| `0x41e1002e` | idme `bootmode` read | `movs r0,#6; nop` | as if idme said 6 … |
-| `0x41e10048` | the mode for bootmode 6 (fastboot, 0x63) | `movs r3,#0x61` | … and 6 meant "Wifi SWDL" |
-
-The patcher checks the original bytes at these sites in your lk dump first.
-
-## Step 3: lk's SWDL boot
-
-This lk has **no `fastboot boot`** (Amazon registers `getvar`, `flash`, `erase`, `continue`, `reboot`,
-`download`, `set_active` and a few `oem` commands only). It does have a "Wifi SWDL" boot mode (0x61) that:
-
-- loads the boot image from the **`swdl` partition** (32 MiB, empty on a stock Link),
-- leaves `skip_initramfs` and the dm-verity root line off the kernel command line, and
-- is (with recovery) the only mode that hands the kernel the image's ramdisk (`linux,initrd-*` in `/chosen`).
-
-So the patched lk boots our image from `swdl`. Held ~10 s at power-up, the action button still sends lk to
-**fastboot** (its late key check), now unlocked: `fastboot flash swdl image.img` writes the image the first time.
-Later updates can be written from the running system.
-
-Other lk facts: it verifies boot images with `amzn_image_verify` (RSA-2048, "Common Kernel Signing Production
-CA0"); `oem unlock` needs Amazon's key; boot modes from idme `bootmode`: 6 → fastboot (99), 3 → recovery, 5 →
-SWDL (0x61); a header-load failure waits 8 s and resets, a load failure resets at once.
-
-## Step 4: the boot image (`kernel/`)
-
-The image in `swdl` is an Android boot image v0 laid out as lk wants it ([`kernel/mkboot.py`](../kernel/mkboot.py)):
-the header of your Link's own stock boot image (page size, addresses, command line slot), the mainline kernel
-behind a MediaTek 512-byte `KERNEL` header (the gzip'd arm64 Image with the Link's DTB appended: lk loads it at
-0x45000000, finds the DTB in its last 1 MiB by its compatible, and decompresses the kernel to the header's
-kernel_addr, which must be 512 KiB aligned for lk and 2 MiB aligned for a modern arm64 kernel: 0x40200000), and a
-gzip'd cpio initramfs. lk adds its own console, the memory node, the IDME node and its command line (with
-Ethernet's MAC) to the device tree. See [kernel.md](kernel.md) and [linux.md](linux.md).
+lk passes Amazon's factory Ethernet MAC (IDME `eth_mac_addr`) on the command line, and it is **the same on every
+Link** seen: two Links on one network took one DHCP reservation, one name and one Home Assistant device. The
+initramfs therefore gives `eth0` the unit's own Wi-Fi MAC (IDME `mac_addr`, which differs per unit) with the
+locally administered bit set: unique, stable, never the Wi-Fi interface's own address. The default host name
+(`echo-link-` and the last three bytes) then matches the Wi-Fi MAC's. Bluetooth has the same story: the chip's
+address is a placeholder, and the daemon sets the unit's own from IDME `bt_mac_addr` ([findings.md](findings.md)).
 
 ## Reboots
 
-After a tethered boot a hardware reset goes through the stock preloader to Fire OS. A **software reboot** does not
-need one: `link-down` loads the image from `swdl` with kexec and jumps into it, so the kernel restarts without the
-bootloader (about 10–15 s back to Linux). Only a power cut, the watchdog or a crash needs the tether again.
-
-The boot ROM's own way back, its download flag (at 0x10209050 on the Link, written by the preloader as
-`0x444c0000 | timeout << 2 | enable`, always cleared by the stock preloader before the hand-over), was tried with
-`patch_preloader.py --usbdl`, without effect: the 0x10209xxx block is secure-world only (Linux reads 0 there), and
-on older MediaTek chips the flag survives a watchdog reset only after a misc-lock key and a reset-control bit whose
-MT8167 addresses are not known. A persistent unlock, if an old signed preloader for the Link turns up, would make
-the tether unnecessary altogether.
+A **software reboot** (`reboot`, the settings page, Home Assistant) restarts through kexec: `link-down` loads the
+image from the running slot's boot partition and jumps into it, about 15 s back to Linux instead of the
+bootloader's 40. A power cut, a hardware reset or the watchdog goes through the bootloader, which boots the same
+image.
 
 ## Recovery
 
-- Any boot without the BROM step: stock Fire OS. Nothing in the boot chain was changed.
-- Back to stock completely: erase `swdl` (from fastboot, `fastboot erase swdl`, or zeroes from the running
-  system) and remove `/data/sendspin-linux` and `/data/local/sendspin-link`.
-- A kernel that does not come up: the next cold boot with the button held ~10 s stops in lk's fastboot, where a
-  working image can be written to `swdl` again.
-- Keep a full backup of the eMMC (boot0, the GPT, every partition but system/userdata at least) before starting.
+- A kernel that does not come up: fastboot (the button at power-on, above), then `fastboot flash boot_a` (and
+  `boot_b`) with a working image. The bootloader comes before `boot_a`, so this always works.
+- What happened on a boot that did not reach the network: `fastboot reboot recovery`, then from TWRP
+  `adb shell cat /data/sendspin-linux/init.log` (and `boot-diag.txt`).
+- Back to Fire OS: the stock update through TWRP, as the unlock's thread describes; then remove
+  `/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe does it).
+- Keep a backup of the unit's own partitions (the thread's tools can read them) before changing anything.

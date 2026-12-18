@@ -23,16 +23,17 @@ There is no MediaTek PMIC: Fire OS leaves the PMIC wrapper disabled too.
 
 ```
 p1  kb         1 MiB     p9  persist    16 MiB
-p2  dkb        1 MiB     p10 boot_a     16 MiB
+p2  dkb        1 MiB     p10 boot_a     16 MiB   our boot image (both slots)
 p3  lk_a       1 MiB     p11 boot_b     16 MiB
-p4  tee1       5 MiB     p12 swdl       32 MiB   empty on a stock Link; lk's "Wifi SWDL" boot reads it
+p4  tee1       5 MiB     p12 swdl       32 MiB   empty on a stock Link; TWRP once unlocked (TWRP's "recovery")
 p5  lk_b       1 MiB     p13 system_a   1 GiB
 p6  tee2       5 MiB     p14 system_b   1 GiB
-p7  expdb     10 MiB     p15 cache      32 MiB
+p7  expdb     10 MiB     p15 cache      32 MiB   (expdb: the unlock's kaeru)
 p8  misc     0.5 MiB     p16 userdata   1.5 GiB  ext4, not encrypted
 ```
 
-The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot>` is mounted at `/`.
+The preloader is on `mmcblk0boot0`. Under Fire OS (system-as-root) `system_<slot>` is mounted at `/`; with
+sendspin-link the system partitions stay, unused but for the Wi-Fi firmware link-net copies from one.
 
 ## Audio
 

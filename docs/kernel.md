@@ -9,7 +9,7 @@ starts it, is in [boot-chain.md](boot-chain.md).
 
 | Area | State |
 |---|---|
-| Boot (lk → 6.18 from the swdl partition), eMMC, Ethernet, USB gadget console, watchdog, 4 CPUs, 32-bit Alpine root | works |
+| Boot (an unlocked lk → 6.18 from `boot_a`/`boot_b`, initramfs built in), eMMC, Ethernet, USB gadget console, watchdog, 4 CPUs, 32-bit Alpine root | works |
 | Analog out: RCA (CS42526 AOUT1), headphones (AOUT2), SUB OUT (AOUT3's left channel) | works, 44.1, 48, 88.2 and 96 kHz (2002), 16/24 bit; 96 kHz heard clean on the headphones |
 | Analog line in (CS42526 ADC → CS8422 SDIN → sample rate converter → I2S input) | works, 24-bit at 48 kHz (also while the output runs at 96 kHz), noise floor about −93 dBFS |
 | S/PDIF out (CS8406: optical and coax) | works, up to 96 kHz (through a coax loopback at 96 kHz: the receiver locks, a test tone comes back at its level) |
@@ -55,20 +55,20 @@ STOCK_BOOT=boot_b.img kernel/mkfull.sh    # the boot image: out/boot-mainline-fu
 `STOCK_BOOT` is your Link's own stock boot image (`boot_a` or `boot_b`, as dumped): its header is the template lk
 expects. Nothing of its kernel or ramdisk goes into the new image.
 
-`DEBUG=0` makes an image without the bring-up aids: no root shell on the USB serial port (`ttyGS0`, on the micro-USB
-to the tether host) and no logs written into `swdl` for a BROM read. The default (`DEBUG=1`) keeps them: while the
-boot is tethered they are the way in when the network is not. A `DEBUG=0` unit whose userdata does not mount, or
-that stays in the initramfs (`link.stay`, no Alpine root), has no shell, no SSH (dropbear comes with the root) and
-no log in `swdl`: only a new image through BROM brings it back.
+`DEBUG=0` makes an image without the bring-up aid: no root shell on the USB serial port (`ttyGS0`, the internal
+micro-USB). The default (`DEBUG=1`) keeps it: the way in when the network is not, and how the root is installed. A
+`DEBUG=0` unit whose userdata does not mount, or that stays in the initramfs (`link.stay`, no Alpine root), has no
+shell and no SSH (dropbear comes with the root): fastboot and TWRP bring it back ([boot-chain.md](boot-chain.md#recovery)).
 
-The boot image carries, besides the kernel and its DTB, an initramfs ([`kernel/initramfs/init`](../kernel/initramfs/init))
+The kernel carries an initramfs of its own ([`kernel/initramfs/init`](../kernel/initramfs/init), built in with
+`CONFIG_INITRAMFS_SOURCE`: lk boots `boot_a`/`boot_b` without handing over a ramdisk; [boot-chain.md](boot-chain.md))
 with busybox, e2fsck, kexec and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module
 and kexec to `/data/sendspin-linux/mainline/` when they differ (so they always match the kernel that booted), and
 switches to the Alpine root in `/data/sendspin-linux/root` ([linux.md](linux.md)).
 
 Development: [`kernel/dev/`](../kernel/dev/README.md) has the tools used while porting: `kexec-into.sh` starts a
 freshly built kernel on a running Link through kexec, `watch-mainline.sh` captures the USB gadget's console on the
-tether host, and register and I2C tools (which need `/dev/mem`, left out of the release config).
+computer at the USB port, and register and I2C tools (which need `/dev/mem`, left out of the release config).
 `kernel/mkpatch.sh` regenerates a patch from the tree (`BASE=` for files an earlier patch creates).
 
 ## Hardware notes
@@ -167,4 +167,3 @@ A stereo stream therefore goes out as six channels, the pair copied onto every l
   stays on because arm64 kexec needs CPU hotplug.
 - A software reboot reuses the running device tree until the next cold boot.
 - No real-time clock: the time comes from Home Assistant or NTP after boot.
-- A power cut needs the tethered boot again ([boot-chain.md](boot-chain.md)).

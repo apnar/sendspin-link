@@ -26,17 +26,17 @@ Fire OS ignores all of these; a stock boot is unaffected.
 ## The boot image's initramfs
 
 [`kernel/initramfs/init`](../kernel/initramfs/init), busybox: a shell on the USB gadget's serial port (ttyGS0; only
-in a bring-up image, below) and 10.217.46.2/30 on its network interface for the tether host (at .1); Ethernet's MAC from the bootloader's command line;
-userdata found by its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to
-10 minutes) and mounted; kexec and the Wi-Fi module refreshed on userdata; its log saved into `swdl`'s spare space
-at 24 MiB; then `switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
+in a bring-up image, below) and 10.217.46.2/30 on its network interface for the computer at the USB port (at .1);
+Ethernet's MAC made from the unit's Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)); userdata found by
+its partition name, **checked with e2fsck** (`-p`, `-y` for what that cannot repair, bounded to 10 minutes) and
+mounted; kexec and the Wi-Fi module refreshed on userdata; its log saved to `/data/sendspin-linux/init.log`; then
+`switch_root` to the Alpine root. Without a root (or with `mainline-stay`) it stays, with the shell
 and the Alpine root's dropbear if there is one.
 
-**Bring-up aids**: the root shell on ttyGS0 (no password: anyone with the USB cable) and the logs written into
-`swdl` (the initramfs's, and `link-boot`'s diagnostic dump) are the way in while the network is not. They are in
-the image by default; `DEBUG=0 kernel/mkfull.sh` leaves them out, for an image to hand out, and its initramfs
-writes `/data/sendspin-linux/boot-release` so that `link-boot` skips its dump too (an older image never writes the
-marker, so the dump stays on without it).
+**Bring-up aid**: the root shell on ttyGS0 (no password: anyone with the USB cable) is the way in while the network
+is not, and how the root is installed ([install.md](install.md)). It is in the image by default; `DEBUG=0
+kernel/mkfull.sh` leaves it out, for an image to keep. Without it, TWRP reads the logs on userdata (`init.log`,
+`boot-diag.txt`).
 
 ## The root filesystem (`linux/build-rootfs.sh`)
 
@@ -72,9 +72,8 @@ About 25 MB installed.
    switches between Ethernet and Wi-Fi in *automatic* mode when the cable comes or goes; `link-alive` (below);
 4. `syslogd` to `/run/messages` (256 kB, one rotation), `klogd`;
 5. `dropbear` on port 22, keys only;
-6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written into
-   `swdl`'s spare space at 28 MiB, readable through BROM even when the network never came up (not from a release
-   image: above).
+6. after 30 s a diagnostic dump (the boot log, addresses, processes, the kernel log, the daemon's log) written to
+   `/data/sendspin-linux/boot-diag.txt`, readable from TWRP even when the network never came up.
 
 The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it installs a staged update first
 (`link-update boot`, below), rotates its log at 1 MB, finds the line-in's PCM device by name and runs `sendspin-link -n "$NAME" -H "$HOSTNAME" -d /data/local/sendspin-link`.
@@ -82,7 +81,7 @@ The daemon is started by init (`::respawn:/usr/local/bin/sendspin-link-run`): it
 
 **A hung daemon** is restarted: its main loop writes the uptime second to `/run/sendspin-link.alive` every 5 s, and
 `link-alive` kills it (init starts it again) when that is 60 s old while it runs. The hardware watchdog stays with
-busybox's `watchdog`: a reset there would boot stock Fire OS, so a hung daemon must not stop it. Tested
+busybox's `watchdog`: a reset there is a full reboot (40 s without music), so a hung daemon must not stop it. Tested
 (2026-12-10): a daemon frozen with `SIGSTOP` was restarted after 68 s.
 
 **A silent network** is restarted too. Every 30 s `link-net watch` looks at the received-packet count of the
@@ -99,13 +98,13 @@ was lost with the power cycle.
 ## Shutdown and reboot
 
 `reboot` (and the settings page's *Reboot*) restarts **through kexec**: `/sbin/reboot` marks the restart,
-`link-down` stops the daemon, darkens the LEDs, loads the boot image from `swdl` (`link-kexec-load`: the kernel and
-initramfs and the image's own command-line arguments in place of the running image's, loaded with kexec_file_load
+`link-down` stops the daemon, darkens the LEDs, loads the boot image from the running slot's boot partition
+(`link-kexec-load`: the kernel and the image's own command-line arguments in place of the running image's, loaded with kexec_file_load
 so the new kernel gets a fresh KASLR seed (kexec_load as the fallback), which `link-boot` keeps
 in `/run/link-image-args`, with lk's from the running command line, on the running device tree: an argument a
-new image drops is gone after a software reboot too), syncs, remounts read-only and jumps. Back in Linux in about 10–15 s; a plain
-hardware reset would boot stock Fire OS (the tether is needed only after a power cut). `reboot -f` takes the kexec
-path directly. If kexec cannot load, the ordinary reset follows.
+new image drops is gone after a software reboot too), syncs, remounts read-only and jumps. Back in Linux in about
+15 s, against about 40 through the bootloader, which a plain hardware reset takes. `reboot -f` takes the kexec path
+directly. If kexec cannot load, the ordinary reset follows.
 
 **Recovery**: holding the action button for 10 s (the ring fills from 3 s, the button blinks amber; three green
 flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial, and a change on trial is
@@ -122,8 +121,8 @@ through the page reverts after 90 s unless confirmed from the new address.
 ## Access and updates
 
 - `ssh root@<link>`; Dropbear has no SFTP server, so `scp -O` (the legacy protocol, `dropbear-scp`).
-- The USB gadget (on the tether host's micro-USB): SSH at 10.217.46.2, and a root shell on its serial port in a
-  bring-up image.
+- The USB gadget (the internal micro-USB): SSH at 10.217.46.2, and a root shell on its serial port in a bring-up
+  image.
 - **The daemon**: from the settings page (a GitHub release or an uploaded build, through `link-update`: staged,
   installed at the next start, kept once it has run a minute with its parts up, rolled back by itself if it keeps
   crashing or never gets its parts up; refused when it needs a newer root than this one: `/etc/sendspin-link/root`

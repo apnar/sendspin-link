@@ -1,45 +1,46 @@
 # Installing
 
 Read this whole page and [boot-chain.md](boot-chain.md) first. This is a development project, not a product: it
-was brought up on one Echo Link, and every step assumes you can recover from a mistake on your own.
+was brought up on two Echo Links, and every step assumes you can recover from a mistake on your own.
 
 ## What you need
 
-- An Echo Link on Fire OS `NS6564` (the August 2024 build; the tools check the preloader and lk they patch), with
-  its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for the setup from a
-  phone, once Linux runs: below).
-- A Linux computer next to it (the *tether host*), connected to that micro-USB, that runs a BROM exploit **on every
-  cold boot** (this project does not provide one; see boot-chain.md, step 1).
-- A full backup of the Link's eMMC before you write anything.
+- An Echo Link with its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for
+  the setup from a phone, once Linux runs: below).
+- A Linux computer connected to that micro-USB.
+- The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from his Echo Link thread on XDA
+  Developers. It is not part of this project; the thread has the files, the steps, the revisions it applies to and
+  the help.
 - To build:
-  - Python 3 with `keystone-engine` (and `capstone` to look at the result).
   - zig 0.13 and CMake (the daemon).
   - `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel; `fetch.sh` assumes an x86_64 host).
-  - `openssl`, `curl`, `xz`.
+  - `openssl`, `curl`, `xz`, Python 3.
+  - `fastboot` and `adb`.
 - [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
   *Sendspin Source* plugin for the line input.
 
-## 1. Back up
+## 1. Unlock
 
-Through BROM, read the `boot0` hardware partition (at least its first 2 MiB), the GPT, and every partition except
-`system_a/b` and `userdata`. Keep `boot0`, `lk_a`/`lk_b` and the `boot` partition of the slot your Link runs: the
-next steps take their inputs from them.
+Follow the thread, by hand, to the end: the Link ends up with an unlocked bootloader, fastboot and TWRP. Back it up
+first, as the thread says.
+
+From TWRP, also keep your Link's stock boot image: the next step takes its header (page size, addresses) from it.
+
+```sh
+adb exec-out dd if=/dev/block/by-name/boot_a bs=1M > boot_a.bin
+```
 
 ## 2. Build
 
 ```sh
 git submodule update --init
 
-# the boot chain's RAM patches (applied by the BROM step at every boot)
-python3 boot/patch_preloader.py backup/boot0.bin backup/lk_a.bin,backup/lk_b.bin preloader-patched.bin
-python3 boot/build_tramp.py tramp.bin
-
 # the kernel and its boot image (docs/kernel.md)
 kernel/fetch.sh
 kernel/build.sh
-STOCK_BOOT=backup/boot_b.bin kernel/mkfull.sh            # -> kernel/out/boot-mainline-full.img
-#   (with the bring-up aids, which step 4 needs: a root shell on the USB serial port, logs into swdl;
-#    DEBUG=0 leaves them out, for an image to keep once the Link runs: docs/linux.md)
+STOCK_BOOT=boot_a.bin kernel/mkfull.sh                   # -> kernel/out/boot-mainline-full.img
+#   (with the bring-up aid step 4 needs, a root shell on the USB serial port; DEBUG=0 leaves it out, for an
+#    image to keep once the Link runs: docs/linux.md)
 
 # the daemon and the Linux root (docs/linux.md)
 ZIG=/path/to/zig cmake -S . -B build-link -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-link.cmake -DSL_TARGET=link \
@@ -48,27 +49,32 @@ ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link
 sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh            # -> linux/out/rootfs.tar
 ```
 
-## 3. Write the boot image to `swdl`
+## 3. Write the boot image
 
-Put the Link into BROM (both cables out, hold the action button, power up) and keep holding the button about
-10 s. With your BROM tool, load `preloader-patched.bin` to 0x200D00 and `tramp.bin` to 0x100D00 and jump to
-0x100D00. lk stops in fastboot, unlocked:
+From TWRP, `adb reboot bootloader` (or fastboot as the thread describes: the action button held just after power
+goes in), then:
 
 ```sh
-fastboot getvar unlock_status        # unlock_status: true
-fastboot flash swdl kernel/out/boot-mainline-full.img
+fastboot getvar current-slot          # a, as a rule
+fastboot flash boot_a kernel/out/boot-mainline-full.img
+fastboot flash boot_b kernel/out/boot-mainline-full.img
 ```
+
+The image goes into both slots, so it does not matter which one the bootloader picks. Fire OS's system partitions
+stay as they are, unused (link-net copies the Wi-Fi firmware from one: below).
 
 ## 4. First boot and the Linux root
 
 The Linux root goes on userdata (`/data/sendspin-linux/root`). Without one, the boot image's initramfs stays put
-after mounting userdata, with a root shell on the USB gadget's serial port (the tether host's `/dev/ttyACM*`) and
-the USB network at 10.217.46.2.
+after mounting userdata, with a root shell on the USB gadget's serial port (`/dev/ttyACM*` on the computer) and the
+USB network at 10.217.46.2.
 
-1. BROM again, a short button hold (~1 s), the same load and jump. The Link boots the kernel from `swdl`.
-2. On the tether host, give the USB network interface (`enx...`, the Link's gadget) 10.217.46.1/30
-   (`kernel/dev/watch-mainline.sh` does this and captures the console), and serve the root:
-   `cd linux/out && python3 -m http.server 8000`.
+1. `fastboot reboot`. The Link boots the kernel from its boot partition and shows up as a USB gadget (`0525:a4aa`).
+2. On the computer, give the gadget's network interface (`usb0` or `enx...`) 10.217.46.1/30. Where
+   NetworkManager runs, give it a profile of its own, or it keeps asking for DHCP and drops the address:
+   `nmcli con add type ethernet ifname usb0 con-name echo-link-usb ipv4.method manual ipv4.addresses 10.217.46.1/30 ipv4.never-default yes`.
+   (`kernel/dev/watch-mainline.sh` sets the address and captures the console instead.) Then serve the root:
+   `cd linux/out && python3 -m http.server 8000 --bind 10.217.46.1`.
 3. On the Link's console (e.g. `picocom -b 115200 /dev/ttyACM0`):
    ```sh
    mkdir -p /data/sendspin-linux/root
@@ -77,28 +83,29 @@ the USB network at 10.217.46.2.
    ```
 4. Optionally put `/data/sendspin-linux/network.conf` in place for a static address from the first boot;
    everything else can be set on the settings page afterwards ([settings.md](settings.md)).
+5. `reboot -f` on the console.
 
-(This path was used for the first kernel boots, with the root already present; the download step itself has not
-been run end to end on a fresh unit.)
+(Run end to end on a fresh, unlocked Link on 2026-12-18.)
 
-## 5. Boot Linux
+## 5. Linux
 
-A cold boot again (BROM, short hold). The action button pulses blue while the kernel starts; the knob's ring shows
-"ready", then two pulses when Music Assistant connects (all the lights: the README's *The lights*). Then:
+The action button pulses blue while the kernel starts; the knob's ring shows "ready", then two pulses when Music
+Assistant connects (all the lights: the README's *The lights*). Then:
 
 ```sh
 ssh root@echo-link-xxxxxx.local 'tail /data/local/sendspin-link/log'
 ```
 
-(`xxxxxx`: the last six hex digits of the Link's Ethernet MAC, as the router's client list shows it; the same name is
-the device's in Home Assistant. Every Link's default differs, so two need no renaming.)
+(`xxxxxx`: the last six hex digits of the Link's Wi-Fi MAC, which its Ethernet MAC is made from
+([boot-chain.md](boot-chain.md#the-ethernet-mac)); the same name is the device's in Home Assistant. Every Link's
+default differs, so two need no renaming.)
 
 Then add it in Home Assistant (Settings, Devices & services: it is offered as a discovered ESPHome device); Music
 Assistant pairs with the player through Home Assistant by itself ([home-assistant.md](home-assistant.md)). Without
 Home Assistant, pair it by hand ([daemon.md](daemon.md), "Pairing").
 
 Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's system partition, which stays on the
-Link, the first time Wi-Fi is used. Bluetooth (only for the setup from a phone) uses one of the same files
+Link, the first time Wi-Fi is used. Bluetooth (the setup from a phone, Bluetooth audio) uses one of the same files
 (`mt7668_patch_e2_hdr.bin`); `link-bt` has link-net copy them first if they are not there yet.
 
 **Without Ethernet**: once Linux runs, a Link with no network offers its setup after 20 s, two ways
@@ -131,9 +138,8 @@ Amazon's and MediaTek's: keep them to your own Link.
 
 ## Every boot after
 
-A software reboot (`reboot`, the settings page) restarts through kexec, straight back into Linux. After a power
-cut: both cables out, hold the button, power up, release after ~1 s, run your BROM step. A boot without it is
-stock Fire OS, untouched.
+The Link boots Linux by itself after a power cut, a reset or the watchdog (about 40 s to the network). A software
+reboot (`reboot`, the settings page) restarts through kexec, about 15 s.
 
 ## Updating
 
@@ -145,12 +151,13 @@ stock Fire OS, untouched.
   **before** a player that needs it: a player says which root level it needs (`sendspin-link -V`: `needs-root=N`),
   the root its own in `/etc/sendspin-link/root`, and `link-update` refuses a player that needs more (the page's
   *Updates* show both).
-- The kernel: write a new boot image to `swdl` from the running system (a `DEBUG=0` image once you no longer need
-  the USB serial shell)
-  (`dd if=boot-mainline-full.img of=/dev/mmcblk0p<swdl> conv=fsync`, swdl found by its `PARTNAME` in
-  `/sys/class/block/*/uevent`), then `reboot`. To try a kernel without writing it, `kernel/dev/kexec-into.sh`.
+- The kernel: write a new boot image to both boot partitions from the running system (a `DEBUG=0` image once you
+  no longer need the USB serial shell): for each of `boot_a` and `boot_b`, found by its `PARTNAME` in
+  `/sys/class/block/*/uevent`, `dd if=boot-mainline-full.img of=/dev/mmcblk0p<n> conv=fsync`, and check it by
+  reading it back. Then `reboot` (kexec loads the new image). Or from fastboot, as in step 3. To try a kernel
+  without writing it, `kernel/dev/kexec-into.sh`.
 
 ## Undo
 
-Erase `swdl` (`fastboot erase swdl`, or zeroes from the running system) and remove `/data/sendspin-linux` and
-`/data/local/sendspin-link`. The bootloaders and the system partitions are never changed.
+Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes; then remove
+`/data/sendspin-linux` and `/data/local/sendspin-link` (a data wipe in TWRP does it).

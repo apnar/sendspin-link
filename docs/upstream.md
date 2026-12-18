@@ -57,3 +57,16 @@ redial after a restart; the close frame itself is still missing (Music Assistant
 > The device finishes on its own (it joins the network and is then discovered over mDNS), but the flow never ends.
 > Expected: the flow notices the disconnect (or times out) and offers to retry, or ends with a message that the
 > device may have joined anyway.
+
+## Draft 5: Music Assistant, a removed player's device is never paired again
+
+> **Re-pairing a Sendspin device after its player was removed needs a provider reload**
+>
+> Removing a paired Sendspin player drops the server's pairing record (`on_protocol_removed`), but the device
+> still holds its own record of that server. When the device next connects, it refuses the now-unpaired server,
+> the provider files it under `_refused_here`, and nothing dials it again: Home Assistant's auto-pairing
+> (`HassAutoPairer`) waits for a client that is "announced and connected here unpaired", which this one never is.
+> Only a reload of the Sendspin provider clears the refusal. Seen with an encrypted player adopted again in Home
+> Assistant after its Music Assistant player had been removed.
+> Expected: a removed player's device can be paired again without a reload, for example by dialling a device that
+> refused a server whose pairing was just removed, or by offering the pairing flow for a refused device.

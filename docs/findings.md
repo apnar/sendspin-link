@@ -4,32 +4,32 @@ A log of what was learned bringing the Echo Link up, including what did not work
 
 ## Unlocking
 
-- **The Echo Input's persistent unlock does not port.** It flashes an old Amazon-signed preloader (2019) that
-  loads a modified TEE. The Link's preloader (2023-11-03) carries a different `BL_SEC_KEY` in its GFH; every other
-  entry matches. No old Link preloader was found (not on the unit, not in public firmware archives). A factory-fresh
-  unit might still carry one.
+- **The Echo Input's unlock does not port as it is.** It flashes an old Amazon-signed preloader (2019) that loads a
+  modified TEE. The Link's current preloader (2023-11-03) carries a different `BL_SEC_KEY` in its GFH, so the
+  Input's preloader cannot boot on a Link. No old Link preloader was in public firmware archives.
+- **A factory-fresh Link had one.** A second, never-updated unit still carried a 2018 preloader (built 2018-10-19)
+  signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link (his XDA thread); the current lk and
+  TEE go back with it, and a stock Fire OS install through TWRP keeps the unlock.
 - **The preloader's fastboot shortcut** (its AT-command handler recognises `FASTBOOT`, `METAMETA`, `FACTFACT`, …
-  in the brief USB window after power-up): sending `FASTBOOT` did not take; the Link booted normally.
+  in the brief USB window after power-up): sending `FASTBOOT` did not take on a stock Link; it booted normally.
 - **The preloader's own USB download** (`usbdl`) verifies the DA (SBC on), so it is no way in by itself.
-- **The boot ROM** accepts a code-execution exploit with the button held at power-up; that is what the tether uses.
 
-## Bringing the patched preloader up
+## Booting from `boot_a`
 
-- **Offset 0x800.** In a raw `boot0` dump the loadable image starts after the `EMMC_BOOT` and `BRLYT` headers.
-  Everything was 0x800 off at first, and a long "bisection" of a hang in the CPU setup was really jumping into
-  header bytes.
-- **The entry state.** Even at the right offset, jumping to 0x201000 from the exploit hung, stock image or patched.
-  A trampoline that cleans the D-cache, invalidates the I-cache, branch predictor and TLB and turns the MMU and
-  caches off fixed it.
-- **No `fastboot boot`** in Amazon's lk; its **SWDL** boot mode (0x61) does what is needed instead (the ramdisk
-  passed, no `skip_initramfs`, no dm-verity), from the empty `swdl` partition.
-- **The late key check.** Holding the button for ~10 s at power-up sends lk to fastboot even with SWDL forced; a
-  ~1 s hold boots SWDL. Useful: one patched preloader does both.
+- **lk's normal boot hands the kernel no ramdisk** (no `linux,initrd-*` in `/chosen`) and adds `skip_initramfs`,
+  `root=/dev/dm-0` and `init=/init`: the first image written to `boot_a` brought up the USB gadget (the kernel's own)
+  and nothing else. The initramfs is now built into the kernel ([boot-chain.md](boot-chain.md)).
+- **No `fastboot boot`**, in Amazon's lk or in the unlock's fastboot: a kernel is tried by flashing it to the boot
+  partition (the bootloader comes before it, so a bad one is always replaceable), or with kexec from a running Link.
+- **Every Link has the same factory Ethernet MAC** (IDME `eth_mac_addr`): a second Link on the network took the
+  first one's DHCP reservation, host name, ESPHome node and Home Assistant identity, and Home Assistant offered to
+  re-authenticate the first one's entry without encryption (not to be confirmed). The initramfs makes each unit's
+  own from its Wi-Fi MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)).
 - **lk's idle fastboot timeout** is about 10 minutes.
 
 ## The Fire OS days (the first boots)
 
-The first tethered boots ran Amazon's kernel, first with a rooted Fire OS, then with Alpine on it. What still matters:
+The first boots ran Amazon's kernel, first with a rooted Fire OS, then with Alpine on it. What still matters:
 
 - **Music Assistant after a network drop**: with no goodbye and no playback, aiosendspin counts a dropped
   connection as a finished session and blocks redialling until the mDNS service is removed and added again, which a
@@ -150,11 +150,14 @@ Details in [kernel.md](kernel.md). What cost time:
   a 60 s wait counted in half-second passes ran for nearly two minutes, past the trial it was meant to fit in.
   Waits in link-net now go by `/proc/uptime`.
 
-## Reboots
+## Music Assistant pairing
 
-A hardware reset after a tethered boot comes back as stock Fire OS: the boot ROM's download flag (0x10209050) is in
-a secure-world-only block and could not be made to survive. Software reboots avoid it with kexec
-([boot-chain.md](boot-chain.md#reboots)).
+- **A paired player removed in Music Assistant** loses only Music Assistant's half of the pairing: the Link keeps
+  its own, refuses Music Assistant's unpaired connection, and Music Assistant then does not dial it again (it keeps
+  the refusal until its Sendspin provider reloads), so Home Assistant's token is never asked for. Found re-adopting
+  a Link. Way out: drop the Link's pairing (a factory reset, or the `rec_*` entries of
+  `/data/local/sendspin-link/sendspin.state` with the player stopped) and reload Music Assistant's Sendspin
+  provider; it then pairs again through Home Assistant. Noted in [upstream.md](upstream.md).
 
 ## Tools used
 

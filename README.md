@@ -38,9 +38,9 @@ Everything about the hardware was found on a running Link, in its firmware and i
 written down in [`docs/`](docs/).
 
 > [!WARNING]
-> This is a development project, brought up on one Echo Link. It needs the Link's case open, a computer attached
-> to it on **every cold boot**, and a **BROM exploit that this project does not provide** (see
-> [The catch](#the-catch-a-tethered-boot)). It is not affiliated with Amazon, MediaTek or the Sendspin and Music
+> This is a development project, brought up on two Echo Links. It needs the Link's case open (its USB port is
+> inside) and the Link's **bootloader unlocked** with R0rt1z2's kamakiri for the Echo Link, which this project does
+> not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the Sendspin and Music
 > Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
 ## Why yet another replacement Echo firmware?
@@ -77,10 +77,10 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 
 | | |
 |---|---|
-| Booting our image (tethered) | **works**: every power-up with the BROM step; without it the Link boots stock Fire OS, untouched |
+| Booting our image | **works**: from the boot partition of an unlocked Link, by itself at every power-up; power cuts, hardware resets and the watchdog come back into Linux (checked on two Links, 2026-12-18), and fastboot and TWRP stay a button press away |
 | Kernel (mainline 6.18 LTS) | **works**: 4 cores with frequency scaling (598 MHz–1.3 GHz) and thermal throttling, eMMC, Ethernet, Wi-Fi, Bluetooth LE, USB gadget, watchdog ([kernel.md](docs/kernel.md)) |
 | Linux (Alpine 3.25) | **works**: Ethernet and Wi-Fi (DHCP or static; IPv6 by SLAAC beside IPv4, a setting), SSH, mDNS (A and AAAA records), logging (optionally also to a syslog server), a filesystem check at boot; the clock and timezone from Home Assistant, NTP otherwise; a network watchdog: an interface that has received nothing for 2 min with its link up is restarted (the kernel's log saved first), and the Link reboots if that did not help (at most once in 6 h); a hung player is restarted |
-| Reboots | **work**: a software reboot restarts through kexec into the image in `swdl` (with that image's kernel arguments), back in Linux in about 10–15 s; only a power cut needs the tethered boot again |
+| Reboots | **work**: a software reboot restarts through kexec into the image in the running slot's boot partition (with that image's kernel arguments), back in Linux in about 15 s; through the bootloader (a power cut, a reset) about 40 s |
 | Playback from Music Assistant | **works**: FLAC 44.1, 48, 88.2 and 96 kHz, 16/24-bit, sync-timed by the driver |
 | Analog outputs (RCA, headphones) | **work**, with the hardware volume (RCA optionally at a fixed line level); bass and treble shelves, balance and mono on the RCA pair (flat is an exact bypass); headphones plugged in can silence the RCA outputs and the sub (a setting) |
 | Optical/coax outputs | **work** (verified by loopback): as the stream is, or volume-controlled (a setting); muted with the player |
@@ -98,29 +98,19 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
 | Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 10.94.173.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); from an iPhone (2026-12-16): the captive portal opened by itself on the Link's page, and the Link's other addresses (LAN, USB) answered only with the setup's refusal |
 | Bluetooth audio | **works with an iPhone** (2026-12-16: paired from the page, played, the volume followed both ways; the hand-overs between the phone and Music Assistant made quick the same day; a video's lip sync good; the button's keys and an Android phone not yet tried): an A2DP sink on the kernel's own Bluetooth stack, no BlueZ: SBC at 44.1 or 48 kHz (our own decoder, within a few LSB of BlueZ's in every mode), AVRCP absolute volume both ways and the action button's play, pause, next and previous, delay reporting so a phone's video waits for the sound, a drift-corrected buffer, pairing ("just works") only in a 2-minute window opened from the page or Home Assistant, only paired phones let in. Off by default. Checked on the Link: classic Bluetooth on beside the phone setup's LE (each keeps the radio while the other lets go), the device class and name, the pairing window (discoverable, bondable, its light), the unit's own Bluetooth address from Amazon's factory data (the chip's is a placeholder) kept across power-ups and reboots (kernel patch 7003). The protocols are unit-tested and fuzzed ([docs/daemon.md](docs/daemon.md#bluetooth-audio-bt_audiocpp)) |
-| A persistent (untethered) unlock | not available for the Link; see below |
 
-## The catch: a tethered boot
+## Unlocking
 
-The Link only boots Amazon-signed bootloaders, and unlike its relatives (the Echo Input and Echo Dot 3, unlocked
-by flashing an old, buggy signed preloader) no exploitable old preloader is known for it. So this project leaves
-the bootloaders on flash alone and **boots around them, from RAM, on every power-up**:
+The Link only boots Amazon-signed bootloaders and images. The unlock is **R0rt1z2's kamakiri for the Echo Link**,
+published with its procedure in his Echo Link thread on XDA Developers. Built on the MediaTek boot ROM exploit
+(xyzz and chaosmaster), it rewrites the preloader, the TEE and lk, and leaves the Link with an unlocked bootloader,
+fastboot and TWRP. *This project does not ship, wrap or repeat it*: run it by hand, as the
+thread says, and ask there if something goes wrong.
 
-1. hold the action button at power-up: the SoC's boot ROM waits on the internal micro-USB;
-2. a **BROM exploit** on an attached computer loads a **patched copy of the Link's own preloader** into SRAM and
-   starts it. *This project does not ship or automate one.* For this SoC family the known exploit is
-   R0rt1z2's, from his
-   [Echo Input thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-input-2018-cupcake.4797603/);
-   he asks that his tools be run by hand as described there;
-3. the patched preloader verifies and starts Amazon's signed lk as always, but **patches it in RAM** first:
-   "unlocked", and boot the image in the (otherwise unused) **`swdl`** partition;
-4. that image, our **mainline kernel** with its initramfs, checks and mounts the userdata partition and starts
-   **Linux** from it.
-
-A power-up without step 2 boots stock Fire OS (Alexa) as if nothing happened. Once running, the Link reboots by
-itself through kexec, without the bootloader. If an old signed preloader for the
-Link ever turns up, the same image could be booted persistently, as TECHO5 does on the Dot 3. Details:
-[docs/boot-chain.md](docs/boot-chain.md).
+On an unlocked Link our image goes into the boot partition (`boot_a`, and `boot_b`) from fastboot, and the Link
+boots it by itself from then on; Fire OS stays on its system partitions, unused, and can be put back through TWRP.
+How the boot works and what had to be found for it (the bootloader hands the kernel no ramdisk; every Link has the
+same factory Ethernet MAC): [docs/boot-chain.md](docs/boot-chain.md).
 
 ## How it fits together
 
@@ -157,8 +147,9 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
   front end and codecs, LEDs, Wi-Fi, Bluetooth, thermal), its initramfs and the boot image builder.
 - **Linux** ([docs/linux.md](docs/linux.md)): Alpine's minirootfs, busybox init, a boot script (the watchdog, the
   network, the filesystem check), the kexec reboot, the network reset, Dropbear for SSH.
-- **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): the preloader patcher and the entry trampoline, working
-  from your own Link's dumps; nothing of Amazon's is in this repository.
+- **The boot** ([docs/boot-chain.md](docs/boot-chain.md)): what the unlock leaves, our image in `boot_a`/`boot_b`
+  with its initramfs built into the kernel, the Ethernet MAC every Link shares and the one we give it instead,
+  reboots and recovery; nothing of Amazon's is in this repository.
 - **The hardware** ([docs/hardware.md](docs/hardware.md)): chips, partitions, the sound card's wiring, input
   selection, LED layout, the knob.
 - **Findings** ([docs/findings.md](docs/findings.md)): what was learned, including the dead ends.
@@ -171,10 +162,9 @@ Link ever turns up, the same image could be booted persistently, as TECHO5 does 
 
 Day to day, once installed:
 
-- **After a power cut**: both cables out, hold the action button, power up, release after about a second, run your
-  BROM step. The action button pulses blue while the kernel starts, then the knob ring shows "ready" (it fills,
-  flashes and fades), then two pulses when Music Assistant connects ([The lights](#the-lights)). Reboots (from SSH
-  or the settings page) need none of this.
+- **After a power cut** it comes back by itself: the action button pulses blue while the kernel starts, then the
+  knob ring shows "ready" (it fills, flashes and fades), then two pulses when Music Assistant connects
+  ([The lights](#the-lights)).
 - **No Ethernet?** A Link with no network offers its setup two ways
   ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)): over Bluetooth, in the Home Assistant app (Settings,
   Devices & services, Add device); and as an open Wi-Fi network, "Echo Link Setup *xxxx*": join it from any phone
@@ -242,10 +232,11 @@ something.
 
 Not from this project:
 
-- **Held at power-up**, the button turns blue after about 5 s and green after 10, with the knob's lights on: the
-  bootloader is going to fastboot. For the tethered boot, let go after about a second.
-- **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link booted
-  stock Fire OS, because the BROM step did not happen. Unplug both cables and start again.
+- **The button held just after power goes in** sends the bootloader to fastboot, for recovery
+  ([docs/boot-chain.md](docs/boot-chain.md#recovery)); held already as power goes in, the Link stays in the boot
+  ROM's download mode, dark, and shows only on USB. Unplug the power to leave either.
+- **Amazon's own patterns** (for example the button blinking orange, Alexa waiting to be set up): the Link runs
+  stock Fire OS, put back through TWRP.
 
 The ring faces the room and the button is on the back, so the ring carries everything that matters; the button
 repeats what it can. Several states at once: the ring shows the page's wait first, then a phone waiting, then no
@@ -255,10 +246,10 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 
 ## Installing
 
-Installing from scratch: [docs/install.md](docs/install.md). In short: back up the eMMC; build the patched
-preloader and the trampoline from your own dumps; build the kernel image, the daemon and the Alpine root; write the
-image to `swdl` from the unlocked fastboot; boot it and put the root on userdata; add the Link in Home Assistant
-(Music Assistant pairs through it), or pair by hand with `tools/ma-pair.py`.
+Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as R0rt1z2's thread says
+(back it up first); build the kernel image, the daemon and the Alpine root; write the image to `boot_a` and
+`boot_b` from fastboot; boot it and put the root on userdata; add the Link in Home Assistant (Music Assistant pairs
+through it), or pair by hand with `tools/ma-pair.py`.
 
 ## Building
 
@@ -276,13 +267,10 @@ sudo SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
 
 # the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, make, flex, bison, bc, libssl-dev;
 # downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
+# (STOCK_BOOT: your Link's stock boot_a or boot_b, as backed up before installing; only its header is used)
 cd kernel && ./fetch.sh && ./build.sh && STOCK_BOOT=/path/to/your/boot_b.bin ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
-# (DEBUG=0 ./mkfull.sh leaves out the bring-up aids: the root shell on the USB serial port, logs into swdl)
-
-# the boot pieces, from your Link's backup
-python3 boot/patch_preloader.py boot0.bin lk_a.bin,lk_b.bin preloader-patched.bin   # needs keystone-engine
-python3 boot/build_tramp.py tramp.bin
+# (DEBUG=0 ./mkfull.sh leaves out the bring-up aid: the root shell on the USB serial port)
 ```
 
 A PC build of the daemon, with stand-ins for the hardware, runs against a real Music Assistant, serves the settings
@@ -333,14 +321,12 @@ src/                    sendspin-link: app (the parts and the main loop), settin
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
 kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
-                        mkboot.py (the swdl image), dev/ (porting tools: kexec-into.sh, register tools)
+                        mkboot.py (the boot_a/boot_b image), dev/ (porting tools: kexec-into.sh, register tools)
 linux/build-rootfs.sh   builds the Alpine root (linux/packages.lock: the packages it should install)
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert, the setup access
                         point, the watchdog), link-bt (the Bluetooth driver), link-alive (restarts a hung daemon),
                         link-update (the player's staged updates), link-kexec-load, the reboot wrapper, the
                         daemon's run script
-boot/patch_preloader.py the preloader hook and lk patches
-boot/build_tramp.py     the entry trampoline
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
@@ -361,16 +347,16 @@ docs/                   everything found
 ## Not affiliated, no warranty
 
 Amazon, Echo, Echo Link, Alexa and Fire OS are trademarks of Amazon.com, Inc. or its affiliates; this project is
-not endorsed by or affiliated with Amazon. It contains no Amazon software: the bootloaders come from your own
-device's backup and are only modified in memory, the Wi-Fi and Bluetooth firmware is copied on the device from its
+not endorsed by or affiliated with Amazon. It contains no Amazon software: the boot image takes only the header of
+your own Link's stock boot image, the Wi-Fi and Bluetooth firmware is copied on the device from its
 own system partition (or extracted by `tools/wifi-firmware.py` from Amazon's update file, which you download), and the drivers ported from Amazon's GPL kernel source are GPL-2.0. Use at your own risk.
 
 ## Credits
 
 - [Sendspin](https://github.com/Sendspin) and [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp), and
   [Music Assistant](https://github.com/music-assistant), for the protocol, the library and the server.
-- xyz and k4y0z, for the MediaTek BROM exploits amonet and kamakiri; R0rt1z2, for the Echo unlocks built on them,
-  his kamakiri fork and kaeru.
+- R0rt1z2, for the Echo Link's unlock (kamakiri for the Echo Link, kaeru, and the TEE payload with Ben Grisdale),
+  and xyzz and chaosmaster, for the MediaTek boot ROM exploit it is built on (amonet, kamakiri).
 - [TECHO5](https://github.com/HuskerMinion/techo5) and [techo5-dot](https://github.com/HuskerMinion/techo5-dot),
   whose Alpine-on-Echo design for the Echo Dot 3 confirmed the approach and saved several dead ends.
 - [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) and [pinna](https://github.com/elsbrock/pinna),

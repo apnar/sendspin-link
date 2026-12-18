@@ -5,10 +5,22 @@ rounds between them), kept here so they can be worked through over time. The new
 review (2026-12-15)](#maturity-and-completeness-review-2026-12-15). Each item has a status: **open**, **fixed** (with the commit
 that fixed it), **declined** (with the reason), or **check** (needs a look on the hardware first).
 
-Items already known and documented elsewhere are not repeated: optical/coax untested with real gear,
-cold boots after a power cut need the tether (`boot-chain.md`), a WPA2-only saved network needs its
+Items already known and documented elsewhere are not repeated: optical/coax untested with real gear, a WPA2-only
+saved network needs its
 password re-entered for WPA3 (`settings.md`), Music Assistant not redialling after an unclean close
 (`findings.md`).
+
+## Unlocked boot (2026-12-18)
+
+Both Links unlocked with R0rt1z2's kamakiri for the Echo Link and booting our image from `boot_a`
+([boot-chain.md](boot-chain.md)): power cuts, resets, the watchdog, kexec reboots, fastboot and TWRP through the
+button, a stock Fire OS install through TWRP keeping the unlock, a fresh install end to end.
+
+| Item | Why | Size | Status |
+|---|---|---|---|
+| Link R0rt1z2's Echo Link thread | The docs name it but cannot link it before it is published. | small | open |
+| A numbered release | Was held back until the boot was settled. | small | open |
+| Image updates to both slots from the page | `install.md` has them by hand (`dd` to `boot_a` and `boot_b`); part of N2. | medium | open |
 
 ## Code findings (review 2026-12-10)
 
@@ -29,7 +41,7 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 | 13 | low | Capture thread ends on any non-EPIPE error (line-in dead until restart); output logs every 10 ms on a persistent write error. | `src/alsa_capture.cpp`, `src/alsa_output.cpp` | fixed a259a09 |
 | 14 | low | Web server timeout is per `recv`, so a slow client can hold the only connection for hours. | `src/web_ui.cpp` | fixed a259a09 (scan/test still hold the server by design) |
 | 15 | low | Kernel: small unlocked window between the `dead` check in trigger and `stop_all` at shutdown. | patch 3001 | fixed a259a09 |
-| 16 | low | The preloader patcher checks the lk patch sites against one dump only. | `boot/patch_preloader.py` | fixed a259a09 (both slots; an in-hook check of the bytes would need a boot test) |
+| 16 | low | The preloader patcher checks the lk patch sites against one dump only. | `boot/patch_preloader.py` | fixed a259a09; the patcher is gone since the unlock (2026-12-18) |
 | 17 | low | Docs don't say the web password is what protects the Sendspin pairing token (forget + zero-PSK adoption). | `docs/home-assistant.md`, `docs/settings.md` | fixed a259a09 |
 | n1 | nit | `parse` accepts odd addresses (`+1.-0.3.4/+24`) and `-q` as an NTP server. | `src/settings.cpp` | fixed a259a09 |
 | n2 | nit | `docs/settings.md` says Wi-Fi runs on Amazon's own driver. | docs | fixed a259a09 |
@@ -45,10 +57,10 @@ password re-entered for WPA3 (`settings.md`), Music Assistant not redialling aft
 
 | Item | Why | Size | Status |
 |---|---|---|---|
-| Crash kernel (`kexec -p`) at boot | A kernel panic reboots into stock Alexa today; a crash kernel brings it back into Linux. A hard hang reset by the watchdog still lands in Alexa. | medium | parked: a crash kernel came back from a panic in 26 s, but the return to the normal image hung; the work (with a crash-log section for the settings page) is on the local branch `crash-kernel-wip`. A persistent bootloader patch makes it moot: a panic's reset then comes back into Linux by itself (crash logs could then come from pstore/ramoops). |
+| Crash kernel (`kexec -p`) at boot | A kernel panic or a hung kernel used to reboot into stock Alexa. | medium | not needed since the unlock (2026-12-18): a panic, a hang the watchdog resets, or a power cut comes back into Linux through the bootloader. The work stays on the local branch `crash-kernel-wip` |
 | Daemon liveness tied to the watchdog | init only respawns on exit; a hung player is never noticed. | small | done: `link-alive` restarts a daemon whose heartbeat is 60 s old (not via the hardware watchdog, whose reset would boot Fire OS); tested with `SIGSTOP` |
 | Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | the player done 145523c (review M1 stage one); the root and the kernel open |
-| Fresh install tested end to end; OTA warning | `install.md` step 4 never run start to finish. A stock boot could take an Amazon update that changes the preloader or lk the patcher is pinned to. | small–medium | open |
+| Fresh install tested end to end | `install.md` step 4 never run start to finish. | small–medium | done 2026-12-18: run on a fresh, unlocked Link (the root over the USB serial shell and `wget`); the OTA worry went with the patcher |
 
 ### Should-have
 
@@ -86,12 +98,12 @@ balance/EQ (done 2026-12-14, M12); muting line out while headphones are plugged 
 | System panel | A bring-up dashboard; hide behind a diagnostics toggle. | declined: asked for by the owner |
 | Wi-Fi test join | Duplicates what trial-and-revert protects. | kept: the page's "Test Wi-Fi" button, which checks a network without leaving Ethernet |
 | In-daemon SHA-1/PBKDF2 | wpa_supplicant could derive the WPA2 key from the stored passphrase. | kept: a WPA2-only network then works from the stored key alone; tested against the standard vectors; dropping it would change the saved settings' format for little gain |
-| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | done but the decision: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the `swdl` log writes and the USB root shell behind `DEBUG` (kernel/mkfull.sh, on by default while the boot is tethered; `DEBUG=0` for a release image), 2026-12-14 |
+| Bring-up leftovers | Raw log writes into `swdl`, `CONFIG_DEVMEM` + `kernel/tools`, unauthenticated root shell on the USB serial port: gate or drop for a release. | done: `/dev/mem` out of the config and the tools in `kernel/dev/` (refactoring phase 5); the USB root shell behind `DEBUG` (`DEBUG=0` for a release image), 2026-12-14; the logs moved from `swdl` (TWRP's, once unlocked) to userdata, 2026-12-18 |
 
 ## Maturity and completeness review (2026-12-13)
 
-An independent review (Fable) of 7727a04 for code maturity, feature completeness and suggestions; the untethered
-boot was out of scope. Verdict: maturity late alpha / early beta (structure, parser fuzzing, network trial and
+An independent review (Fable) of 7727a04 for code maturity, feature completeness and suggestions; a persistent boot
+was out of scope. Verdict: maturity late alpha / early beta (structure, parser fuzzing, network trial and
 revert, secret handling and CI above what the project's age suggests; limited by one unit, no soak data, the
 audio path being the least tested module, everything as root, no releases, and the Music Assistant reconnect
 workaround). Completeness about 7/10 as a Music Assistant endpoint, 5/10 against a WiiM-class streamer: the gaps
@@ -279,7 +291,7 @@ the two access point blockers (C1, C2) were fixed. All fixed the same day; on th
 ## Maturity and completeness review (2026-12-15)
 
 An independent review (Fable) of a945ccc, 47 commits after the review of 2026-12-13, for code maturity, feature
-completeness and suggestions; read-only (no build, no device). The untethered boot and the Bluetooth sink were out of
+completeness and suggestions; read-only (no build, no device). A persistent boot and the Bluetooth sink were out of
 scope. Verdict: **beta** (was late alpha / early beta): every item of the last review's order is done or decided,
 the test net is broad (11 unit suites, 5 fuzzers, the daemon under ThreadSanitizer, route and interop tests, shell
 harnesses), `link-update` is power-cut safe, and the output's ownership and non-blocking PCM read cleanly. Held at
@@ -315,7 +327,7 @@ here. All items **open** unless marked.
 | # | Feature | Value | Effort | Notes | Status |
 |---|---|---|---|---|---|
 | N1 | Signed releases | high | small | R9's open part. An ed25519 signature checked by `link-update` against a key in the root; the sha256 beside the binary only catches corruption. One-click install as root from GitHub wants this before the first tag | open |
-| N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. Wait for the tether decision before the kernel part | open |
+| N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. The kernel part can come now: the image lives in `boot_a`/`boot_b` (2026-12-18), so an A/B kernel update is possible | open |
 | N3 | Sources without Music Assistant: AirPlay 2, Spotify Connect, perhaps a UPnP renderer | high for WiiM parity | medium each | The largest gap as a standalone streamer: with Music Assistant down the Link is only a preamp. shairport-sync and librespot as optional helpers feeding a fourth output owner. A design decision: the project may prefer to stay a pure endpoint | open |
 | N4 | Parametric EQ on the RCA pair (5-10 bands, REW import) | med | small-medium | The biquads, glides and headroom rule exist; bass and treble only today | open |
 | N5 | Sync and lip-sync controls on the page | med | small | The output delay is shown but set only from the server; `-l` is command-line only. An AVR on optical adds tens of ms. Also a lower-latency monitor mode for a TV (60 ms today) | open |
@@ -341,7 +353,7 @@ here. All items **open** unless marked.
    Then the second unit and `install.md` end to end.
 4. **File the upstream reports** (drafts 1 and 3) once the owner agrees; the mDNS cycle stays as the fallback.
 5. **G7 and N7**: the web thread never blocked, and a crash that leaves a reason.
-6. **N2** after the tether decision; then the appliance items by taste: N5, N6, N4, N9; N3 only if the Link should
+6. **N2** (the boot is settled since 2026-12-18); then the appliance items by taste: N5, N6, N4, N9; N3 only if the Link should
    stand without Music Assistant.
 
 Batch with any of these: G8-G14, N10, N12.
