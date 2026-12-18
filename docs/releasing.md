@@ -20,7 +20,7 @@ update signed with the old one, or a fresh install: keep the secret key backed u
    or let a release candidate show the drift in its job summary.
 2. **A release candidate.** Tag `vX.Y.Z-rc1` and push the tag. `.github/workflows/release.yml` runs the whole CI,
    builds the boot image, the root and the player, makes every file with `tools/release-assets.sh` (the bundle, the
-   first-install files, the package lists, the sources and licenses, `SHA256SUMS`), stages the bundle through
+   first-install files, the package lists with links to their sources, the licenses, `SHA256SUMS`), stages the bundle through
    `link-update` as a Link would (`tests/link-update/stage-bundle.sh`), and publishes it as a **pre-release**, which
    *Check for an update* never offers.
 3. **Sign it**: `tools/sign-release.sh vX.Y.Z-rc1 <secret key file>`. It downloads the release, checks every file

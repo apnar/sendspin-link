@@ -336,8 +336,8 @@ linux/overlay/          inittab, link-boot, link-down, link-net (network, trial 
                         daemon's run script
 tools/ma-pair.py        pairs the player in Music Assistant with its token (without Home Assistant)
 tools/make-bundle.sh    a system bundle (the boot image and the root) for the settings page's updates
-tools/release-assets.sh a release's files (the bundle, the first-install files, package lists, sources, licenses)
-tools/release-sources.py  the complete source of the Alpine packages a release carries
+tools/release-assets.sh a release's files (the bundle, the first-install files, package lists, licenses)
+tools/release-sources.py  where each Alpine package a release carries has its source (aports at its commit)
 tools/sign-release.sh   signs a published release offline with the release key (docs/releasing.md)
 keys/release.pub        the release key's public half, built into every root
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone

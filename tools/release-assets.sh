@@ -11,9 +11,8 @@
 #   sendspin-link-armv7 (+ .sha256)        the player alone
 #   sendspin-link-packages.txt             the root's Alpine packages, name and version
 #   sendspin-link-initramfs-packages.txt   the initramfs's
-#   sendspin-link-sources.txt              every Alpine package with its origin, license and aports commit
-#   sendspin-link-sources.tar              their complete source (each recipe and its upstream files) and Linux's
-#                                          tarball (tools/release-sources.py); SOURCES=0 leaves it out
+#   sendspin-link-sources.txt              every Alpine package with its license and a link to its recipe in aports
+#                                          at the commit it was built from (tools/release-sources.py)
 #   sendspin-link-licenses.tar.gz          this project's licenses and THIRD-PARTY.md
 #   SHA256SUMS                             all of the above
 # VERSION=... where the root's player cannot be run here (tools/make-bundle.sh).
@@ -25,7 +24,6 @@ for f in kernel/out/boot-mainline-full.img kernel/out/initramfs-packages.txt lin
          linux/out/packages.txt build-link/sendspin-link.stripped; do
     [ -s "$f" ] || { echo "release-assets.sh: no $f" >&2; exit 1; }
 done
-KVER=$(sed -n 's/^KVER=\([0-9.]*\).*/\1/p' kernel/build.sh | head -n 1)
 mkdir -p "$OUT"
 tools/make-bundle.sh "$OUT/sendspin-link-system.tar"
 cp kernel/out/boot-mainline-full.img "$OUT/sendspin-link-boot.img"
@@ -33,20 +31,14 @@ tar -xOf "$OUT/sendspin-link-system.tar" rootfs.tar.gz > "$OUT/sendspin-link-roo
 cp build-link/sendspin-link.stripped "$OUT/sendspin-link-armv7"
 cp linux/out/packages.txt "$OUT/sendspin-link-packages.txt"
 cp kernel/out/initramfs-packages.txt "$OUT/sendspin-link-initramfs-packages.txt"
-if [ "${SOURCES:-1}" != 0 ]; then
-    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-    python3 -I tools/release-sources.py "$T/s" linux/out/rootfs.tar kernel/dl/apk kernel/dl/apk/e2fs \
-        --kernel "kernel/dl/linux-$KVER.tar.xz"
-    cp "$T/s/sources.txt" "$OUT/sendspin-link-sources.txt"
-    tar --owner=0 --group=0 --numeric-owner -cf "$OUT/sendspin-link-sources.tar" -C "$T/s" sources.txt sources
-fi
+python3 -I tools/release-sources.py "$OUT/sendspin-link-sources.txt" linux/out/rootfs.tar kernel/dl/apk kernel/dl/apk/e2fs
 tar --owner=0 --group=0 --numeric-owner -czf "$OUT/sendspin-link-licenses.tar.gz" \
     LICENSE THIRD-PARTY.md kernel/COPYING sendspin-cpp/LICENSE
 cd "$OUT"
 sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256
 sha256sum sendspin-link-armv7 > sendspin-link-armv7.sha256
 set -- sendspin-link-system.tar sendspin-link-boot.img sendspin-link-rootfs.tar.gz sendspin-link-armv7 \
-    sendspin-link-packages.txt sendspin-link-initramfs-packages.txt sendspin-link-licenses.tar.gz
-[ ! -f sendspin-link-sources.tar ] || set -- "$@" sendspin-link-sources.txt sendspin-link-sources.tar
+    sendspin-link-packages.txt sendspin-link-initramfs-packages.txt sendspin-link-sources.txt \
+    sendspin-link-licenses.tar.gz
 sha256sum "$@" > SHA256SUMS
 echo "release-assets.sh: $# files and their sums in $OUT"

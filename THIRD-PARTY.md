@@ -23,21 +23,21 @@ configuration are GPL-2.0 (they are changes to Linux; [kernel/COPYING](kernel/CO
 ## Releases: the binaries and their source
 
 A release ([docs/install.md](docs/install.md)) carries binaries built from this repository at its tag by
-`.github/workflows/release.yml`, and **the complete source of each, in the same release**:
+`.github/workflows/release.yml`. Where the source of each is:
 
 - **The player** (`sendspin-link-armv7`, and the same binary in the root): this repository at the tag (GitHub
   attaches its source archive to every release), with sendspin-cpp at the submodule commit it names; the libraries
   sendspin-cpp's build fetches are pinned there.
-- **The kernel** (in `sendspin-link-boot.img`): Linux's tarball from kernel.org, in the release's
-  `sendspin-link-sources.tar` (its sha256 is pinned in `kernel/fetch.sh`), with this repository's `kernel/patches/`,
+- **The kernel** (in `sendspin-link-boot.img`): Linux's tarball from kernel.org at the version and sha256 pinned in
+  `kernel/fetch.sh`, with this repository's `kernel/patches/`,
   `kernel/dts/`, `kernel/config/`, `kernel/initramfs/` and the scripts that build the image (`kernel/fetch.sh`,
   `kernel/build.sh`, `kernel/mkfull.sh`, `kernel/mkboot.py`).
 - **Alpine's packages**, in the Linux root (`sendspin-link-rootfs.tar.gz`, and in the bundle: the armv7 minirootfs
   and the packages `linux/build-rootfs.sh` installs) and in the initramfs (busybox-static, e2fsprogs and what they
-  need, aarch64): `sendspin-link-sources.txt` lists every one with its version, license, origin and the aports commit
-  it was built from, and `sendspin-link-sources.tar` holds, for each origin at that commit, its build recipe from
-  [aports](https://gitlab.alpinelinux.org/alpine/aports) (the APKBUILD with its patches and files) and every upstream
-  source file the recipe names, checked against the recipe's own sha512 (`tools/release-sources.py`).
+  need, aarch64): the release's `sendspin-link-sources.txt` lists every one with its version and license and a link
+  to its build recipe in [aports](https://gitlab.alpinelinux.org/alpine/aports) at the commit it was built from
+  (`tools/release-sources.py`): the APKBUILD, its patches, and the upstream source it names (Alpine's distfiles
+  mirror keeps the upstream archives).
 - **Our own scripts and configuration** in the root: `linux/overlay/` at the tag.
 
 The licenses travel with the binaries too: the root holds this project's (`LICENSE`, `THIRD-PARTY.md`, the kernel's
