@@ -4,3 +4,4 @@ linux/out/
 linux/rootfs/
 ref/
 __pycache__/
+release-*/

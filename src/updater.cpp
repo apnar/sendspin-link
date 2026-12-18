@@ -98,6 +98,7 @@ std::string Updater::status_json() const {
 
 std::string Updater::check_json(const Source& src) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
+    if (!src.error.empty()) return sl::json_fail(src.error);
     auto r = kv(sl::proc::capture(cmd(src, {"check"}), 40));
     if (!r.count("tag")) return failed(r);
     return sl::Json()
@@ -113,6 +114,7 @@ std::string Updater::check_json(const Source& src) const {
 
 std::string Updater::install_json(const Source& src, const std::string& want_tag, bool* reboot) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
+    if (!src.error.empty()) return sl::json_fail(src.error);
     auto c = kv(sl::proc::capture(cmd(src, {"check"}), 40));
     if (!c.count("tag")) return failed(c);
     const std::string& tag = c["tag"];

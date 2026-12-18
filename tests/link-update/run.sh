@@ -393,10 +393,10 @@ if command -v minisign > /dev/null; then
     check "$left" "fetch: nothing left after refusals"
     check "$(f v2.0 decoy | grep -qx 'version=v2.0'; echo $?)" "fetch: the bundle's own line found among decoys, a * name"
     boot; run boot; run confirm v2.0
-    check "$(f v2.0 cold | grep -q 'error=already\|version=v2.0'; echo $?)" "fetch: the cold key's signature taken"
+    check "$(f v2.0 cold | grep -qx 'version=v2.0'; echo $?)" "fetch: the cold key's signature taken"
     boot; run boot; run confirm v2.0
     check "$(f v2.0 mine --key "$K/mine/mine.pub" | grep -qx 'version=v2.0'; echo $?)" "fetch --key: one's own signed release installed"
-    check "$(grep -q 'v2.0: its signed checksums check out' "$U/log"; echo $?)" "fetch: the signature noted in the log"
+    check "$(grep -q 'v2.0 from apnar/sendspin-link: its signed checksums check out (.*mine.pub)' "$U/log"; echo $?)" "fetch: the signature noted in the log"
     boot
     check "$(is [ "$(ver)" = v2.0 ] && grep -q 'marker=v2.1' "$P/boot_$BOOTED")" "fetch: its slot boots"
     run boot; run confirm v2.0

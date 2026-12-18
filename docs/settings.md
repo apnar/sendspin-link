@@ -315,6 +315,9 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 | `improv` | `on` | `on` (offer the setup over Bluetooth while there is no network), `off` |
 | `time_source` | `auto` | `auto`, `ntp`, `ha` (see *Time*) |
 | `web_password` | empty | up to 64 characters; empty = no password |
+| `update_verify` | `on` | `on`: a release from GitHub installs only signed by a release key ([releasing.md](releasing.md)); `off`: by its checksums alone. Guarded |
+| `update_repo` | empty | the GitHub repository releases come from, `owner/name`; empty = the project's (`apnar/sendspin-link`). Guarded |
+| `update_key` | empty | a minisign public key (`RW...`, 56 characters) in place of the project's release keys; written to `config/update-key.pub`. Guarded |
 
 **`/data/sendspin-link/config/network.conf`** (Linux only, mode 0600: it holds the Wi-Fi key and passphrase), read by
 `link-net up` at boot:
@@ -400,15 +403,18 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - **Without a password**, the actions that hand the Link over need a press of its action button within 30 s:
   giving the page its first password (it then vouches for everything below), forgetting Home Assistant's key (the forgotten key leaves the ESPHome API open to adoption, and the adopting client
   gets the Music Assistant pairing token, as with any unkeyed ESPHome device), installing an update or an uploaded
-  binary (it runs as root), going back to the previous version, adding or removing an SSH key, and the factory
-  reset. While it waits the button
-  blinks purple and the page says what the press will do; the action then runs and the page shows its answer.
+  binary (it runs as root), going back to the previous version, adding or removing an SSH key, changing where updates
+  come from or whether their signatures are checked (the *guarded* settings: `update_verify`, `update_repo`,
+  `update_key`; refused everywhere else, a backup's restore included), and the factory reset. While it waits the
+  button blinks purple and the page says what the press will do; the action then runs and the page shows its answer.
+  While music plays, the first press is play/pause as always and the second confirms.
   One action waits at a time: a second one asked for meanwhile cancels both (a press must never confirm something
   other than what you asked for), and the button can be asked for at most three times in ten minutes. An uploaded
   binary waits under a name of its own, so another upload cannot take its place. With a password set, the password
   vouches for the request and they run at once. The page shows a banner while it has no password (it can be hidden in
   that browser). Settings, network changes and a restore stay open to anyone on the LAN until a password is set (a
-  restore changes no more than the settings and network forms can, and never sets the first password): set one if
+  restore changes no more than the settings and network forms can, never sets the first password and, without a
+  password, leaves the guarded update settings as they are and says so): set one if
   the LAN is not yours alone.
 - **The setup access point** (an open network) serves only the setup, password or not: the page, its status, the
   scan and the join (and the settings, read-only, while there is no password); everything else answers 403, and
@@ -446,8 +452,8 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/bluetooth` | `action`: `pair` (opens pairing for 2 minutes: `{"ok", "seconds"}`), `stop_pairing`, or `forget` with `addr` (`AA:BB:CC:DD:EE:FF`, a paired phone); `pair` only while Bluetooth audio is on. The status' `bluetooth` says `on`, `state` (`off`, `ready`, `pairing`, `connected`, `playing`), `device`, `codec`, `pairing_left` (s), `underruns`, `paired` (`addr`, `name`) |
 | `POST /api/control` | `action`: `volume` (with `volume` 0-100), `mute`, `unmute`, `play`, `pause`, `next`, `previous`; done by the main loop as the knob and the button would |
 | `POST /api/restore` | `backup` (the file's text), `network` (`on`: also the network, on trial); `{"ok", "errors", "restart", "skipped", "kept", "password_skipped", "network", "note"}` (`password_skipped`: the file's page password, not taken onto a page without one) |
-| `POST /api/update/check` | the latest release: `{"ok", "current", "latest", "compare"}` (`same`, `ahead`: a later build, `other`). Like the scan and the test, on a thread of its own: two such at once, a third gets 503 |
-| `POST /api/update/install` | downloads and checks the latest release's system bundle and installs it into the other slot; the Link then reboots into it, on trial: `{"ok", "version"}` |
+| `POST /api/update/check` | the latest release (from `update_repo`): `{"ok", "current", "latest", "compare", "signed", "verify", "repo"}` (`compare`: `same`, `ahead`: a later build, `older`: the release is older than this version, `other`). A pre-release is refused. Like the scan and the test, on a thread of its own: two such at once, a third gets 503 |
+| `POST /api/update/install` | `tag` (the release the page showed; refused when the latest is another by now): downloads and checks the latest release's system bundle (its signature, with `update_verify` on) and installs it into the other slot; the Link then reboots into it, on trial: `{"ok", "version"}`. Refused for the running version, an older one, and an unsigned one while signatures are checked |
 | `POST /api/update/rollback` | makes the other slot (the version before) the one to boot; the Link reboots into it: `{"ok", "version"}` |
 | `POST /api/update/upload` | the body is a system bundle or a player binary (`Content-Type: application/octet-stream`, up to 64 MB; a player under 32 MB): checked, installed into the other slot, rebooted into |
 | `POST /api/factory-reset` | `confirm=erase`, and `ssh=remove` to remove the SSH keys too (anything else keeps them); the player restarts into the reset: `{"ok", "url"}` |

@@ -260,7 +260,7 @@ def update_source(state):
     for the button; their values are checked"""
     X = {"X-Sendspin-Link": "1"}
     st = json.loads(req("GET", "/api/settings")[1])["settings"]
-    check(st.get("update_verify") == "on" and st.get("update_repo") == "apnar/sendspin-link" and st.get("update_key") == "",
+    check(st.get("update_verify") == "on" and st.get("update_repo") == "" and st.get("update_key") == "",
           "update settings: signatures checked, the project's repository, no key of one's own (the defaults)")
     s, t, _ = req("POST", "/api/settings", "update_verify=off", X)
     r = json.loads(t)
@@ -280,12 +280,37 @@ def update_source(state):
         r = json.loads(t)
         check(s == 200 and not r.get("ok") and not r.get("press"), "update settings: %s refused at once" % what)
     key = base64.b64encode(b"Ed" + b"\x01" * 40).decode()   # (the bytes "Ed" encode as "RW")
+    s, t, _ = req("POST", "/api/settings", "update_key=" + urllib.parse.quote("RWZ" + key[3:]), X)
+    check(s == 200 and not json.loads(t).get("ok"), "update settings: a key whose bytes do not start with Ed refused")
+    # a backup cannot change them without a password: left out of the restore, and said so; the rest restored
+    s, t, _ = req("POST", "/api/restore", "backup=" + urllib.parse.quote(
+        "# sendspin-link backup: x; unit echo-link\n[settings]\nupdate_verify=on\nupdate_repo=evil/fork\n"
+        "update_key=%s\nled_brightness=55\n" % key), X)
+    r = json.loads(t) if s == 200 else {}
+    st = json.loads(req("GET", "/api/settings")[1])["settings"]
+    check(r.get("ok") and "update_repo" in r.get("update_skipped", "") and "update_key" in r.get("update_skipped", "")
+          and st["update_repo"] == "" and st["update_key"] == "" and st["led_brightness"] == "55",
+          "restore without a password: the update source left out (said so), the rest restored (%s)" % t[:160])
     s, t, _ = req("POST", "/api/settings", "update_repo=me%2Fmy-link&update_key=" + urllib.parse.quote(key), X)
     r = json.loads(t)
     open(os.path.join(state, "test-press"), "w").write("1")
     check(s == 200 and r.get("press") and wait(lambda: done(r["id"]), 5), "update settings: a repository and a key, on the press")
     st = json.loads(req("GET", "/api/settings")[1])["settings"]
     check(st["update_repo"] == "me/my-link" and st["update_key"] == key, "update settings: kept as given")
+    kf = os.path.join(state, "config", "update-key.pub")
+    check(os.path.exists(kf) and key in open(kf).read(), "update settings: the key written to config/update-key.pub")
+    # with a page password the password vouches: saved at once, a restore takes them too
+    s, t, _ = req("POST", "/api/settings", "web_password=pw-2", X)
+    r = json.loads(t)
+    open(os.path.join(state, "test-press"), "w").write("1")
+    check(s == 200 and r.get("press") and wait(lambda: req("GET", "/api/status")[0] == 401, 5),
+          "update settings: a page password (set on the press: the page asks for it now)")
+    A = {**X, **auth("pw-2")}
+    s, t, _ = req("POST", "/api/settings", "update_repo=&update_key=", A)
+    st = json.loads(req("GET", "/api/settings", headers=auth("pw-2"))[1])["settings"]
+    check(s == 200 and json.loads(t).get("ok") and not json.loads(t).get("press") and st["update_repo"] == ""
+          and st["update_key"] == "" and not os.path.exists(kf),
+          "update settings with the password: saved at once (empty: the project's), the key file gone")
 
 
 def second_server(f):
@@ -310,6 +335,8 @@ def second_server(f):
             p.kill()
         log.close()
         WEB = web
+        if fails:
+            print(open(os.path.join(state, "log")).read()[-3000:])
         shutil.rmtree(state, ignore_errors=True)
 
 

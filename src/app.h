@@ -122,7 +122,11 @@ private:
 
     // Shared by the page, Home Assistant and the button: checked, saved, applied by the main loop.  Under cfg_mu_;
     // the error text ("" = taken) and whether the daemon restarts for it
-    std::string change_settings(const std::map<std::string, std::string>& form, bool* restart);
+    // vouched: a page password or a press of the action button stands behind the change (or the gates are off: a PC
+    // build): only then may a guarded setting change (SettingDef::guarded); otherwise such a change is an error
+    std::string change_settings(const std::map<std::string, std::string>& form, bool* restart, bool vouched = false);
+    // the guarded settings FORM would change (a dry run of the whole form; errors in *err)
+    std::vector<std::string> guarded_changes(const std::map<std::string, std::string>& form, std::string* err);
     std::string backup_file(bool secrets);
     void rotate_log();
     int64_t next_log_check_ms_ = 0;
@@ -197,6 +201,7 @@ private:
     // where updates come from and how they are checked, from the settings (app_web.cpp: a key of your own is written
     // to config/update-key.pub for link-update)
     Updater::Source update_source();
+    void write_update_key();   // config/update-key.pub as update_key says (removed when empty); under cfg_mu_
 
     // A test tone on the outputs while nothing plays (app.cpp): left, right, then 50 Hz for the sub
     std::string test_tone();

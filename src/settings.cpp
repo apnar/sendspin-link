@@ -88,11 +88,13 @@ bool repo_ok(const std::string& v) {   // owner/name: letters, digits, . _ - in 
         return false;
     for (char c : v)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-' || c == '/')) return false;
-    return v != "." && v.find("..") == std::string::npos;
+    // (neither part starts with a dot, no "..": as link-update's own check)
+    return v[0] != '.' && v[slash + 1] != '.' && v.find("..") == std::string::npos;
 }
 
-bool pubkey_ok(const std::string& v) {   // minisign: "RW" and 54 more base64 characters (42 bytes: Ed, key id, key)
-    if (v.size() != 56 || v.compare(0, 2, "RW") != 0) return false;
+bool pubkey_ok(const std::string& v) {   // minisign: 56 base64 characters, 42 bytes: "Ed", the key id, the key
+    // ("Ed" encodes as "RW" and a third character from Q to T)
+    if (v.size() != 56 || v.compare(0, 2, "RW") != 0 || v[2] < 'Q' || v[2] > 'T') return false;
     for (char c : v)
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '/')) return false;
     return true;
@@ -221,8 +223,8 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
                 s.*d->str = v;
                 break;
             case SettingDef::REPO:
-                if (v.size() > static_cast<size_t>(d->hi) || !repo_ok(v)) {
-                    bad(k, "a GitHub repository, owner/name");
+                if (v.size() > static_cast<size_t>(d->hi) || (!v.empty() && !repo_ok(v))) {
+                    bad(k, "empty (the project's), or a GitHub repository, owner/name");
                     continue;
                 }
                 s.*d->str = v;

@@ -338,7 +338,7 @@ tools/ma-pair.py        pairs the player in Music Assistant with its token (with
 tools/make-bundle.sh    a system bundle (the boot image and the root) for the settings page's updates
 tools/release-assets.sh a release's files (the bundle, the first-install files, package lists, licenses)
 tools/release-sources.py  where each Alpine package a release carries has its source (aports at its commit)
-tools/sign-release.sh   signs a published release offline with the release key (docs/releasing.md)
+tools/sign-release.sh   fetches a draft release for testing, then signs it offline and publishes it
 keys/                   the release keys' public halves (one in use, one cold), built into every root
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)

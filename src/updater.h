@@ -11,12 +11,14 @@
 
 class Updater {
 public:
+    static constexpr const char* DEFAULT_REPO = "apnar/sendspin-link";   // (update_repo empty: this)
     // Where updates come from and how they are checked: the settings page's update_repo, update_key (written to a
     // file for link-update) and update_verify
     struct Source {
-        std::string repo = "apnar/sendspin-link";
+        std::string repo = DEFAULT_REPO;
         std::string key_file;   // empty: the root's built-in release keys
         bool verify = true;
+        std::string error;      // set: no update can be checked or installed (the key file is not as the setting says)
     };
     Updater(bool enabled, std::string version) : enabled_(enabled), version_(std::move(version)) {}
     bool enabled() const { return enabled_; }

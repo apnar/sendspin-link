@@ -49,12 +49,12 @@ void App::start_web() {
         return sl::fs::exists(log) ? sl::fs::read_tail(log, 65536) : "(no log at " + log + ")\n";
     };
     wh.save_settings = [this](const std::map<std::string, std::string>& form) {
-        auto save = [this, form] {
+        auto save = [this, form](bool pressed) {
             bool restart = false;
             std::string err;
             {
                 std::lock_guard<std::mutex> l(cfg_mu_);
-                err = change_settings(form, &restart);
+                err = change_settings(form, &restart, pressed);
             }
             if (!err.empty()) return sl::json_fail(err);
             if (api_) api_->publish_all();     // Home Assistant follows the page (outside cfg_mu_: its states take it)
@@ -70,18 +70,15 @@ void App::start_web() {
         bool first = false, source = false;
         {
             std::lock_guard<std::mutex> l(cfg_mu_);
-            Settings t = cfg_;
             std::string err;
-            auto changed = settings_apply(t, form, &err);
+            source = !guarded_changes(form, &err).empty() && cfg_.web_password.empty();
             if (!err.empty()) return sl::json_fail(err);
             if (pw != form.end() && !pw->second.empty()) first = cfg_.web_password.empty();
-            if (cfg_.web_password.empty())
-                for (const auto& k : changed)
-                    if (k == "update_verify" || k == "update_repo" || k == "update_key") source = true;
         }
-        if (first && gates_) return with_press("give the settings page a password", save);
-        if (source && gates_) return with_press("change where updates come from, or how they are checked", save);
-        return save();
+        auto pressed = [save] { return save(true); };
+        if (first && gates_) return with_press("give the settings page a password", pressed);
+        if (source && gates_) return with_press("change where updates come from, or how they are checked", pressed);
+        return save(false);
     };
     // Forgetting the key lets any Home Assistant adopt the Link: with a page password, the password vouches for it;
     // without one, a press of the action button does (with_press)
@@ -308,19 +305,31 @@ std::string App::status_json() {
     return j.str();
 }
 
+void App::write_update_key() {
+    const std::string file = opt_.state + "/config/update-key.pub";
+    if (cfg_.update_key.empty()) {
+        ::unlink(file.c_str());
+        return;
+    }
+    if (!sl::fs::write_atomic(file, "untrusted comment: the settings page's update key\n" + cfg_.update_key + "\n", 0600))
+        LOGW("update", "could not write %s", file.c_str());
+}
+
 Updater::Source App::update_source() {
     Updater::Source src;
-    std::string key;
-    {
-        std::lock_guard<std::mutex> l(cfg_mu_);
-        src.repo = cfg_.update_repo;
-        src.verify = cfg_.update_verify;
-        key = cfg_.update_key;
-    }
-    if (!key.empty()) {
+    std::lock_guard<std::mutex> l(cfg_mu_);
+    if (!cfg_.update_repo.empty()) src.repo = cfg_.update_repo;
+    src.verify = cfg_.update_verify;
+    if (!cfg_.update_key.empty()) {
+        // the file written when the setting was saved: as it says, or no update at all (never the project's keys in
+        // place of the owner's)
         const std::string file = opt_.state + "/config/update-key.pub";
-        if (sl::fs::write_atomic(file, "untrusted comment: the settings page's update key\n" + key + "\n", 0600))
-            src.key_file = file;
+        std::string have;
+        if (!sl::fs::read_all(file, &have, 4096) || have.find("\n" + cfg_.update_key + "\n") == std::string::npos)
+            write_update_key();
+        if (!sl::fs::read_all(file, &have, 4096) || have.find("\n" + cfg_.update_key + "\n") == std::string::npos)
+            src.error = "the update key could not be written to " + file;
+        src.key_file = file;
     }
     return src;
 }
@@ -439,6 +448,17 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
         had_password = !cfg_.web_password.empty();
     }
     const bool pw_dropped = !had_password && set.erase("web_password") > 0;
+    // nor where updates come from or how they are checked (the guarded settings): on a page without a password they
+    // change on the Updates card, with the button; the rest of the backup is restored
+    std::string update_skipped;
+    if (!had_password && gates_) {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        std::string e;
+        for (const auto& k : guarded_changes(set, &e)) {
+            update_skipped += (update_skipped.empty() ? "" : ", ") + k;
+            set.erase(k);
+        }
+    }
     // from another Link (or an older backup that names none): this one keeps its own name, host name and address,
     // so a second Link set up from the first's backup is not its twin on the network
     const bool same_unit = !unit.empty() && unit == node_;
@@ -463,6 +483,7 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
     sl::Json j;
     j.add("ok", true).add("restart", restart);
     if (!skipped.empty()) j.add("skipped", skipped);
+    if (!update_skipped.empty()) j.add("update_skipped", update_skipped);
     auto want = form.find("network");
     if (want != form.end() && want->second == "on" && !net.empty() && net_.enabled()) {
         std::string note;

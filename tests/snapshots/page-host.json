@@ -96,7 +96,7 @@
    "improv": "on",
    "setup_ap": "on",
    "update_verify": "on",
-   "update_repo": "apnar/sendspin-link",
+   "update_repo": "",
    "update_key": "",
    "password_set": false
   },

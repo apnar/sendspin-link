@@ -60,7 +60,7 @@ struct Settings {
     // updates from GitHub (link-update): signatures checked (on: only a release signed by the release key
     // installs), the repository, and a key of your own in place of the project's (your own signed releases)
     bool update_verify = true;
-    std::string update_repo = "apnar/sendspin-link";
+    std::string update_repo;               // empty: the project's (Updater::DEFAULT_REPO)
     std::string update_key;
 
     // Fields that need the daemon restarted to take effect (settings_schema)
@@ -93,6 +93,9 @@ struct SettingDef {
     const char* range = nullptr;      // INT: the error's words for the range ("1 to 600 seconds")
     std::vector<Choice> choices;      // CHOICE
     bool restart = false;
+    // decides what Install may put on the Link (where updates come from, how they are checked): changed only where a
+    // page password or a press of the action button vouched for it (App::change_settings)
+    bool guarded = false;
     struct Ha {                       // Home Assistant's entity: none when key is 0
         uint32_t key = 0;
         const char* object_id = "";

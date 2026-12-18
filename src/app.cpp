@@ -65,6 +65,7 @@ void App::load_settings() {
     settings_apply(cfg_, d, &err);
     if (!err.empty()) LOGW("options", "%s", one_line(err).c_str());
     settings_load(cfg_, settings_path_);
+    write_update_key();
     opt_.name = cfg_.name;
     if (!cfg_.line_in) opt_.capdev = -1;
     if (net_.enabled()) opt_.mdns_host = net_.load().hostname;
@@ -521,8 +522,9 @@ void App::controls() {
             LOGI("button", "taken for the phone's setup");
             continue;
         }
-        // an action asked for on the page, with no password to vouch for it: this press confirms it
-        if (take_press()) continue;
+        // an action asked for on the page, with no password to vouch for it: this press confirms it (not while music
+        // plays here: then the press is the owner's play/pause, and a second one, with the music paused, confirms)
+        if (!player_listener_.playing() && take_press()) continue;
         // a server asks to pair by a code: this press opens the pairing window that admits it (not while music
         // plays here: then the press is the owner's play/pause, not a yes to whoever asks)
         if (client_events_.window_wanted() && !player_listener_.playing()) {
@@ -875,17 +877,30 @@ void App::source_signal() {
     }
 }
 
-std::string App::change_settings(const std::map<std::string, std::string>& form, bool* restart_out) {
+std::vector<std::string> App::guarded_changes(const std::map<std::string, std::string>& form, std::string* err) {
+    Settings t = cfg_;
+    std::vector<std::string> g;
+    for (const auto& k : settings_apply(t, form, err))
+        if (const SettingDef* d = setting_def(k); d && d->guarded) g.push_back(k);
+    return g;
+}
+
+std::string App::change_settings(const std::map<std::string, std::string>& form, bool* restart_out, bool vouched) {
     Settings t = cfg_;
     std::string err;
     auto changed = settings_apply(t, form, &err);
     if (!err.empty()) return err;
+    if (!vouched && gates_ && cfg_.web_password.empty())
+        for (const auto& k : changed)
+            if (const SettingDef* d = setting_def(k); d && d->guarded)
+                return k + ": changed only with the page's password, or with a press of the Link's action button";
     bool restart = false;
     for (const auto& k : changed) restart |= Settings::needs_restart(k);
     if (!changed.empty()) {
         if (!settings_save(t, settings_path_)) return "could not write settings.conf";
         cfg_ = t;
         cfg_changed_.store(true);
+        if (std::find(changed.begin(), changed.end(), "update_key") != changed.end()) write_update_key();
         std::string list;
         for (const auto& k : changed) list += " " + k;
         LOGI("settings", "changed%s", list.c_str());

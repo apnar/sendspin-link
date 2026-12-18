@@ -76,8 +76,10 @@ MAX_SUMS=65536 MAX_SIG=4096 MAX_BUNDLE=134217728
 CRASHES=3        # player starts that may end in a crash on trial (lk's tries are link-slot's)
 while :; do
     case "${1:-}" in
-        --repo) REPO=${2:-}; shift 2 2> /dev/null || shift ;;
-        --key) KEY=${2:-}; shift 2 2> /dev/null || shift ;;
+        --repo | --key)
+            [ $# -ge 2 ] || { echo "error=$1 needs a value"; exit 1; }
+            if [ "$1" = --repo ]; then REPO=$2; else KEY=$2; fi
+            shift 2 ;;
         --no-verify) VERIFY=0; shift ;;
         --allow-older) OLDER=1; shift ;;
         *) break ;;
@@ -88,7 +90,12 @@ log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
 fail() { echo "error=$*"; log "failed: $*"; exit 1; }
 last() { echo "$(date '+%Y-%m-%d %H:%M') $*" > "$U/last"; }
 sum() { sha256sum "$1" 2> /dev/null | cut -d ' ' -f 1; }
-case "$REPO" in */*/* | /* | */ | *[!A-Za-z0-9._/-]*) fail "an odd repository ($REPO)" ;; */*) ;; *) fail "an odd repository ($REPO)" ;; esac
+# owner/name: letters, digits, . _ - in each, neither "." nor "..", one slash (as the player's settings check)
+case "$REPO" in
+    */*/* | /* | */ | *[!A-Za-z0-9._/-]* | .*/* | */. | */.. | *..*) fail "an odd repository ($REPO)" ;;
+    */*) ;;
+    *) fail "an odd repository ($REPO)" ;;
+esac
 # vX.Y.Z as three numbers (a "-rcN" or "-N-gHASH" tail ignored); nothing for anything else
 ver3() { printf '%s\n' "$1" | sed -n 's/^v\([0-9]\{1,5\}\)\.\([0-9]\{1,5\}\)\.\([0-9]\{1,5\}\)\(-.*\)\{0,1\}$/\1 \2 \3/p'; }
 # older A B: release A sorts before B (false when either is not vX.Y.Z: a build by hand has no order)
@@ -441,7 +448,8 @@ cmd_fetch() {
     rm -f "$f.sums" "$f.sig"
     case "$want" in *[!0-9a-f]* | '') fail "no checksum for $ASSET in the release" ;; esac
     [ ${#want} = 64 ] || fail "no checksum for $ASSET in the release"
-    if [ "$VERIFY" = 1 ]; then log "$tag: its signed checksums check out"; else log "$tag: not signed, checked by its checksums alone (signature checking off)"; fi
+    if [ "$VERIFY" = 1 ]; then log "$tag from $REPO: its signed checksums check out (${KEY:-the release keys})"
+    else log "$tag from $REPO: not signed, checked by its checksums alone (signature checking off)"; fi
     get "$1" "$f" $MAX_BUNDLE; rc=$?
     [ $rc = 0 ] || { [ $rc = 2 ] && fail "the download is larger than a bundle can be"; fail "the download failed"; }
     got=$(sha256sum "$f" | cut -d ' ' -f 1)

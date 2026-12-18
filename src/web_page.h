@@ -485,21 +485,21 @@ body.ap #layout, body.ap .banner { display:none !important; }
   <p class="note after">Checking asks GitHub for the latest release, only when you press it. A file: a release's
   <code>sendspin-link-system.tar</code> (the whole system), or a player binary you built (it goes in with the rest
   of this version); a file needs no signature.</p>
-  <p class="note warn hidden" id="upd-noverify">Signature checking is off: Install takes any release from the
-  repository below, checked by its checksums alone.</p>
+  <p class="note warn hidden" id="upd-source"></p>
   <form data-api="/api/settings" id="upd-form">
     <div class="row"><label for="update_verify">Release signatures</label>
-      <div><select id="update_verify" name="update_verify"><option value="on">Checked: only a release signed with the release key installs</option>
+      <div><select id="update_verify" name="update_verify"><option value="on">Checked: only a signed release installs</option>
         <option value="off">Not checked: any release, by its checksums alone</option></select>
-      <div class="help">The project signs each release offline, so the GitHub account alone cannot put code on the
-      Link. Without a page password, a change here waits for a press of the Link's action button.</div></div></div>
-    <details><summary>Advanced</summary>
+      <div class="help">Checked: a release must be signed with the signing key (the project's, which signs each release
+      offline, unless you set your own below). Without a page password, a change of anything here waits for a press
+      of the Link's action button.</div></div></div>
+    <details id="upd-adv"><summary>Advanced</summary>
       <div class="row"><label for="update_repo">Releases from</label>
-        <div><input type="text" id="update_repo" name="update_repo" maxlength="100" placeholder="apnar/sendspin-link" spellcheck="false">
+        <div><input type="text" id="update_repo" name="update_repo" maxlength="100" placeholder="apnar/sendspin-link (the project's)" spellcheck="false">
         <div class="help">The GitHub repository (owner/name) whose latest release Check for an update offers: a
-        fork's, for your own builds.</div></div></div>
+        fork's, for your own builds. Empty: the project's.</div></div></div>
       <div class="row"><label for="update_key">Signing key</label>
-        <div><input type="text" id="update_key" name="update_key" maxlength="120" placeholder="RW… (empty: the project's keys)" spellcheck="false">
+        <div><input type="text" id="update_key" name="update_key" maxlength="56" placeholder="RW… (empty: the project's keys)" spellcheck="false">
         <div class="help">A minisign public key (the line of its <code>.pub</code> file that starts with RW) in place
         of the project's release keys, for releases you sign yourself. Empty: the project's.</div></div></div>
     </details>
@@ -591,7 +591,7 @@ async function viaButton(r, m) {
     return { ok: false, errors: "No answer in time: reload the page." };
   }
   if (!r.press) return r;
-  msg(m, `This page has no password: press the Link's action button (it blinks purple) within ${r.within} s to ${r.what}.`, "warn");
+  msg(m, `This page has no password: press the Link's action button (it blinks purple) within ${r.within} s to ${r.what} (while music plays, the first press pauses it, the second confirms).`, "warn");
   const end = Date.now() + (r.within + 5) * 1000;
   let pressed = false, lost = 0;
   for (;;) {
@@ -726,7 +726,17 @@ async function loadSettings() {
   show($("#nopw-banner"), !d.settings.password_set && !localStorage.getItem("nopw-hidden"));
   show($("#update-sec"), caps.update);
   show($("#ssh-sec"), caps.ssh);
-  show($("#upd-noverify"), caps.update && d.settings.update_verify === "off");
+  // where releases come from and how they are checked, always in sight when not the project's defaults
+  {
+    const st = d.settings, parts = [];
+    if (st.update_repo) parts.push("Releases come from " + st.update_repo + ", not the project.");
+    if (st.update_verify === "off") parts.push("Signatures are not checked: Install takes any release there, by its checksums alone.");
+    else if (st.update_key) parts.push("Signatures are checked with your own key (…" + st.update_key.slice(-8) + "), not the project's.");
+    const box = $("#upd-source");
+    box.textContent = parts.join(" ");
+    show(box, caps.update && parts.length > 0);
+    if (st.update_repo || st.update_key) $("#upd-adv").open = true;
+  }
   if (d.ssh_keys) {
     let h = "";
     for (const k of d.ssh_keys)
@@ -884,13 +894,15 @@ $$("form[data-api]").forEach(f => f.addEventListener("submit", async ev => {
   msg(m, "Saving…");
   try {
     let r = await post(f.dataset.api, data);
-    if (r.press) r = await viaButton(r, m);   // (the first page password waits for the Link's button)
+    if (r.press) r = await viaButton(r, m);   // (a first page password, or the update source, waits for the button)
     if (!r.ok) { $$("details", f).forEach(x => { x.open = true; }); msg(m, r.errors || "Not saved", "err"); return; }
     setDirty(f, false);
     if (f.id === "net-form") { netApplied(m, r); return; }
     if (r.restart) { msg(m, "Saved. The player restarts…", "warn"); waitBack(m); }
     else msg(m, "Saved.", "ok");
     if (f.id === "pw-form") loadSettings();
+    // (the update source changed: its line on the card, and an Install offered for the old source goes)
+    if (f.id === "upd-form") { $("#upd-install").classList.add("hidden"); msg($("#upd-msg"), ""); loadSettings(); }
   } catch (e) { msg(m, "Not saved: " + e.message, "err"); }
 }));
 
@@ -1090,7 +1102,8 @@ $("#restore-btn").addEventListener("click", async () => {
     if (!r.ok) { msg(m, r.errors || "Not restored", "err"); return; }
     let t = "Restored." + (r.skipped ? " Left out (not in this version): " + r.skipped + "." : "") + (r.note ? " " + r.note : "") +
       (r.kept ? " The backup is from another Link, so this one kept its own " + r.kept + "." : "") +
-      (r.password_skipped ? " The backup's page password was not taken: give the page a password under Password (the Link's button confirms it)." : "");
+      (r.password_skipped ? " The backup's page password was not taken: give the page a password under Password (the Link's button confirms it)." : "") +
+      (r.update_skipped ? " Not taken without a page password: " + r.update_skipped + " (where updates come from and how they are checked): set them under Updates, where the Link's button confirms them." : "");
     if (r.network && !r.network.ok) t += " The network settings were not applied: " + (r.network.errors || "?");
     msg(m, t, r.network && !r.network.ok ? "warn" : "ok");
     $$("form[data-dirty]").forEach(x => setDirty(x, false));   // (the backup's values replace any unsaved ones)
@@ -1100,7 +1113,7 @@ $("#restore-btn").addEventListener("click", async () => {
 });
 
 // Updates
-let updLatest = "";
+let updLatest = "", updRepo = "";
 $("#upd-check").addEventListener("click", async () => {
   const m = $("#upd-msg"), b = $("#upd-install");
   msg(m, "Asking GitHub…");
@@ -1108,13 +1121,14 @@ $("#upd-check").addEventListener("click", async () => {
   try {
     const r = await post("/api/update/check", {});
     if (!r.ok) { msg(m, r.errors || "Could not check", "err"); return; }
-    updLatest = r.latest;
+    updLatest = r.latest; updRepo = r.repo || "";
+    const from = r.repo && r.repo !== "apnar/sendspin-link" ? " from " + r.repo : "";
     if (r.compare === "same") msg(m, "Up to date: " + r.latest + " is the latest release.", "ok");
     else if (r.compare === "ahead") msg(m, "This build is newer than the latest release (" + r.latest + ").", "ok");
     else if (r.compare === "older") msg(m, "The latest release, " + r.latest + ", is older than this version: nothing to install.", "ok");
     else if (r.verify && !r.signed) msg(m, r.latest + " is out but not signed yet: it can be installed once it is.", "warn");
     else {
-      msg(m, "The latest release is " + r.latest + (r.signed ? "." : " (not signed: signature checking is off)."), "warn");
+      msg(m, "The latest release" + from + " is " + r.latest + (r.verify ? " (signed)." : " (signature checking off: not checked)."), "warn");
       b.textContent = "Install " + r.latest; b.classList.remove("hidden");
     }
   } catch (e) { msg(m, e.message, "err"); }
@@ -1132,7 +1146,7 @@ async function updAction(url, what, body, data) {
   } catch (e) { msg(m, e.message, "err"); }
 }
 $("#upd-install").addEventListener("click", () => {
-  if (confirm("Install " + updLatest + "?\n\nIt goes into the other slot and the Link reboots into it (the music stops for about 20 s).")) updAction("/api/update/install", "Downloading " + updLatest, null, { tag: updLatest });
+  if (confirm("Install " + updLatest + (updRepo ? " from " + updRepo : "") + "?\n\nIt goes into the other slot and the Link reboots into it (the music stops for about 20 s).")) updAction("/api/update/install", "Downloading " + updLatest, null, { tag: updLatest });
 });
 $("#upd-back").addEventListener("click", () => {
   if (confirm($("#upd-back").textContent + "?\n\nThe Link reboots into the other slot.")) updAction("/api/update/rollback", "Going back");
