@@ -17,6 +17,8 @@
 //   POST /api/update/check | /api/update/install | /api/update/rollback   (updater.h)
 //   POST /api/update/upload     the body is a system bundle or a player binary (application/octet-stream, up to 64 MB): installed into the other slot
 //   POST /api/factory-reset     confirm=erase: everything back to the defaults at the next start (sendspin-link-run)
+//   POST /api/ssh-keys          action=add key=<a public key line> | action=remove index=<n>: the keys that may log in
+//                               as root (ssh_keys.h); like an update, it waits for the password or the button
 //
 // Every POST needs the header "X-Sendspin-Link: 1": a page elsewhere cannot send that to this one without a CORS
 // preflight, which this server never grants, so another site open in a browser on the LAN cannot change
@@ -63,6 +65,7 @@ public:
         std::function<std::string(bool secrets)> backup;   // the backup file's text
         std::function<std::string()> diagnostics;          // a text file for a bug report (no secrets)
         std::function<std::string(const std::map<std::string, std::string>&)> factory_reset;   // confirm=erase
+        std::function<std::string(const std::map<std::string, std::string>&)> ssh_keys;        // add, remove
         std::function<std::string(const std::map<std::string, std::string>&)> restore;
         std::function<std::string()> update_check, update_install, update_rollback;
         std::function<std::string(const std::string& file)> update_stage;   // after an upload into update_upload_path

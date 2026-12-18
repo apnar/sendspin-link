@@ -28,7 +28,27 @@ link-net up
 link-net watch >> /run/link-net.log 2>&1 &
 link-alive < /dev/null > /dev/null 2>&1 &       # restarts sendspin-link if its main loop stops (heartbeat)
 syslogd -O /run/messages -s 256 -b 1 && klogd   # to a file in /run, kept small (256 kB and one rotation)
-dropbear -R -s -p 22                             # keys only (/root/.ssh/authorized_keys), host keys made once in /etc/dropbear
+# SSH: keys only.  The unit's own keys live on userdata beside its settings (/data/sendspin-linux/ssh: the host keys
+# and authorized_keys, which the settings page edits), so both slots' roots share them and an update or a factory
+# reset leaves them.  The first boot that has none there takes the root's (a root from before, or one built with
+# SSH_KEY), and makes a host key when there is none at all
+K=/data/sendspin-linux/ssh
+if [ ! -d $K ]; then
+    mkdir -p $K.new && chmod 700 $K.new
+    cp -p /etc/dropbear/dropbear_*_host_key $K.new/ 2>/dev/null
+    [ -f /root/.ssh/authorized_keys ] && [ ! -L /root/.ssh/authorized_keys ] && cp -p /root/.ssh/authorized_keys $K.new/
+    sync; mv $K.new $K && echo "ssh: the keys now on userdata ($K)"
+fi
+[ -d $K ] && rm -f /etc/dropbear/dropbear_*_host_key   # (the root's copies, once on userdata: none in a root)
+[ -f $K/authorized_keys ] || { [ -f /root/.ssh/authorized_keys ] && [ ! -L /root/.ssh/authorized_keys ] &&
+                               cp -p /root/.ssh/authorized_keys $K/; }
+ls $K/dropbear_*_host_key > /dev/null 2>&1 || dropbearkey -t ed25519 -f $K/dropbear_ed25519_host_key > /dev/null 2>&1
+touch $K/authorized_keys && chmod 600 $K/authorized_keys $K/dropbear_*_host_key
+mkdir -p /root/.ssh && chmod 700 /root/.ssh
+[ -L /root/.ssh/authorized_keys ] || { rm -f /root/.ssh/authorized_keys; ln -s $K/authorized_keys /root/.ssh/authorized_keys; }
+set --
+for k in "$K"/dropbear_*_host_key; do [ -s "$k" ] && set -- "$@" -r "$k"; done
+dropbear -s -p 22 "$@"
 
 # After 30 s: healthy (an address, Ethernet's or Wi-Fi's, and the daemon up) or not, and the boot's state into
 # /data/sendspin-linux/boot-diag.txt (beside the initramfs's init.log), which TWRP can read whatever became of the

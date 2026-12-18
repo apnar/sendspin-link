@@ -15,8 +15,8 @@
 #     into the other boot partition, the root into the other root folder;
 #   - a player binary (sendspin-link-armv7, or one built by hand): the other slot becomes a copy of the running one
 #     (the image too) with that binary in it.
-# The unit's own files in the root go along: the SSH host keys (/etc/dropbear) and /root/.ssh/authorized_keys.
-# Settings, the player's state and the network settings are on userdata, outside both roots, and shared.
+# Nothing of the unit's own is in a root: the settings, the player's state, the network settings and the SSH keys
+# (/data/sendspin-linux/ssh, which link-boot points the root at) are on userdata, outside both roots, and shared.
 #
 #   link-update boot                sendspin-link-run, at each start of the player
 #   link-update confirm VERSION     the player, a minute after its start with its parts up (a no-op when the slot
@@ -115,13 +115,18 @@ put_image() {
     [ "$(head -c "$n" "$1" | sha256sum)" = "$(head -c "$n" "$d" | sha256sum)" ] || fail "boot_$OTH did not read back right"
     ours "$d" || fail "boot_$OTH does not hold the image after writing"
 }
-# The unit's own files from the running root into NEW
-carry() {
+# The SSH keys must be on userdata before a root without them goes in (a release's has none): link-boot moves them
+# there at the first boot of a root that knows to, so this only acts on a root from before that, unchanged since
+keys_on_userdata() {
+    [ -d "$LX/ssh" ] && return 0
     src=$(rootdir "$CUR")
-    if [ -d "$src/etc/dropbear" ]; then mkdir -p "$1/etc/dropbear" && cp -a "$src/etc/dropbear/." "$1/etc/dropbear/"; fi
-    if [ -f "$src/root/.ssh/authorized_keys" ]; then
-        mkdir -p "$1/root/.ssh" && chmod 700 "$1/root/.ssh" && cp -a "$src/root/.ssh/authorized_keys" "$1/root/.ssh/"
-    fi
+    { mkdir -p "$LX/ssh.new" && chmod 700 "$LX/ssh.new"; } || fail "could not make $LX/ssh"
+    cp -p "$src"/etc/dropbear/dropbear_*_host_key "$LX/ssh.new/" 2> /dev/null
+    [ -f "$src/root/.ssh/authorized_keys" ] && [ ! -L "$src/root/.ssh/authorized_keys" ] &&
+        cp -p "$src/root/.ssh/authorized_keys" "$LX/ssh.new/"
+    sync
+    mv "$LX/ssh.new" "$LX/ssh" || fail "could not put the SSH keys on userdata"
+    log "the SSH keys moved to userdata ($LX/ssh)"
 }
 # NEW becomes the other slot's root, the other slot the one to boot on trial
 finish() {
@@ -154,7 +159,7 @@ stage_bundle() {
     rm -rf "$N" && mkdir -p "$N"
     tar -xzf "$B/rootfs.tar.gz" -C "$N" 2> /dev/null || { rm -rf "$B" "$N"; fail "the bundle's root could not be unpacked"; }
     check_bin "$N/usr/local/bin/sendspin-link" "$(root_level "$N")"
-    carry "$N"
+    keys_on_userdata
     put_image "$B/boot.img"
     rm -rf "$B"
     finish "$N" "$V"
@@ -162,6 +167,7 @@ stage_bundle() {
 
 stage_player() {
     check_bin "$1" "$(root_level "$(rootdir "$CUR")")"
+    keys_on_userdata
     N=$LX/root-$OTH.new
     rm -rf "$N" && mkdir -p "$N"
     cp -a "$(rootdir "$CUR")/." "$N/" || { rm -rf "$N"; fail "the running root could not be copied"; }

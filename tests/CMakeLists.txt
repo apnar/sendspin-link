@@ -23,6 +23,8 @@ sl_test(settings_page_test settings_page_test.cpp ${CMAKE_SOURCE_DIR}/src/settin
 sl_test(led_frames_test led_frames_test.cpp ${CMAKE_SOURCE_DIR}/src/led_frames.cpp)
 sl_test(wpa_psk_test wpa_psk_test.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
 sl_test(text_test text_test.cpp)
+# The settings page's SSH keys: what goes into authorized_keys
+sl_test(ssh_keys_test ssh_keys_test.cpp ${CMAKE_SOURCE_DIR}/src/ssh_keys.cpp)
 # The log's deferred lines (the audio threads')
 sl_test(log_test log_test.cpp)
 # The time zone file for Home Assistant's zone, read back by the C library

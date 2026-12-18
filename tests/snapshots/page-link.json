@@ -78,6 +78,7 @@
    "hw": "bool",
    "kernel": "string",
    "network": "bool",
+   "ssh": "bool",
    "update": "bool",
    "version": "string"
   },

@@ -12,6 +12,7 @@ Runs build-host/sendspin-link with its own state folder and ports, then checks, 
   - a body over 16 kB is refused (413), an unknown route is 404, GET-only routes refuse other methods
   - the setup access point, judged by the client's address (127.0.0.3 stands for its network, whichever of the
     server's addresses it dials): only the setup routes, also with a page password (403, never a password prompt)
+  - SSH keys: a bad key refused at once; with the page password one added, listed and removed as jobs
   - the press gate as on the Link (SL_TEST_GATES=1; <state>/test-press is the button): the first page password
     waits for a press, and is not set without one; a backup's password is not restored onto a page without one
 Uses only the standard library.
@@ -153,6 +154,11 @@ def main(state):
     s, t, _ = req("POST", "/api/update/rollback", "", X)
     check(s == 200 and "cancelled" in json.loads(t).get("errors", ""), "a second request while one waits: both cancelled")
 
+    # SSH keys: a bad key is refused at once, without asking for the button
+    s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-dss AAAA x"), X)
+    r = json.loads(t)
+    check(s == 200 and not r.get("ok") and not r.get("press"), "ssh key: a bad key refused at once, no press")
+
     # the first password waits for the button (gates as on the Link); nothing is set without the press
     s, t, _ = req("POST", "/api/settings", "web_password=s3cret-pw", X)
     r = json.loads(t)
@@ -189,6 +195,24 @@ def main(state):
     check(s == 200 and r.get("job") and not r.get("press"), "rollback with the password: a job, no press")
     st = lambda: json.loads(req("GET", "/api/status", headers=auth("s3cret-pw"))[1])
     check(wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5), "the job's answer in the status")
+    # SSH keys, with the password: adding and removing one are jobs like any hand-over (without one they wait for the
+    # button, as the rollback above)
+    blob = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
+    A = {**X, **auth("s3cret-pw")}
+    keys = os.path.join(state, "authorized_keys")
+    s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s owner@pc\n" % blob), A)
+    r = json.loads(t)
+    check(s == 200 and r.get("job") and wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5),
+          "ssh key: added (a job)")
+    check(os.path.exists(keys) and open(keys).read() == "ssh-ed25519 %s owner@pc\n" % blob, "ssh key: in the file, one line")
+    ks = json.loads(req("GET", "/api/settings", headers=auth("s3cret-pw"))[1]).get("ssh_keys", [])
+    check(len(ks) == 1 and ks[0]["comment"] == "owner@pc" and ks[0]["type"] == "ssh-ed25519", "ssh key: listed")
+    s, t, _ = req("POST", "/api/ssh-keys", "action=add&key=" + urllib.parse.quote("ssh-ed25519 %s again" % blob), A)
+    check(s == 200 and "in already" in json.loads(t).get("errors", ""), "ssh key: the same key again refused")
+    s, t, _ = req("POST", "/api/ssh-keys", "action=remove&index=0", A)
+    r = json.loads(t)
+    check(s == 200 and r.get("job") and wait(lambda: (st().get("press_done") or {}).get("id") == r.get("job"), 5)
+          and open(keys).read() == "", "ssh key: removed (a job)")
     for _ in range(3):
         req("GET", "/api/status")   # browsers asking: not counted
     for _ in range(6):   # a tab still on an old password: the same wrong one again and again counts once

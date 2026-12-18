@@ -1,4 +1,5 @@
 // sendspin-link: the settings page's handlers (web_ui.h; docs/settings.md, API)
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -10,6 +11,7 @@
 
 #include "app.h"
 #include "backup.h"
+#include "ssh_keys.h"
 #include "system_info.h"
 #include "util/clock.h"
 #include "util/fs.h"
@@ -125,6 +127,33 @@ void App::start_web() {
             });
         };
     wh.restore = [this](const std::map<std::string, std::string>& form) { return restore_backup(form); };
+    // The SSH keys that may log in as root: a change is a hand-over (root on the Link), so it waits for the password
+    // or the button, like an update
+    wh.ssh_keys = [this](const std::map<std::string, std::string>& form) {
+        auto get = [&form](const char* k) { auto it = form.find(k); return it == form.end() ? std::string() : it->second; };
+        const std::string action = get("action");
+        if (action != "add" && action != "remove") return sl::json_fail("action=add or action=remove");
+        const std::string key = get("key");
+        const long index = sl::to_long(get("index"), -1);
+        // checked before the wait, so a bad key is said at once
+        std::string text, out;
+        sl::fs::read_all(ssh_keys_file(), &text, 1 << 16);
+        std::string why = action == "add" ? sl::ssh::add(text, key, &out)
+                                          : (index < 0 ? std::string("index=<n> is needed") : sl::ssh::remove(text, static_cast<size_t>(index), &out));
+        if (!why.empty()) return sl::json_fail(why);
+        return with_press(action == "add" ? "add an SSH key" : "remove an SSH key", [this, action, key, index] {
+            // again under the press: the file may have changed while the button was awaited
+            std::string now, next;
+            sl::fs::read_all(ssh_keys_file(), &now, 1 << 16);
+            std::string why2 = action == "add" ? sl::ssh::add(now, key, &next) : sl::ssh::remove(now, static_cast<size_t>(index), &next);
+            if (!why2.empty()) return sl::json_fail(why2);
+            const std::string file = ssh_keys_file();
+            ::mkdir(file.substr(0, file.rfind('/')).c_str(), 0700);
+            if (!sl::fs::write_atomic(file, next, 0600)) return sl::json_fail("could not write the keys");
+            LOGI("ssh", "an SSH key %s from the settings page", action == "add" ? "added" : "removed");
+            return sl::json_ok(true);
+        });
+    };
     // Updates of the player itself, where link-update is installed (the Link's root)
     updater_ = std::make_unique<Updater>(ON_LINK && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
     // a player put in place by hand onto an older root: said in the log (the page's Updates show it too)
@@ -262,9 +291,14 @@ std::string App::settings_json() {
     uname(&un);
     j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled())
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
-                      .add("factory_reset", ON_LINK && net_.enabled())
+                      .add("factory_reset", ON_LINK && net_.enabled()).add("ssh", true)
                       .add("version", SENDSPIN_LINK_VERSION).str());
     if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
+    {
+        std::string keys;
+        sl::fs::read_all(ssh_keys_file(), &keys, 1 << 16);
+        j.raw("ssh_keys", sl::ssh::list_json(keys));
+    }
     // the pairing token (it lets a server pair without Home Assistant): only while the page has a password, whoever
     // reads this gave it
     {

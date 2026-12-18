@@ -385,6 +385,7 @@ bool WebUi::serve(int fd, const std::string& peer, bool on_ap, bool allow_slow) 
     else if (path == "/api/setup/join" && h_.setup_join) respond(fd, 200, "application/json", h_.setup_join(form));
     else if (path == "/api/restore" && h_.restore) respond(fd, 200, "application/json", h_.restore(form));
     else if (path == "/api/factory-reset" && h_.factory_reset) respond(fd, 200, "application/json", h_.factory_reset(form));
+    else if (path == "/api/ssh-keys" && h_.ssh_keys) respond(fd, 200, "application/json", h_.ssh_keys(form));
     else if (path == "/api/update/check" && h_.update_check) return slow(fd, h_.update_check, allow_slow);
     else if (path == "/api/update/install" && h_.update_install) respond(fd, 200, "application/json", h_.update_install());
     else if (path == "/api/update/rollback" && h_.update_rollback) respond(fd, 200, "application/json", h_.update_rollback());

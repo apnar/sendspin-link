@@ -2,21 +2,24 @@
 # Builds the Linux rootfs for the Echo Link: Alpine's armv7 minirootfs (sha256-checked), its packages through Alpine's
 # own static apk (signature-checked against the minirootfs's keys), our overlay (overlay/), the static sendspin-link
 # (build-link/, cmake/toolchain-link.cmake).  Output: linux/out/rootfs.tar (owners kept: build as root).
-# Installed on the Link into /data/sendspin-linux/root; the boot image's initramfs (kernel/) switches to it.
+# Installed on the Link into /data/sendspin-linux/root-a (a slot's root); the boot image's initramfs (kernel/) switches
+# to it.
 #
-#   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh
+#   linux/build-rootfs.sh                                  (a root with no SSH key: a release's, or add one on the page)
+#   SSH_KEY=~/.ssh/id_ed25519.pub linux/build-rootfs.sh    (a first install that SSH lets in at once)
 #
 # Package versions: every build writes what it installed to linux/out/packages.txt and /etc/sendspin-link/packages in
 # the root, and compares it with linux/packages.lock (the versions last released): a difference is printed (Alpine
 # keeps only the latest version of each package in a stable branch, so a build cannot always get the locked one).
 # LOCK=update writes the lock from this build; LOCK=strict fails on a difference.
 #
-# SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password).  Required: without it the
-# only way in is the USB gadget's console (ttyGS0) on the computer at the Link's USB port.  SSH_KEY=none builds a
-# root without one, for a release's system bundle: an update carries the Link's own keys over (link-update).
+# SSH_KEY: the public key(s) dropbear lets in as root (keys only; there is no password), for a first install.  The
+# Link's own SSH keys live on userdata (/data/sendspin-linux/ssh), not in a root: at its first boot link-boot moves
+# this one there, and after that keys are added and removed on the settings page (System: SSH keys).  Without it (or
+# SSH_KEY=none, a release's root) SSH lets nobody in until a key is added on the page.
 set -e
-if [ "$SSH_KEY" != none ] && { [ -z "$SSH_KEY" ] || [ ! -f "$SSH_KEY" ]; }; then
-    echo "SSH_KEY=<public key file> is required (or SSH_KEY=none for a release's root)" >&2; exit 2
+if [ -n "$SSH_KEY" ] && [ "$SSH_KEY" != none ] && [ ! -f "$SSH_KEY" ]; then
+    echo "SSH_KEY: no such file ($SSH_KEY)" >&2; exit 2
 fi
 H=$(cd "$(dirname "$0")" && pwd)
 ALPINE=3.25
@@ -66,7 +69,7 @@ fi
 cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 install -d -m 700 "$R"/root/.ssh
-[ "$SSH_KEY" = none ] || install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
+{ [ -z "$SSH_KEY" ] || [ "$SSH_KEY" = none ]; } || install -m 600 "$SSH_KEY" "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .

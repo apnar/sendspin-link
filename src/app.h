@@ -192,6 +192,10 @@ private:
         reboot_at_.store(sl::mono_ms() + after_ms);
     }
     std::string diagnostics();               // app_web.cpp: GET /api/diagnostics
+    // root's authorized_keys: on userdata on the Link (link-boot points the root at it), in the state folder on a PC
+    std::string ssh_keys_file() const {
+        return ON_LINK ? std::string("/data/sendspin-linux/ssh/authorized_keys") : opt_.state + "/authorized_keys";
+    }
 
     // A test tone on the outputs while nothing plays (app.cpp): left, right, then 50 Hz for the sub
     std::string test_tone();

@@ -119,8 +119,10 @@ out=$(run stage "$W/v2.up")
 check "$(printf '%s\n' "$out" | grep -qx 'version=v2.0' && printf '%s\n' "$out" | grep -qx 'reboot=1'; echo $?)" \
     "player: installed, a reboot asked for"
 check "$(is [ "$("$LX/root-b/usr/local/bin/sendspin-link" -V)" = v2.0 ])" "player: in slot b's root"
-check "$(is [ -f "$LX/root-b/etc/dropbear/dropbear_ed25519_host_key" ] && [ -f "$LX/root-b/root/.ssh/authorized_keys" ])" \
-    "player: the unit's SSH files in slot b"
+check "$(is [ "$(cat "$LX/ssh/dropbear_ed25519_host_key")" = "the unit's host key" ] &&
+          [ "$(cat "$LX/ssh/authorized_keys")" = "ssh-ed25519 AAAA the owner" ])" \
+    "player: the unit's SSH keys moved to userdata (a root from before)"
+echo "ssh-ed25519 BBBB added on the page" >> "$LX/ssh/authorized_keys"
 check "$(is [ ! -e "$LX/root-b/tmp/junk" ])" "player: slot a's temporary files left behind"
 check "$(is cmp -s "$P/boot_a" "$P/boot_b")" "player: slot a's image copied to boot_b"
 check "$(is [ "$(field b_prio)" = 15 ] && [ "$(field b_ok)" = 0 ] && [ "$(field a_prio)" = 14 ] && [ "$(field a_ok)" = 1 ])" \
@@ -179,8 +181,10 @@ check "$(is [ "$(field b_prio)" = 14 ] && [ "$(field b_ok)" = 1 ])" "bundle: slo
 mkbundle "$W/v3.tar" "$W/v3" v3.0
 check "$(run stage "$W/v3.tar" | grep -qx 'version=v3.0'; echo $?)" "bundle: installed"
 check "$(is [ "$("$LX/root-b/usr/local/bin/sendspin-link" -V)" = v3.0 ])" "bundle: its root in slot b"
-check "$(is [ -f "$LX/root-b/root/.ssh/authorized_keys" ] && [ -f "$LX/root-b/etc/dropbear/dropbear_ed25519_host_key" ])" \
-    "bundle: the unit's SSH files carried over"
+check "$(is [ ! -e "$LX/root-b/root/.ssh/authorized_keys" ] && [ ! -e "$LX/root-b/etc/dropbear/dropbear_ed25519_host_key" ])" \
+    "bundle: no SSH keys put into the new root"
+check "$(grep -q 'BBBB added on the page' "$LX/ssh/authorized_keys" && grep -q 'AAAA the owner' "$LX/ssh/authorized_keys"; echo $?)" \
+    "bundle: the keys on userdata left as they were"
 check "$(grep -q 'marker=v3.0' "$P/boot_b"; echo $?)" "bundle: its image in boot_b"
 check "$(is [ ! -d "$U/bundle" ] && [ ! -e "$W/v3.tar" ])" "bundle: nothing left behind"
 

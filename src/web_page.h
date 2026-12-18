@@ -47,7 +47,8 @@ p.note.after { margin:8px 0 0; }
 details { border-top:1px solid var(--line); padding-top:6px; margin-top:4px; }
 summary { cursor:pointer; color:var(--accent); padding:4px 0; font-size:14px; }
 details .row:first-of-type { border-top:0; }
-input[type=text], input[type=number], input[type=password], select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; max-width:320px; }
+input[type=text], input[type=number], input[type=password], select, textarea { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:6px 8px; width:100%; max-width:320px; }
+textarea { max-width:100%; font-family:ui-monospace,monospace; font-size:.85em; }
 input.narrow { max-width:100px; }
 input.cc { max-width:70px; text-transform:uppercase; }
 input[type=range] { width:100%; max-width:320px; accent-color:var(--accent); }
@@ -445,6 +446,20 @@ body.ap #layout, body.ap .banner { display:none !important; }
   </form>
 </section>
 
+<section data-tab="system" id="ssh-sec" class="hidden">
+  <h2>SSH keys</h2>
+  <p class="note">The keys that may log in to the Link over SSH, as root (there is no password login). They are the
+  unit's own and kept with its settings: updates and a factory reset leave them. Adding or removing one waits for this
+  page's password, or a press of the Link's button.</p>
+  <div class="grid" id="ssh-list"></div>
+  <span class="msg" id="ssh-list-msg"></span>
+  <div class="row"><label for="ssh-new">Add a key</label>
+    <div><textarea id="ssh-new" rows="3" placeholder="ssh-ed25519 AAAA… you@computer"></textarea>
+    <div class="help">One public key: the line in your <code>~/.ssh/id_ed25519.pub</code> (or <code>id_rsa.pub</code>), as
+    it is. Never the private key.</div></div></div>
+  <div class="actions"><button type="button" id="ssh-add">Add</button><span class="msg" id="ssh-msg"></span></div>
+</section>
+
 <section data-tab="system" id="update-sec" class="hidden">
   <h2>Updates</h2>
   <p class="note">An update goes into the Link's other slot, and the Link reboots into it (the music stops for about
@@ -688,6 +703,15 @@ async function loadSettings() {
   show($("#backup-secrets-l"), d.settings.password_set);
   show($("#nopw-banner"), !d.settings.password_set && !localStorage.getItem("nopw-hidden"));
   show($("#update-sec"), caps.update);
+  show($("#ssh-sec"), caps.ssh);
+  if (d.ssh_keys) {
+    let h = "";
+    for (const k of d.ssh_keys)
+      h += stat(k.type === "other" ? "Written by hand" : k.type, esc(k.comment || "(no comment)") +
+        (k.tail ? sub("…" + esc(k.tail)) : "") +
+        ` <button type="button" class="danger ssh-remove" data-index="${k.index}" data-what="${esc(k.comment || k.type)}">Remove</button>`);
+    setHTML($("#ssh-list"), h || stat("Keys", "none: SSH lets nobody in"));
+  }
   show($("#factory-btn"), caps.factory_reset);
   show($("#pair-token-row"), d.pairing_token);
   $("#pair-token").value = d.pairing_token || "";
@@ -970,6 +994,25 @@ $("#bt-pair").addEventListener("click", async () => {
     msg($("#bt-msg"), r.ok ? (r.seconds ? "Pick the Link in the phone's Bluetooth settings now" : "") : (r.errors || "Not done"), r.ok ? "ok" : "err");
     setTimeout(loadStatus, 300);
   } catch (e) { msg($("#bt-msg"), e.message, "err"); }
+});
+async function sshChange(data, m) {
+  try {
+    const r = await viaButton(await post("/api/ssh-keys", data), m);
+    msg(m, r.ok ? (data.action === "add" ? "Added: it can log in now" : "Removed") : (r.errors || "Not done"), r.ok ? "ok" : "err");
+    if (r.ok && data.action === "add") $("#ssh-new").value = "";
+    loadSettings();
+  } catch (e) { msg(m, e.message, "err"); }
+}
+$("#ssh-add").addEventListener("click", () => {
+  const key = $("#ssh-new").value.trim();
+  if (!key) { msg($("#ssh-msg"), "Paste a public key first.", "err"); return; }
+  if (/PRIVATE KEY/.test(key)) { msg($("#ssh-msg"), "That is a private key: paste the .pub file's line instead, and keep the private key to yourself.", "err"); return; }
+  sshChange({ action: "add", key }, $("#ssh-msg"));
+});
+$("#ssh-list").addEventListener("click", (ev) => {
+  const b = ev.target.closest(".ssh-remove");
+  if (!b || !confirm("Remove the key " + b.dataset.what + "?\n\nIt can no longer log in over SSH.")) return;
+  sshChange({ action: "remove", index: b.dataset.index }, $("#ssh-list-msg"));
 });
 $("#bt-paired").addEventListener("click", async (ev) => {
   const b = ev.target.closest(".bt-forget");
