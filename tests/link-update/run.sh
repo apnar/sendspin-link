@@ -1,8 +1,9 @@
 #!/bin/sh
 # link-update (linux/overlay/usr/local/bin/link-update) and link-slot on a PC: a folder stands for /, files stand for
 # the misc, boot_a and boot_b partitions, small C programs for the player (one that prints its version, one that
-# does not run).  A boot is played as the Link does it: the command line names the slot, link-slot takes a try (the
-# initramfs), and that slot's root becomes / (its player is the one that runs).  Installs into the other slot (a
+# does not run).  A boot is played as the Link does it: lk picks the slot with the higher priority and, for one that
+# has not proven itself, takes a try (none left: that slot marked not bootable, the other one booted), the command
+# line names the slot, the initramfs runs link-slot boot, and that slot's root becomes / (its player runs).  Installs into the other slot (a
 # player, a system bundle) and their refusals, the trial kept, the way back after three crashes, after `failed` and
 # after the initramfs's tries, rollback, an install during a trial refused, status, check's parsing of a release (a
 # local HTTP server for GitHub) and fetch (its sum checked).  Needs cc, wget, tar, gzip and python3.
@@ -66,12 +67,30 @@ slot() { "$LS" "$@"; }
 field() { slot show | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 ver() { "$R/usr/local/bin/sendspin-link" -V; }
 reboots() { cat "$W/reboots" 2> /dev/null | wc -l | tr -d ' '; }
-# a boot of the slot the bootloader picks (the higher priority); the initramfs's try, a reset when it says so
+# lk at power-up, as seen on the Link: the higher priority; a slot not proven takes a try, or with none left is
+# marked not bootable and the other boots.  Prints the slot
+lk() {
+    python3 -I - "$P/misc" << 'PY'
+import sys
+f = open(sys.argv[1], "r+b"); f.seek(864); b = bytearray(f.read(8))
+s = 0 if (b[5] & 15) >= (b[6] & 15) else 1
+x = b[5 + s]
+if not x >> 7:
+    t = (x >> 4) & 7
+    if t:
+        b[5 + s] = (x & 0x8f) | ((t - 1) << 4)
+    else:
+        b[5 + s] = 0
+        s ^= 1
+f.seek(864); f.write(b); f.close()
+print("ab"[s])
+PY
+}
+# a boot: lk's pick and try, then the initramfs (link-slot boot) and that slot's root as /
 boot() {
-    s=$(slot show | sed -n 's/^active=//p')
+    s=$(lk)
     echo "androidboot.slot_suffix=_$s" > "$W/cmdline"
-    slot boot > /dev/null; rc=$?
-    if [ $rc = 3 ]; then boot; return; fi
+    slot boot > /dev/null
     cp "$LX/root-$s/usr/local/bin/sendspin-link" "$R/usr/local/bin/sendspin-link"
     cp "$LX/root-$s/etc/sendspin-link/root" "$R/etc/sendspin-link/root"
     BOOTED=$s
@@ -114,7 +133,7 @@ run boot
 check "$(is [ -f "$U/pending" ] && [ "$(field b_prio)" = 15 ])" "respawn before the reboot: the install still pending"
 boot
 check "$(is [ "$BOOTED" = b ] && [ "$(ver)" = v2.0 ])" "reboot: slot b runs v2"
-check "$(is [ "$(field b_tries)" = 2 ])" "reboot: the initramfs took a try"
+check "$(is [ "$(field b_tries)" = 2 ])" "reboot: lk took a try"
 run boot
 check "$(run status | grep -qx 'trial=1'; echo $?)" "status: on trial"
 cp "$W/v3" "$W/v3.up"
@@ -199,12 +218,12 @@ boot
 check "$(is [ "$BOOTED" = a ])" "failed: slot a again"
 check "$(run failed | grep -q fallback && echo 1 || echo 0)" "failed off trial: nothing done"
 
-# a version that never reaches the player: the initramfs uses up its tries and resets into slot a
+# a version that never reaches the player: lk uses up its tries and boots slot a
 mkbundle "$W/v3c.tar" "$W/v3" v3.0
 run stage "$W/v3c.tar" > /dev/null
 boot; boot; boot      # three starts of slot b, nothing confirmed, the player never ran
 check "$(is [ "$BOOTED" = b ] && [ "$(field b_tries)" = 0 ])" "tries: slot b's three starts"
-boot                  # the fourth: the initramfs marks b bad and resets into a
+boot                  # the fourth: lk marks b not bootable and boots a
 check "$(is [ "$BOOTED" = a ] && [ "$(field b_prio)" = 0 ])" "tries: back on slot a, slot b off"
 run boot
 check "$(grep -q 'the new version v3.0 did not start' "$U/last"; echo $?)" "tries: noted at the next start"

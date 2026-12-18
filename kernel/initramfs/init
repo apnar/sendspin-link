@@ -75,21 +75,16 @@ for _ in $(seq 100); do [ -n "$(part userdata)" ] && break; sleep 0.1; done
 UD=$(part userdata)
 log "userdata ${UD:-missing}"
 
-# The A/B slots (link-slot: the bootloader's block in misc).  A slot on trial (a new version, not yet proven) takes a
-# try now, before anything that could fail; one with no tries left is marked bad and the Link resets into the other.
-# On trial, nothing here feeds the watchdog either: a start that gets stuck anywhere before the Alpine root's
-# link-boot opens it is reset by the kernel's open timeout (CONFIG_WATCHDOG_OPEN_TIMEOUT, 120 s), which takes the
-# next try.  A slot that has proven itself is fed while it stays here (the install, no root yet).
+# The A/B slots (link-slot: the bootloader's block in misc).  A slot on trial (a new version, not yet proven) has had
+# a try taken by lk for this boot, and lk boots the other slot once it has none left.  So on trial nothing here feeds
+# the watchdog: a start that gets stuck anywhere before the Alpine root's link-boot opens it is reset by the kernel's
+# open timeout (CONFIG_WATCHDOG_OPEN_TIMEOUT, 120 s), which uses up the next try.  A slot that has proven itself is
+# fed while it stays here (the install, no root yet).
 SLOT=$(/sbin/link-slot current 2>/dev/null || echo a)
-r=$(/sbin/link-slot boot 2>&1); rc=$?
+r=$(/sbin/link-slot boot 2>&1)
 [ -n "$r" ] && log "$r"
-if [ $rc = 3 ]; then
-    log "resetting into the other slot"
-    sync; reboot -f
-fi
 TRIAL=0
-/sbin/link-slot show 2>/dev/null | grep -q "^${SLOT}_prio=[0-9]* ${SLOT}_tries=[0-9]* ${SLOT}_ok=0" && TRIAL=1
-[ $TRIAL = 1 ] && log "slot $SLOT on trial: no watchdog feeding here"
+case "$r" in trial:*) TRIAL=1; log "no watchdog feeding here" ;; esac
 stay() {
     [ $TRIAL = 1 ] || watchdog -t 10 -T 30 /dev/watchdog 2>/dev/null
     exec sh -c 'while :; do sleep 3600; done'

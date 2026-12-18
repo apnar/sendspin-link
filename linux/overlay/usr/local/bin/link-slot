@@ -1,9 +1,10 @@
 #!/bin/sh
 # link-slot: the bootloader's A/B slots, kept in the misc partition (the boot control block at 0x360: the magic
 # "\0ABB", a version byte, then one byte a slot: priority in bits 0-3, tries left in bits 4-6, "successful" in bit 7).
-# lk boots the slot with the higher priority and does nothing else with the block on its normal boot (no try is
-# counted, nothing is written: docs/boot-chain.md), so the tries and the way back are ours: the initramfs takes a try
-# at each boot of a slot that has not proven itself (`boot`), link-update marks it good once it has (`good`).
+# lk boots the slot with the higher priority, and at each boot of a slot that has not proven itself it takes a try
+# (writes the block); a slot with none left is marked not bootable and the other one boots (seen on the Link: lk's
+# code reads otherwise on its own, docs/boot-chain.md).  link-update marks a slot good once it has proven itself
+# (`good`), and goes back by itself for what lk cannot see (a player that keeps crashing, or never gets its parts up).
 # Priorities: the slot to boot 15, the other 14 while it is bootable, 0 when it is not (never two alike above 0:
 # lk resets the block to its defaults then).
 #
@@ -14,8 +15,8 @@
 #   link-slot activate S good   boot S next, as a known good slot
 #   link-slot good              the running slot has proven itself (no write when it already is)
 #   link-slot bad S             S not bootable
-#   link-slot boot              the initramfs, at each boot: a slot on trial takes one try; with none left it is
-#                               marked bad and the exit is 3 when the other slot can boot (the caller reboots)
+#   link-slot boot              the initramfs, at each boot: a block that is not valid set up (this slot good),
+#                               and "trial" printed for a slot on trial (lk has taken this boot's try already)
 #
 # For the tests: LINK_PARTS (a folder with a file for each partition, by name), LINK_CMDLINE (a file in place of
 # /proc/cmdline).
@@ -103,22 +104,6 @@ boot)
         exit 0
     fi
     [ "$(ok "$CUR")" = 1 ] && exit 0
-    t=$(tries "$CUR")
-    if [ "$t" -gt 0 ]; then
-        setb "$CUR" "$(mk "$(prio "$CUR")" $((t - 1)) 0)"
-        save
-        echo "slot $CUR on trial: $((t - 1)) more starts after this one"
-        exit 0
-    fi
-    if [ "$(prio "$o")" -gt 0 ]; then
-        setb "$CUR" 0; setb "$o" "$(mk 15 "$(tries "$o")" "$(ok "$o")")"
-        save
-        echo "slot $CUR used up its tries without proving itself: back to slot $o"
-        exit 3
-    fi
-    # nothing to go back to: keep booting this one rather than nothing
-    setb "$CUR" "$(mk 15 0 0)"
-    save
-    echo "slot $CUR used up its tries, and slot $o cannot boot: staying on $CUR" ;;
+    echo "trial: slot $CUR, $(tries "$CUR") more starts after this one" ;;
 *) echo "usage: link-slot show|current|other|activate S trial|good|good|bad S|boot" >&2; exit 2 ;;
 esac
