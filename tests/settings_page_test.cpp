@@ -90,6 +90,8 @@ int main() {
             case SettingDef::TEXT:
             case SettingDef::PASSWORD:
             case SettingDef::HOST:
+            case SettingDef::REPO:
+            case SettingDef::PUBKEY:
                 check(f.maxlength == std::to_string(d.hi), k + ": the page's length");
                 break;
             case SettingDef::LAST_OR_INT: {

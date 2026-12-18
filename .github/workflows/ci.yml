@@ -120,6 +120,7 @@ jobs:
       - name: link-net (stubbed tools, a folder for /)
         run: tests/link-net/run.sh
       - name: link-update (a folder for /, small C programs for the player, minisign for the signed releases)
+        shell: bash     # (-eo pipefail: the test's status, not tee's)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q minisign
           tests/link-update/run.sh | tee "$RUNNER_TEMP/lu.log"

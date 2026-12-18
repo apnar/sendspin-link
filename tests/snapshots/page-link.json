@@ -122,6 +122,9 @@
    "syslog",
    "time_source",
    "treble",
+   "update_key",
+   "update_repo",
+   "update_verify",
    "visualizer"
   ],
   "network": [

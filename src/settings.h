@@ -57,6 +57,11 @@ struct Settings {
     std::string web_password;              // empty: no password
     std::string time_source = "auto";      // auto (Home Assistant while it is connected, else NTP) | ntp | ha
     bool improv = true;                    // offer the setup over Bluetooth (Improv) while there is no network
+    // updates from GitHub (link-update): signatures checked (on: only a release signed by the release key
+    // installs), the repository, and a key of your own in place of the project's (your own signed releases)
+    bool update_verify = true;
+    std::string update_repo = "apnar/sendspin-link";
+    std::string update_key;
 
     // Fields that need the daemon restarted to take effect (settings_schema)
     static bool needs_restart(const std::string& key);
@@ -76,6 +81,8 @@ struct SettingDef {
         CHOICE,        // one of choices' values (str)
         LAST_OR_INT,   // "last", or lo..hi (str)
         HOST,          // empty, or a host name or IPv4 address with an optional :port (str; hi: the length)
+        REPO,          // a GitHub repository, owner/name (str; hi: the length)
+        PUBKEY,        // empty, or a minisign public key: its base64 line, "RW..." (str; hi: the length)
     };
     const char* key;
     Type type;

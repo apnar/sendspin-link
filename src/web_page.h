@@ -64,6 +64,7 @@ button.ml { margin-left:6px; }
 button.pick { display:block; margin:3px 0; text-align:left; width:100%; max-width:320px; }
 @media (pointer:coarse) { button { min-height:44px; } }
 .msg { font-size:13.5px; }
+.note.warn { color:var(--warn); }
 .msg.ok { color:var(--ok); } .msg.err { color:var(--bad); white-space:pre-line; } .msg.warn { color:var(--warn); }
 .t-mute { color:var(--mute); } .t-bad { color:var(--bad); } .t-warn { color:var(--warn); }
 .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--mute); margin-right:6px; vertical-align:1px; }
@@ -483,7 +484,27 @@ body.ap #layout, body.ap .banner { display:none !important; }
   </div>
   <p class="note after">Checking asks GitHub for the latest release, only when you press it. A file: a release's
   <code>sendspin-link-system.tar</code> (the whole system), or a player binary you built (it goes in with the rest
-  of this version).</p>
+  of this version); a file needs no signature.</p>
+  <p class="note warn hidden" id="upd-noverify">Signature checking is off: Install takes any release from the
+  repository below, checked by its checksums alone.</p>
+  <form data-api="/api/settings" id="upd-form">
+    <div class="row"><label for="update_verify">Release signatures</label>
+      <div><select id="update_verify" name="update_verify"><option value="on">Checked: only a release signed with the release key installs</option>
+        <option value="off">Not checked: any release, by its checksums alone</option></select>
+      <div class="help">The project signs each release offline, so the GitHub account alone cannot put code on the
+      Link. Without a page password, a change here waits for a press of the Link's action button.</div></div></div>
+    <details><summary>Advanced</summary>
+      <div class="row"><label for="update_repo">Releases from</label>
+        <div><input type="text" id="update_repo" name="update_repo" maxlength="100" placeholder="apnar/sendspin-link" spellcheck="false">
+        <div class="help">The GitHub repository (owner/name) whose latest release Check for an update offers: a
+        fork's, for your own builds.</div></div></div>
+      <div class="row"><label for="update_key">Signing key</label>
+        <div><input type="text" id="update_key" name="update_key" maxlength="120" placeholder="RW… (empty: the project's keys)" spellcheck="false">
+        <div class="help">A minisign public key (the line of its <code>.pub</code> file that starts with RW) in place
+        of the project's release keys, for releases you sign yourself. Empty: the project's.</div></div></div>
+    </details>
+    <div class="actions"><button>Save</button><span class="msg"></span></div>
+  </form>
 </section>
 
 <section data-tab="system">
@@ -705,6 +726,7 @@ async function loadSettings() {
   show($("#nopw-banner"), !d.settings.password_set && !localStorage.getItem("nopw-hidden"));
   show($("#update-sec"), caps.update);
   show($("#ssh-sec"), caps.ssh);
+  show($("#upd-noverify"), caps.update && d.settings.update_verify === "off");
   if (d.ssh_keys) {
     let h = "";
     for (const k of d.ssh_keys)
@@ -1089,15 +1111,20 @@ $("#upd-check").addEventListener("click", async () => {
     updLatest = r.latest;
     if (r.compare === "same") msg(m, "Up to date: " + r.latest + " is the latest release.", "ok");
     else if (r.compare === "ahead") msg(m, "This build is newer than the latest release (" + r.latest + ").", "ok");
-    else { msg(m, "The latest release is " + r.latest + ".", "warn"); b.textContent = "Install " + r.latest; b.classList.remove("hidden"); }
+    else if (r.compare === "older") msg(m, "The latest release, " + r.latest + ", is older than this version: nothing to install.", "ok");
+    else if (r.verify && !r.signed) msg(m, r.latest + " is out but not signed yet: it can be installed once it is.", "warn");
+    else {
+      msg(m, "The latest release is " + r.latest + (r.signed ? "." : " (not signed: signature checking is off)."), "warn");
+      b.textContent = "Install " + r.latest; b.classList.remove("hidden");
+    }
   } catch (e) { msg(m, e.message, "err"); }
 });
-async function updAction(url, what, body) {
+async function updAction(url, what, body, data) {
   const m = $("#upd-msg");
   msg(m, what + "… (then the Link reboots into it)");
   try {
     let r = body ? await (await fetch(url, { method: "POST", headers: { "X-Sendspin-Link": "1",
-      "Content-Type": "application/octet-stream" }, body })).json() : await post(url, {});
+      "Content-Type": "application/octet-stream" }, body })).json() : await post(url, data || {});
     r = await viaButton(r, m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
     msg(m, (r.version ? r.version + " is in place; the Link reboots into it" : "Rebooting") + "…", "warn");
@@ -1105,7 +1132,7 @@ async function updAction(url, what, body) {
   } catch (e) { msg(m, e.message, "err"); }
 }
 $("#upd-install").addEventListener("click", () => {
-  if (confirm("Install " + updLatest + "?\n\nIt goes into the other slot and the Link reboots into it (the music stops for about 20 s).")) updAction("/api/update/install", "Downloading " + updLatest);
+  if (confirm("Install " + updLatest + "?\n\nIt goes into the other slot and the Link reboots into it (the music stops for about 20 s).")) updAction("/api/update/install", "Downloading " + updLatest, null, { tag: updLatest });
 });
 $("#upd-back").addEventListener("click", () => {
   if (confirm($("#upd-back").textContent + "?\n\nThe Link reboots into the other slot.")) updAction("/api/update/rollback", "Going back");

@@ -27,15 +27,21 @@
 #   link-update stopped             the player, after an orderly stop (that start is not counted)
 #   link-update failed              the player, when its parts are still not up after 5 minutes: back to the old
 #                                   slot, if on trial
-#   link-update check               the latest release on GitHub: tag=, url=, sums=, sig= lines (refused when it is
-#                                   not signed yet)
-#   link-update fetch TAG URL SUMS_URL SIG_URL
+#   link-update check               the latest release on GitHub: tag=, url=, sums=, sig= (empty: not signed),
+#                                   signed=1|0 lines; a pre-release (a tag with a "-") is refused
+#   link-update fetch TAG URL SUMS_URL [SIG_URL]
 #                                   a release's bundle: its SHA256SUMS and their signature downloaded, the signature
-#                                   checked against the project's release key (/etc/sendspin-link/release.pub) and
-#                                   its trusted comment against the tag ("sendspin-link TAG": an older release's
-#                                   signature cannot stand in), then the bundle downloaded, checked against its line
-#                                   there, and installed.  Files given to `stage` (an upload, your own build) are the
-#                                   owner's and need no signature
+#                                   checked against the release keys (/etc/sendspin-link/keys/*.pub: the project's,
+#                                   one in use and one kept cold; or --key's) and its trusted comment against the tag
+#                                   ("sendspin-link TAG": another release's signature cannot stand in), the tag not
+#                                   older than the running version, then the bundle downloaded, checked against its
+#                                   line there, its version against the tag, and installed.  Files given to `stage`
+#                                   (an upload, your own build) are the owner's and need no signature
+#   Options before the command (the player passes its settings):
+#     --repo OWNER/NAME             the releases' repository (default apnar/sendspin-link)
+#     --key FILE                    a minisign public key in place of the built-in ones (your own signed releases)
+#     --no-verify                   no signature needed: a release installs on its SHA256SUMS alone
+#     --allow-older                 fetch also an older release (by hand over SSH)
 #   link-update stage FILE          an uploaded bundle or player: check, install (the file is removed, also when it is
 #                                   refused)
 #   link-update rollback            boot the other slot (the version before)
@@ -47,8 +53,9 @@
 # Results on stdout as key=value lines; a failure as error=<why> (and exit 1).  The update folder's log keeps what
 # happened.  For the tests: LINK_UPDATE_ROOT (a folder standing for /), LINK_PARTS and LINK_CMDLINE (as link-slot's),
 # LINK_UPDATE_REBOOT (the command that reboots), LINK_UPDATE_MACHINE (the ELF machine a binary must be for: 40, ARM),
-# LINK_UPDATE_REPO, LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too), LINK_UPDATE_ONLINE=1|0 (on the
-# network or not, in place of looking), LINK_UPDATE_PUB (the release key, in place of the root's).
+# LINK_UPDATE_API, LINK_UPDATE_HTTP=1 (fetch takes http:// too), LINK_UPDATE_ONLINE=1|0 (on the network or not, in
+# place of looking), LINK_UPDATE_KEYS (a folder of keys in place of the root's).  They are honoured on a Link too, where
+# only root can set them.
 set -u
 R=${LINK_UPDATE_ROOT:-}
 LX=$R/data/sendspin-link/system
@@ -56,17 +63,41 @@ U=$LX/update
 BIN=$R/usr/local/bin/sendspin-link
 SLOT=${LINK_SLOT:-$R/usr/local/bin/link-slot}
 REBOOT=${LINK_UPDATE_REBOOT:-/sbin/reboot}
-REPO=${LINK_UPDATE_REPO:-apnar/sendspin-link}
+REPO=apnar/sendspin-link
 API=${LINK_UPDATE_API:-https://api.github.com}
 MACHINE=${LINK_UPDATE_MACHINE:-40}
 ASSET=sendspin-link-system.tar
-PUB=${LINK_UPDATE_PUB:-$R/etc/sendspin-link/release.pub}
+KEYS=${LINK_UPDATE_KEYS:-$R/etc/sendspin-link/keys}
+KEY=                                    # --key: one key in place of the built-in ones
+VERIFY=1
+OLDER=
+EXPECT=                                 # fetch: the version the bundle must hold (its tag)
+MAX_SUMS=65536 MAX_SIG=4096 MAX_BUNDLE=134217728
 CRASHES=3        # player starts that may end in a crash on trial (lk's tries are link-slot's)
+while :; do
+    case "${1:-}" in
+        --repo) REPO=${2:-}; shift 2 2> /dev/null || shift ;;
+        --key) KEY=${2:-}; shift 2 2> /dev/null || shift ;;
+        --no-verify) VERIFY=0; shift ;;
+        --allow-older) OLDER=1; shift ;;
+        *) break ;;
+    esac
+done
 mkdir -p "$U"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$U/log"; }
 fail() { echo "error=$*"; log "failed: $*"; exit 1; }
 last() { echo "$(date '+%Y-%m-%d %H:%M') $*" > "$U/last"; }
 sum() { sha256sum "$1" 2> /dev/null | cut -d ' ' -f 1; }
+case "$REPO" in */*/* | /* | */ | *[!A-Za-z0-9._/-]*) fail "an odd repository ($REPO)" ;; */*) ;; *) fail "an odd repository ($REPO)" ;; esac
+# vX.Y.Z as three numbers (a "-rcN" or "-N-gHASH" tail ignored); nothing for anything else
+ver3() { printf '%s\n' "$1" | sed -n 's/^v\([0-9]\{1,5\}\)\.\([0-9]\{1,5\}\)\.\([0-9]\{1,5\}\)\(-.*\)\{0,1\}$/\1 \2 \3/p'; }
+# older A B: release A sorts before B (false when either is not vX.Y.Z: a build by hand has no order)
+older() {
+    # shellcheck disable=SC2046
+    set -- $(ver3 "$1") $(ver3 "$2")
+    [ $# = 6 ] || return 1
+    [ "$1" -lt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -lt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -lt "$6" ]; }; }; }
+}
 
 part() {
     if [ -n "${LINK_PARTS:-}" ]; then echo "$LINK_PARTS/$1"; return; fi
@@ -181,6 +212,8 @@ stage_bundle() {
     rm -rf "$N" && mkdir -p "$N"
     tar -xzf "$B/rootfs.tar.gz" -C "$N" 2> /dev/null || fail "the bundle's root could not be unpacked"
     check_bin "$N/usr/local/bin/sendspin-link" "$(root_level "$N")"
+    # a release's bundle must be the version its tag says (the player reports it)
+    [ -z "$EXPECT" ] || [ "$V" = "$EXPECT" ] || fail "the bundle holds $V, not $EXPECT"
     take_out
     put_image "$B/boot.img"
     rm -rf "$B"
@@ -225,6 +258,7 @@ cmd_stage() {
     # what an install killed before left (its trap did not run), then what this one leaves if it is refused or cut
     # short (the file given too: it is never kept)
     rm -rf "$U/bundle" "$LX"/root-?.new "$U/pending.new"
+    [ "$f" = "$U/download" ] || rm -f "$U"/download*
     trap 'rm -rf "$U/bundle" "$LX/root-$OTH.new" "$U/pending.new" "$f"; cleanup' EXIT
     writable
     if [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = 7f454c46 ]; then
@@ -340,45 +374,79 @@ cmd_check() {
     sums=$(asset SHA256SUMS)
     sig=$(asset SHA256SUMS.minisig)
     [ -n "$tag" ] || fail "no release found"
+    case "$tag" in *-*) fail "the latest release ($tag) is a pre-release: it is installed by hand only" ;; esac
     if [ -z "$url" ] || [ -z "$sums" ]; then fail "the latest release ($tag) has no system bundle for the Link"; fi
-    [ -n "$sig" ] || fail "the latest release ($tag) is not signed yet: try again later"
     echo "tag=$tag"
     echo "url=$url"
     echo "sums=$sums"
     echo "sig=$sig"
+    if [ -n "$sig" ]; then echo "signed=1"; else echo "signed=0"; fi
+}
+
+# get URL FILE MAX: a download of at most MAX bytes (a larger one fails: a hostile server cannot fill userdata)
+get() {
+    rm -f "$2" "$2.err"
+    { wget -q -T 20 -O - "$1" || : > "$2.err"; } | head -c "$3" > "$2"
+    # (cut at MAX: too large, whatever wget said as head went away)
+    if [ -s "$2" ] && [ "$(stat -c %s "$2")" -ge "$3" ]; then rm -f "$2" "$2.err"; return 2; fi
+    if [ -e "$2.err" ] || [ ! -s "$2" ]; then rm -f "$2" "$2.err"; return 1; fi
+}
+# the trusted comment of SIG over FILE by one of the release keys (--key's alone, when given); nothing when none
+signed_by() {
+    if [ -n "$KEY" ]; then set -- "$1" "$2" "$KEY"; else set -- "$1" "$2" "$KEYS"/*.pub; fi
+    f1=$1 s1=$2; shift 2
+    for k in "$@"; do
+        [ -s "$k" ] || continue
+        # (-H: only a prehashed signature, minisign's modern one; a legacy one is never taken)
+        t=$(minisign -V -H -Q -p "$k" -m "$f1" -x "$s1" 2> /dev/null) && [ -n "$t" ] && { printf '%s\n' "$t"; return 0; }
+    done
+    return 1
 }
 
 cmd_fetch() {
     tag=$1; shift
     case "$tag" in '' | *[!A-Za-z0-9._+-]*) fail "an odd tag" ;; esac
-    case "$1$2$3" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
-    for a in "$1" "$2" "$3"; do
+    sig_url=${3:-}
+    case "$1$2$sig_url" in *[!A-Za-z0-9:/._%+-]*) fail "an odd address" ;; esac
+    for a in "$1" "$2" ${sig_url:+"$sig_url"}; do
         case "$a" in
             https://*) ;;
             http://*) [ "${LINK_UPDATE_HTTP:-}" = 1 ] || fail "not an https address" ;;
             *) fail "not an https address" ;;
         esac
     done
-    [ -s "$PUB" ] || fail "this root has no release key ($PUB)"
-    command -v minisign > /dev/null || fail "this root has no minisign to check a release's signature"
+    if [ "$VERIFY" = 1 ]; then
+        [ -n "$sig_url" ] || fail "$tag is not signed (signature checking is on)"
+        if [ -n "$KEY" ]; then [ -s "$KEY" ] || fail "no such key file ($KEY)"
+        else ls "$KEYS"/*.pub > /dev/null 2>&1 || fail "this root has no release key ($KEYS)"; fi
+        command -v minisign > /dev/null || fail "this root has no minisign to check a release's signature"
+    fi
+    # not back to an older release from GitHub (that is "Go back", or an upload): a release the account marks as the
+    # latest again cannot put a Link back on an old version
+    cur=$(version_of "$CUR")
+    if [ -z "$OLDER" ] && older "$tag" "$cur"; then fail "$tag is older than the running $cur: not installed"; fi
     lock
     writable
     f=$U/download
-    rm -f "$f" "$f.sums" "$f.sig"
-    wget -q -T 20 -O "$f.sums" "$2" || { rm -f "$f.sums"; fail "the release's checksums could not be downloaded"; }
-    wget -q -T 20 -O "$f.sig" "$3" || { rm -f "$f.sums" "$f.sig"; fail "the release's signature could not be downloaded"; }
-    tc=$(minisign -V -Q -p "$PUB" -m "$f.sums" -x "$f.sig" 2> /dev/null) || tc=
-    [ -n "$tc" ] || { rm -f "$f.sums" "$f.sig"; fail "the release's signature does not check out against the release key"; }
-    [ "$tc" = "sendspin-link $tag" ] ||
-        { rm -f "$f.sums" "$f.sig"; fail "the release's signature is for another release ($tc), not $tag"; }
+    rm -f "$U"/download*
+    get "$2" "$f.sums" $MAX_SUMS || fail "the release's checksums could not be downloaded"
+    if [ "$VERIFY" = 1 ]; then
+        get "$sig_url" "$f.sig" $MAX_SIG || { rm -f "$f.sums"; fail "the release's signature could not be downloaded"; }
+        tc=$(signed_by "$f.sums" "$f.sig") ||
+            { rm -f "$f.sums" "$f.sig"; fail "the release's signature does not check out against the release key"; }
+        [ "$tc" = "sendspin-link $tag" ] ||
+            { rm -f "$f.sums" "$f.sig"; fail "the release's signature is for another release ($tc), not $tag"; }
+    fi
     want=$(awk -v a="$ASSET" '$2 == a || $2 == "*" a { print $1; exit }' "$f.sums")
     rm -f "$f.sums" "$f.sig"
     case "$want" in *[!0-9a-f]* | '') fail "no checksum for $ASSET in the release" ;; esac
     [ ${#want} = 64 ] || fail "no checksum for $ASSET in the release"
-    log "$tag: its signed checksums check out"
-    wget -q -T 300 -O "$f" "$1" || { rm -f "$f"; fail "the download failed"; }
+    if [ "$VERIFY" = 1 ]; then log "$tag: its signed checksums check out"; else log "$tag: not signed, checked by its checksums alone (signature checking off)"; fi
+    get "$1" "$f" $MAX_BUNDLE; rc=$?
+    [ $rc = 0 ] || { [ $rc = 2 ] && fail "the download is larger than a bundle can be"; fail "the download failed"; }
     got=$(sha256sum "$f" | cut -d ' ' -f 1)
     [ "$got" = "$want" ] || { rm -f "$f"; fail "the download does not match its checksum"; }
+    EXPECT=$tag
     cmd_stage "$f"
 }
 
@@ -409,9 +477,10 @@ case "${1:-}" in
     stopped) cmd_stopped ;;
     failed) cmd_failed "${2:-}" ;;
     check) cmd_check ;;
-    fetch) [ $# = 5 ] || fail "fetch TAG URL SUMS_URL SIG_URL"; cmd_fetch "$2" "$3" "$4" "$5" ;;
+    fetch) { [ $# = 4 ] || [ $# = 5 ]; } || fail "fetch TAG URL SUMS_URL [SIG_URL] (this player and this root do not match: install a release's system bundle)"
+           cmd_fetch "$2" "$3" "$4" "${5:-}" ;;
     stage) [ $# = 2 ] || fail "stage FILE"; cmd_stage "$2" ;;
     rollback) cmd_rollback ;;
     status) cmd_status ;;
-    *) echo "usage: link-update boot|confirm VERSION|stopped|failed|check|fetch TAG URL SUMS_URL SIG_URL|stage FILE|rollback|status" >&2; exit 2 ;;
+    *) echo "usage: link-update boot|confirm VERSION|stopped|failed|check|fetch TAG URL SUMS_URL [SIG_URL]|stage FILE|rollback|status" >&2; exit 2 ;;
 esac

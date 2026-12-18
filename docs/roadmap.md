@@ -228,7 +228,7 @@ Status of R1-R19 (2026-12-14, tested on the Link where it needs no cable):
   Fixed again the same day (G1).
 - **R9: partly.** `ssl_client` and `ca-certificates-bundle` named in the root's packages; the sum downloaded to a
   file and checked as 64 hex digits; fetch tested end to end (match, mismatch, junk, missing) through a test-only
-  `LINK_UPDATE_HTTP=1`. **Open:** signed releases (a release blocker since 2026-12-15: N1).
+  `LINK_UPDATE_HTTP=1`. Signed releases done (N1).
 - **R10: fixed.** `GET /api/backup` needs the header; the page fetches it and saves the file.
 - **R11: fixed.** From no attenuation to some with AOUT2 going up, the buffer plays out at the old AOUT2 level
   (60 ms) before it rises. Not yet heard with headphones.
@@ -329,7 +329,7 @@ here. All items **open** unless marked.
 
 | # | Feature | Value | Effort | Notes | Status |
 |---|---|---|---|---|---|
-| N1 | Signed releases | high | small | R9's open part. An ed25519 signature checked by `link-update` against a key in the root; the sha256 beside the binary only catches corruption. One-click install as root from GitHub wants this before the first tag | open |
+| N1 | Signed releases | high | small | R9's open part. An ed25519 signature checked by `link-update` against a key in the root; the sha256 beside the binary only catches corruption. One-click install as root from GitHub wants this before the first tag | done 2026-12-18: minisign, two keys (one cold), the tag in the trusted comment, offline signing of a draft (docs/releasing.md); a setting to turn checking off and a repository and key of one's own |
 | N2 | Whole-system update from the page (scripts, root, kernel) | high | medium-large | M1's open stages. Start with a script bundle (G4), then an A/B root chosen by the initramfs, the kernel last. The kernel part can come now: the image lives in `boot_a`/`boot_b` (2026-12-18), so an A/B kernel update is possible | done 2026-12-18 for the whole system: A/B slots, each an image and a root, a system bundle per release (`settings.md#updates`) |
 | N3 | Sources without Music Assistant: AirPlay 2, Spotify Connect, perhaps a UPnP renderer | high for WiiM parity | medium each | The largest gap as a standalone streamer: with Music Assistant down the Link is only a preamp. shairport-sync and librespot as optional helpers feeding a fourth output owner. A design decision: the project may prefer to stay a pure endpoint | open |
 | N4 | Parametric EQ on the RCA pair (5-10 bands, REW import) | med | small-medium | The biquads, glides and headroom rule exist; bass and treble only today | open |

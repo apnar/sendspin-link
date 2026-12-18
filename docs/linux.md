@@ -65,7 +65,8 @@ linux/build-rootfs.sh      # -> linux/out/rootfs.tar (run as root: owners kept)
 
 - Alpine's armv7 **minirootfs**, checked against its published SHA-256;
 - `dropbear`, `dropbear-scp`, `alsa-utils`, `wpa_supplicant`, `iw`, `wireless-regdb`, `ssl_client` and
-  `ca-certificates-bundle` (HTTPS for the update check), `dnsmasq` (DHCP and DNS on the setup access point), added
+  `ca-certificates-bundle` (HTTPS for the update check), `dnsmasq` (DHCP and DNS on the setup access point),
+  `minisign` (a release's signature, against the keys in `/etc/sendspin-link/keys/`), added
   by Alpine's own static `apk` (itself checked against Alpine's signing key), every package signature-checked;
   package scripts are skipped (they would run armv7 binaries on the build host); the one that matters, dnsmasq's
   user and group, the build makes itself. What was installed, name and version, goes to

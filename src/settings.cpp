@@ -82,6 +82,22 @@ bool hostname_ok(const std::string& v) {
     return true;
 }
 
+bool repo_ok(const std::string& v) {   // owner/name: letters, digits, . _ - in each, one slash
+    size_t slash = v.find('/');
+    if (slash == 0 || slash == std::string::npos || slash + 1 >= v.size() || v.find('/', slash + 1) != std::string::npos)
+        return false;
+    for (char c : v)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-' || c == '/')) return false;
+    return v != "." && v.find("..") == std::string::npos;
+}
+
+bool pubkey_ok(const std::string& v) {   // minisign: "RW" and 54 more base64 characters (42 bytes: Ed, key id, key)
+    if (v.size() != 56 || v.compare(0, 2, "RW") != 0) return false;
+    for (char c : v)
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '/')) return false;
+    return true;
+}
+
 bool host_port_ok(const std::string& v) {   // a name or address, :port optional (1..65535)
     size_t c = v.rfind(':');
     std::string h = c == std::string::npos ? v : v.substr(0, c);
@@ -200,6 +216,20 @@ std::vector<std::string> settings_apply(Settings& s, const std::map<std::string,
             case SettingDef::HOST:
                 if (v.size() > static_cast<size_t>(d->hi) || (!v.empty() && !host_port_ok(v))) {
                     bad(k, "empty, or a host name or address, :port optional");
+                    continue;
+                }
+                s.*d->str = v;
+                break;
+            case SettingDef::REPO:
+                if (v.size() > static_cast<size_t>(d->hi) || !repo_ok(v)) {
+                    bad(k, "a GitHub repository, owner/name");
+                    continue;
+                }
+                s.*d->str = v;
+                break;
+            case SettingDef::PUBKEY:
+                if (v.size() > static_cast<size_t>(d->hi) || (!v.empty() && !pubkey_ok(v))) {
+                    bad(k, "empty, or a minisign public key (the line that starts with RW)");
                     continue;
                 }
                 s.*d->str = v;

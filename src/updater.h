@@ -11,12 +11,21 @@
 
 class Updater {
 public:
+    // Where updates come from and how they are checked: the settings page's update_repo, update_key (written to a
+    // file for link-update) and update_verify
+    struct Source {
+        std::string repo = "apnar/sendspin-link";
+        std::string key_file;   // empty: the root's built-in release keys
+        bool verify = true;
+    };
     Updater(bool enabled, std::string version) : enabled_(enabled), version_(std::move(version)) {}
     bool enabled() const { return enabled_; }
 
     std::string status_json() const;                          // for /api/settings: "update":{...}
-    std::string check_json() const;                           // the latest release against this version
-    std::string install_json(bool* reboot) const;             // the latest release, into the other slot
+    std::string check_json(const Source& src) const;          // the latest release against this version
+    // the latest release, into the other slot; want_tag (the one the page showed): refused when the latest is
+    // another by now
+    std::string install_json(const Source& src, const std::string& want_tag, bool* reboot) const;
     std::string rollback_json(bool* reboot) const;            // the other slot (the version before) to boot
     std::string stage_json(const std::string& file, bool* reboot) const;    // an uploaded bundle or player
     std::string upload_path() const;                          // where the page's upload goes first
@@ -29,7 +38,8 @@ public:
     void stopped() const;                                     // after an orderly stop: not a failed start
     static constexpr int64_t FAIL_AFTER_MS = 300000;
 
-    // this version against a release's tag: "same", "ahead" (a later build on top of it) or "other"
+    // this version against a release's tag: "same", "ahead" (a later build on top of it), "older" (the tag is an
+    // older vX.Y.Z than this one's) or "other"
     static std::string compare(const std::string& version, const std::string& tag);
 
 private:

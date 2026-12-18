@@ -19,7 +19,7 @@ printf '\000ABB\001\217\000\000' | dd of="$P/misc" bs=1 seek=864 conv=notrunc 2>
 tar -xOf "$B" boot.img > "$P/boot_a"                     # (slot a runs this same image)
 head -c 16777216 /dev/zero > "$P/boot_b"
 cp "$LS" "$R/usr/local/bin/link-slot"
-echo 2 > "$R/etc/sendspin-link/root"
+echo 3 > "$R/etc/sendspin-link/root"
 echo "androidboot.slot_suffix=_a" > "$W/cmdline"
 cp "$B" "$W/bundle.tar"
 out=$(LINK_UPDATE_ROOT=$R LINK_PARTS=$P LINK_CMDLINE=$W/cmdline LINK_UPDATE_REBOOT=true LINK_UPDATE_ONLINE=0 \
@@ -30,6 +30,11 @@ printf '%s\n' "$out" | grep -qx "version=$v" || fail "not installed as $v"
 printf '%s\n' "$out" | grep -qx 'reboot=1' || fail "no reboot asked for"
 [ -x "$LX/root-b/bin/busybox" ] && [ -x "$LX/root-b/usr/local/bin/sendspin-link" ] || fail "slot b's root incomplete"
 [ -L "$LX/root-b/root/.ssh/authorized_keys" ] || fail "root's authorized_keys is not the link to userdata"
+# its Links must be able to check the next release: minisign and exactly this repository's keys
+[ -x "$LX/root-b/usr/bin/minisign" ] || fail "the root has no minisign"
+for k in "$H"/../../keys/*.pub; do
+    cmp -s "$k" "$LX/root-b/etc/sendspin-link/keys/${k##*/}" || fail "the root does not carry keys/${k##*/}"
+done
 n=$(tar -xOf "$B" boot.img | wc -c)
 [ "$(tar -xOf "$B" boot.img | sha256sum)" = "$(head -c "$n" "$P/boot_b" | sha256sum)" ] || fail "boot_b is not the image"
 LINK_PARTS=$P LINK_CMDLINE=$W/cmdline "$LS" show | grep -qx 'b_prio=15 b_tries=4 b_ok=0' || fail "slot b not on trial"

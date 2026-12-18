@@ -194,6 +194,9 @@ private:
     std::string diagnostics();               // app_web.cpp: GET /api/diagnostics
     // root's authorized_keys, in the unit's configuration (on the Link the root's ~/.ssh/authorized_keys links to it)
     std::string ssh_keys_file() const { return opt_.state + "/config/ssh/authorized_keys"; }
+    // where updates come from and how they are checked, from the settings (app_web.cpp: a key of your own is written
+    // to config/update-key.pub for link-update)
+    Updater::Source update_source();
 
     // A test tone on the outputs while nothing plays (app.cpp): left, right, then 50 Hz for the sub
     std::string test_tone();

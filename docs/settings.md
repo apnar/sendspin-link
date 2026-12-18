@@ -185,12 +185,21 @@ running system: it goes into the Link's other slot (its boot partition and its r
 boots on trial ([boot-chain.md](boot-chain.md#two-slots-and-updates-through-them)). What goes in:
 
 - **The latest release** (*Check for an update*, then *Install*): its system bundle, `sendspin-link-system.tar`
-  (the boot image, the Alpine root and the player), over HTTPS with the certificate checked, and only once the
-  release is **signed**: its `SHA256SUMS` must carry a signature by the project's release key (built into the root:
-  `/etc/sendspin-link/release.pub`, from the repository's `keys/release.pub`) whose trusted comment names that very
-  release (`sendspin-link <tag>`), and the bundle must match its line there. The signature is made offline after the
-  release is built ([releasing.md](releasing.md)), so the GitHub account alone cannot ship an update a Link installs.
-  A release not signed yet is said so, and installs once it is. Pre-releases (`v0.2.0-rc1`) are never offered.
+  (the boot image, the Alpine root and the player), over HTTPS with the certificate checked. With **release
+  signatures checked** (the default) only a **signed** release installs: its `SHA256SUMS` must carry a signature by
+  one of the project's release keys (built into the root: `/etc/sendspin-link/keys/`, from the repository's
+  `keys/`; [releasing.md](releasing.md)) whose trusted comment names that very release (`sendspin-link <tag>`), and
+  the bundle must match its line there and be that version. The signature is made offline after the release is
+  built, so someone holding only the GitHub account cannot get code onto a Link this way. A release not signed yet
+  is said so, and installs once it is. Never offered: a pre-release (`v0.2.0-rc1`), or a release older than the
+  running version (going back is *Go back*, or an upload). Install takes the release the page showed: if a newer
+  one appeared meanwhile, it asks to check again.
+- **Release signatures** (a setting on the card): *checked*, or *not checked*, where a release installs on its
+  `SHA256SUMS` alone (still over HTTPS, still checked against them); the page says so while it is off. Under
+  *Advanced*: **Releases from** (the GitHub repository, `owner/name`, default `apnar/sendspin-link`: a fork's, for
+  your own builds) and **Signing key** (a minisign public key, the `RW...` line of its `.pub` file, in place of the
+  project's keys: for releases you sign yourself). They decide what *Install* may put on the Link, so without a page
+  password a change of any of them waits for a press of the action button, like an update.
 - **A file** (*Install this file*, up to 64 MB; no signature needed: it is yours, and the page's password or the
   action button guards it): a system bundle, or a player binary (an ELF for 32-bit ARM, under 32
   MB, that runs here and prints its version; the other slot becomes a copy of this one with it, the boot image
@@ -220,9 +229,9 @@ and makes it the one to boot only once everything is in place and read back. So 
 at any point, leaves the running slot whole and the one to boot, and the half-written slot is neither booted nor
 offered: the install is simply done again.
 
-Releases are checked against the sha256 published with them, which catches a damaged download; their authenticity
-rests on GitHub and HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package
-list). Signed releases are on the roadmap. The check needs the Link's clock (HTTPS certificates have dates; the
+Downloads go over HTTPS (busybox `wget` with `ssl_client` and the CA bundle, both named in the root's package list),
+each with a size limit. A release's authenticity is its signature (above); with signature checking off, it rests on
+GitHub and HTTPS alone. The check needs the Link's clock (HTTPS certificates have dates; the
 Link has no clock of its own): before Home Assistant or the time servers have set it, the check says so.
 
 ## Backup

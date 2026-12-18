@@ -68,7 +68,8 @@ public:
         std::function<std::string(const std::map<std::string, std::string>&)> factory_reset;   // confirm=erase
         std::function<std::string(const std::map<std::string, std::string>&)> ssh_keys;        // add, remove
         std::function<std::string(const std::map<std::string, std::string>&)> restore;
-        std::function<std::string()> update_check, update_install, update_rollback;
+        std::function<std::string()> update_check, update_rollback;
+        std::function<std::string(const std::map<std::string, std::string>&)> update_install;   // tag: the one shown
         std::function<std::string(const std::string& file)> update_stage;   // after an upload into update_upload_path
         std::string update_upload_path;           // empty: no uploads
         std::function<std::string()> password;   // empty: none

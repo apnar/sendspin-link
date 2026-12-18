@@ -123,6 +123,9 @@ std::vector<SettingDef> make() {
     add({.key = "improv", .type = D::BOOL, .flag = &S::improv});
     add({.key = "setup_ap", .type = D::BOOL, .flag = &S::setup_ap});
     add({.key = "web_password", .type = D::PASSWORD, .str = &S::web_password, .hi = 64});
+    add({.key = "update_verify", .type = D::BOOL, .flag = &S::update_verify});
+    add({.key = "update_repo", .type = D::REPO, .str = &S::update_repo, .hi = 100});
+    add({.key = "update_key", .type = D::PUBKEY, .str = &S::update_key, .hi = 120});
     return v;
 }
 

@@ -5,16 +5,16 @@
 # From: kernel/out/boot-mainline-full.img and initramfs-packages.txt (kernel/mkfull.sh), kernel/dl/ (kernel/fetch.sh:
 # the initramfs's .apk files, Linux's tarball), linux/out/rootfs.tar and packages.txt (linux/build-rootfs.sh),
 # build-link/sendspin-link.stripped.  Into OUT_DIR:
-#   sendspin-link-system.tar (+ .sha256)   the system bundle (tools/make-bundle.sh): the page's updates
+#   sendspin-link-system.tar               the system bundle (tools/make-bundle.sh): the page's updates
 #   sendspin-link-boot.img                 the boot image } a first install (docs/install.md), the very bytes in
 #   sendspin-link-rootfs.tar.gz            the Linux root } the bundle
-#   sendspin-link-armv7 (+ .sha256)        the player alone
+#   sendspin-link-armv7                    the player alone
 #   sendspin-link-packages.txt             the root's Alpine packages, name and version
 #   sendspin-link-initramfs-packages.txt   the initramfs's
 #   sendspin-link-sources.txt              every Alpine package with its license and a link to its recipe in aports
 #                                          at the commit it was built from (tools/release-sources.py)
 #   sendspin-link-licenses.tar.gz          this project's licenses and THIRD-PARTY.md
-#   SHA256SUMS                             all of the above
+#   SHA256SUMS                             all of the above (tools/sign-release.sh signs it)
 # VERSION=... where the root's player cannot be run here (tools/make-bundle.sh).
 set -eu
 OUT=${1:?OUT_DIR}
@@ -35,8 +35,6 @@ python3 -I tools/release-sources.py "$OUT/sendspin-link-sources.txt" linux/out/r
 tar --owner=0 --group=0 --numeric-owner -czf "$OUT/sendspin-link-licenses.tar.gz" \
     LICENSE THIRD-PARTY.md kernel/COPYING sendspin-cpp/LICENSE
 cd "$OUT"
-sha256sum sendspin-link-system.tar > sendspin-link-system.tar.sha256
-sha256sum sendspin-link-armv7 > sendspin-link-armv7.sha256
 set -- sendspin-link-system.tar sendspin-link-boot.img sendspin-link-rootfs.tar.gz sendspin-link-armv7 \
     sendspin-link-packages.txt sendspin-link-initramfs-packages.txt sendspin-link-sources.txt \
     sendspin-link-licenses.tar.gz

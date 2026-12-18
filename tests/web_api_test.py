@@ -254,6 +254,65 @@ def wait(pred, secs=3.0):
     return False
 
 
+def update_source(state):
+    """The update settings on a fresh server (its own button-press quota): where updates come from and whether their
+    signatures are checked decide what Install may put on the Link, so without a page password a change of them waits
+    for the button; their values are checked"""
+    X = {"X-Sendspin-Link": "1"}
+    st = json.loads(req("GET", "/api/settings")[1])["settings"]
+    check(st.get("update_verify") == "on" and st.get("update_repo") == "apnar/sendspin-link" and st.get("update_key") == "",
+          "update settings: signatures checked, the project's repository, no key of one's own (the defaults)")
+    s, t, _ = req("POST", "/api/settings", "update_verify=off", X)
+    r = json.loads(t)
+    check(s == 200 and r.get("press"), "update settings without a password: signatures off waits for the button")
+    check(json.loads(req("GET", "/api/settings")[1])["settings"]["update_verify"] == "on", "update settings: not changed before the press")
+    open(os.path.join(state, "test-press"), "w").write("1")
+    done = lambda i: (json.loads(req("GET", "/api/status")[1]).get("press_done") or {}).get("id") == i
+    check(wait(lambda: done(r["id"]), 5) and
+          json.loads(req("GET", "/api/settings")[1])["settings"]["update_verify"] == "off", "update settings: changed on the press")
+    s, t, _ = req("POST", "/api/settings", "update_verify=off&led_brightness=30", X)
+    check(s == 200 and json.loads(t).get("ok") and not json.loads(t).get("press"),
+          "update settings: saving them unchanged with another setting needs no press")
+    for body, what in (("update_repo=" + urllib.parse.quote("a/b/c"), "a repository with two slashes"),
+                       ("update_repo=" + urllib.parse.quote("../x"), "a repository going up"),
+                       ("update_key=" + urllib.parse.quote("RWnotakey"), "a key that is not one")):
+        s, t, _ = req("POST", "/api/settings", body, X)
+        r = json.loads(t)
+        check(s == 200 and not r.get("ok") and not r.get("press"), "update settings: %s refused at once" % what)
+    key = base64.b64encode(b"Ed" + b"\x01" * 40).decode()   # (the bytes "Ed" encode as "RW")
+    s, t, _ = req("POST", "/api/settings", "update_repo=me%2Fmy-link&update_key=" + urllib.parse.quote(key), X)
+    r = json.loads(t)
+    open(os.path.join(state, "test-press"), "w").write("1")
+    check(s == 200 and r.get("press") and wait(lambda: done(r["id"]), 5), "update settings: a repository and a key, on the press")
+    st = json.loads(req("GET", "/api/settings")[1])["settings"]
+    check(st["update_repo"] == "me/my-link" and st["update_key"] == key, "update settings: kept as given")
+
+
+def second_server(f):
+    """f(state) against a fresh server on other ports"""
+    global WEB
+    state = tempfile.mkdtemp(prefix="ssl-web2-")
+    log = open(os.path.join(state, "log"), "w")
+    env = dict(os.environ, SL_TEST_SETUP_AP_NET="127.0.0.3/32", SL_TEST_GATES="1")
+    web, WEB = WEB, WEB + 7
+    p = subprocess.Popen([BIN, "-m", "-p", str(SS + 7), "-w", str(WEB), "-e", "0", "-d", state], stdout=log,
+                         stderr=log, env=env)
+    try:
+        if wait(lambda: req("GET", "/api/status")[0] == 200, 10):
+            f(state)
+        else:
+            check(False, "the second server answers")
+    finally:
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        log.close()
+        WEB = web
+        shutil.rmtree(state, ignore_errors=True)
+
+
 def run():
     state = tempfile.mkdtemp(prefix="ssl-web-")
     log = open(os.path.join(state, "log"), "w")
@@ -276,6 +335,7 @@ def run():
         if fails:
             print(open(os.path.join(state, "log")).read()[-3000:])
         shutil.rmtree(state, ignore_errors=True)
+    second_server(update_source)
     print("all passed" if not fails else f"{fails} failed")
     sys.exit(1 if fails else 0)
 

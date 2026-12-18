@@ -62,14 +62,25 @@ void App::start_web() {
         };
         // The first password waits for the button: once set it vouches for everything the button guards (updates, a
         // factory reset, forgetting Home Assistant's key, the backup's secrets), so whoever sets it must be at the
-        // Link.  Changing or removing a password needs the password itself
+        // Link.  Changing or removing a password needs the password itself.  Where updates come from and whether
+        // their signatures are checked decide what Install may put on the Link: without a password, a change of them
+        // waits for the button too
+        // (a dry run first: a value that would be refused is said at once, not after a press)
         auto pw = form.find("web_password");
-        bool first = false;
-        if (pw != form.end() && !pw->second.empty()) {
+        bool first = false, source = false;
+        {
             std::lock_guard<std::mutex> l(cfg_mu_);
-            first = cfg_.web_password.empty();
+            Settings t = cfg_;
+            std::string err;
+            auto changed = settings_apply(t, form, &err);
+            if (!err.empty()) return sl::json_fail(err);
+            if (pw != form.end() && !pw->second.empty()) first = cfg_.web_password.empty();
+            if (cfg_.web_password.empty())
+                for (const auto& k : changed)
+                    if (k == "update_verify" || k == "update_repo" || k == "update_key") source = true;
         }
         if (first && gates_) return with_press("give the settings page a password", save);
+        if (source && gates_) return with_press("change where updates come from, or how they are checked", save);
         return save();
     };
     // Forgetting the key lets any Home Assistant adopt the Link: with a page password, the password vouches for it;
@@ -188,11 +199,13 @@ void App::start_web() {
             if (r) reboot_for("an update: into the other slot", RESTART_AFTER_MS);   // after the page has had the answer
             return j;
         };
-        wh.update_check = [u] { return u->check_json(); };
-        wh.update_install = [this, u, restarting] {
-            return with_press("install the latest release", [u, restarting] {
+        wh.update_check = [this, u] { return u->check_json(update_source()); };
+        wh.update_install = [this, u, restarting](const std::map<std::string, std::string>& form) {
+            auto t = form.find("tag");
+            const std::string tag = t == form.end() ? std::string() : t->second;
+            return with_press("install the latest release", [this, u, restarting, tag] {
                 bool r = false;
-                std::string j = u->install_json(&r);
+                std::string j = u->install_json(update_source(), tag, &r);
                 return restarting(r, j);
             });
         };
@@ -293,6 +306,23 @@ std::string App::status_json() {
                                .raw("paired", "[" + paired + "]").str());
     }
     return j.str();
+}
+
+Updater::Source App::update_source() {
+    Updater::Source src;
+    std::string key;
+    {
+        std::lock_guard<std::mutex> l(cfg_mu_);
+        src.repo = cfg_.update_repo;
+        src.verify = cfg_.update_verify;
+        key = cfg_.update_key;
+    }
+    if (!key.empty()) {
+        const std::string file = opt_.state + "/config/update-key.pub";
+        if (sl::fs::write_atomic(file, "untrusted comment: the settings page's update key\n" + key + "\n", 0600))
+            src.key_file = file;
+    }
+    return src;
 }
 
 std::string App::settings_json(bool on_ap) {

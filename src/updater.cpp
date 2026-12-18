@@ -4,10 +4,12 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 
 #include <map>
 #include <sstream>
+#include <vector>
 
 #include "util/log.h"
 #include "util/netinfo.h"
@@ -34,12 +36,38 @@ std::string failed(const std::map<std::string, std::string>& r) {
     return sl::json_fail(it != r.end() ? it->second : "link-update did not answer");
 }
 
+// link-update with the source's options before the command
+std::vector<std::string> cmd(const Updater::Source& src, std::initializer_list<std::string> rest) {
+    std::vector<std::string> a{LINK_UPDATE, "--repo", src.repo};
+    if (!src.key_file.empty()) { a.push_back("--key"); a.push_back(src.key_file); }
+    if (!src.verify) a.push_back("--no-verify");
+    a.insert(a.end(), rest);
+    return a;
+}
+
+// vX.Y.Z (a "-..." tail ignored) as three numbers; false for anything else
+bool ver3(const std::string& v, long out[3]) {
+    if (v.size() < 6 || v[0] != 'v') return false;
+    size_t i = 1;
+    for (int k = 0; k < 3; k++) {
+        size_t j = i;
+        while (j < v.size() && std::isdigit(static_cast<unsigned char>(v[j])) && j - i < 5) j++;
+        if (j == i) return false;
+        out[k] = std::stol(v.substr(i, j - i));
+        if (k < 2) { if (j >= v.size() || v[j] != '.') return false; i = j + 1; }
+        else if (j < v.size() && v[j] != '-') return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 // "ahead" only for what git describe makes of a later build on top of the tag: <tag>-<commits>-g<hash>[-dirty], or
 // <tag>-dirty (so v0.2.0-rc1 is not ahead of v0.2.0)
 std::string Updater::compare(const std::string& version, const std::string& tag) {
     if (version == tag) return "same";
+    long a[3], b[3];
+    if (ver3(version, a) && ver3(tag, b) && std::lexicographical_compare(b, b + 3, a, a + 3)) return "older";
     if (tag.empty() || version.rfind(tag + "-", 0) != 0) return "other";
     std::string rest = version.substr(tag.size() + 1);
     if (rest == "dirty") return "ahead";
@@ -68,25 +96,34 @@ std::string Updater::status_json() const {
         .str();
 }
 
-std::string Updater::check_json() const {
+std::string Updater::check_json(const Source& src) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
-    auto r = kv(sl::proc::capture({LINK_UPDATE, "check"}, 40));
+    auto r = kv(sl::proc::capture(cmd(src, {"check"}), 40));
     if (!r.count("tag")) return failed(r);
     return sl::Json()
         .add("ok", true)
         .add("current", version_)
         .add("latest", r["tag"])
         .add("compare", compare(version_, r["tag"]))
+        .add("signed", r["signed"] == "1")
+        .add("verify", src.verify)
+        .add("repo", src.repo)
         .str();
 }
 
-std::string Updater::install_json(bool* reboot) const {
+std::string Updater::install_json(const Source& src, const std::string& want_tag, bool* reboot) const {
     if (!enabled_) return sl::json_fail("no updates in this build");
-    auto c = kv(sl::proc::capture({LINK_UPDATE, "check"}, 40));
+    auto c = kv(sl::proc::capture(cmd(src, {"check"}), 40));
     if (!c.count("tag")) return failed(c);
-    if (compare(version_, c["tag"]) == "same") return sl::json_fail("already on " + c["tag"]);
-    LOGI("update", "downloading %s", c["tag"].c_str());
-    auto r = kv(sl::proc::capture({LINK_UPDATE, "fetch", c["tag"], c["url"], c["sums"], c["sig"]}, 360));
+    const std::string& tag = c["tag"];
+    if (!want_tag.empty() && want_tag != tag) return sl::json_fail("the latest release is " + tag + " by now: check again");
+    const std::string cmp = compare(version_, tag);
+    if (cmp == "same") return sl::json_fail("already on " + tag);
+    if (cmp == "older") return sl::json_fail(tag + " is older than this version: going back is Go back, or an upload");
+    if (src.verify && c["signed"] != "1") return sl::json_fail(tag + " is not signed yet: it can be installed once it is");
+    LOGI("update", "downloading %s from %s%s", tag.c_str(), src.repo.c_str(), src.verify ? "" : " (signature checking off)");
+    auto r = kv(sl::proc::capture(src.verify ? cmd(src, {"fetch", tag, c["url"], c["sums"], c["sig"]})
+                                             : cmd(src, {"fetch", tag, c["url"], c["sums"]}), 360));
     if (!r.count("version")) return failed(r);
     LOGI("update", "%s installed into the other slot: rebooting into it", r["version"].c_str());
     *reboot = r["reboot"] == "1";

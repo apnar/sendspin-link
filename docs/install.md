@@ -153,13 +153,13 @@ one by itself if it does not come up.
 ## Checking a release's signature
 
 Each release's `SHA256SUMS` lists all of its files, and `SHA256SUMS.minisig` is its signature with the project's
-release key, made offline once the release is built ([releasing.md](releasing.md)); a Link checks the same before it
-installs an update. With [minisign](https://jedisct1.github.io/minisign/) and `keys/release.pub` from this
-repository:
+release key (key ID `207B12FE452256F8`; the cold one is `A9EDB0A3E54BEEA9`), made offline once the release is built
+([releasing.md](releasing.md)); a Link checks the same before it installs an update. With
+[minisign](https://jedisct1.github.io/minisign/) and `keys/release-1.pub` from this repository:
 
 ```sh
 curl -fLO "$U/SHA256SUMS.minisig"
-minisign -V -p keys/release.pub -m SHA256SUMS      # "Trusted comment: sendspin-link <the release's tag>"
+minisign -V -H -p keys/release-1.pub -m SHA256SUMS   # "Trusted comment: sendspin-link <the release's tag>"
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 

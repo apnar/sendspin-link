@@ -253,7 +253,7 @@ Installing from scratch: [docs/install.md](docs/install.md). In short: unlock th
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
 pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
 Releases are built by CI from the tagged source and signed offline with the project's release key
-(`keys/release.pub`), which a Link checks before it installs one ([docs/releasing.md](docs/releasing.md)); where
+(`keys/`), which a Link checks before it installs one ([docs/releasing.md](docs/releasing.md)); where
 each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## Building
@@ -339,7 +339,7 @@ tools/make-bundle.sh    a system bundle (the boot image and the root) for the se
 tools/release-assets.sh a release's files (the bundle, the first-install files, package lists, licenses)
 tools/release-sources.py  where each Alpine package a release carries has its source (aports at its commit)
 tools/sign-release.sh   signs a published release offline with the release key (docs/releasing.md)
-keys/release.pub        the release key's public half, built into every root
+keys/                   the release keys' public halves (one in use, one cold), built into every root
 tools/wifi-firmware.py  the Wi-Fi firmware from Amazon's update file, where the Link's system partition is gone
 tools/shellcheck.sh     shellcheck over every script (CI)
 tests/                  esphome_api_test.py (the ESPHome API against aioesphomeapi), web_api_test.py (the

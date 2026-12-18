@@ -99,7 +99,11 @@ int main() {
     }
     CHECK(Updater::compare("v0.2.0", "v0.2.0") == "same", "same");
     CHECK(Updater::compare("v0.2.0-3-gabcdef0", "v0.2.0") == "ahead", "ahead");
-    CHECK(Updater::compare("v0.1.0", "v0.2.0") == "other", "older");
+    CHECK(Updater::compare("v0.1.0", "v0.2.0") == "other", "a newer release: other");
+    CHECK(Updater::compare("v0.3.0", "v0.2.0") == "older", "an older release: older");
+    CHECK(Updater::compare("v0.10.0", "v0.9.0") == "older", "older by number, not by text");
+    CHECK(Updater::compare("v0.2.0-3-gabcdef0", "v0.1.9") == "older", "older than a build after a tag");
+    CHECK(Updater::compare("v0.2.0", "v0.2.0-rc1") == "other", "its own release candidate: other");
     CHECK(Updater::compare("7727a04-dirty", "v0.2.0") == "other", "untagged");
     CHECK(Updater::compare("v0.2.0", "") == "other", "no tag");
     CHECK(Updater::compare("v0.2.0-3-gabcdef0-dirty", "v0.2.0") == "ahead", "ahead, dirty");
