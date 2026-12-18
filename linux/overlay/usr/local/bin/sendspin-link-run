@@ -18,10 +18,13 @@ echo "=== start (Linux) $(date)" >> $L
 # A factory reset asked for on the settings page (the player wrote the marker and stopped): its settings, identity
 # (Music Assistant's pairing, Home Assistant's key), volume, time zone and the network settings gone, the network
 # back to Ethernet/automatic with DHCP under the default host name.  Done here, with the player stopped, so nothing
-# it holds is written back: everything in config/ but the SSH keys (ssh/).  The log and the software (system/) stay
+# it holds is written back: everything in config/, but the SSH keys (ssh/) unless the marker says "ssh" (the page's
+# choice; they can be added again on the page, with the action button).  The log and the software (system/) stay
 if [ -f $S/factory-reset ]; then
+    keep=ssh
+    grep -qx ssh $S/factory-reset && keep=
     for e in "$C"/* "$C"/.[!.]*; do
-        [ -e "$e" ] && [ "${e##*/}" != ssh ] && rm -rf "$e"
+        [ -e "$e" ] && [ "${e##*/}" != "$keep" ] && rm -rf "$e"
     done
     rm -f /etc/localtime   # (the daemon's copy in the root: UTC until Home Assistant gives the zone again)
     rm -f $S/factory-reset

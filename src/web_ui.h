@@ -16,7 +16,8 @@
 //   POST /api/restore           backup (the file's text), network (on: also the network settings, on trial)
 //   POST /api/update/check | /api/update/install | /api/update/rollback   (updater.h)
 //   POST /api/update/upload     the body is a system bundle or a player binary (application/octet-stream, up to 64 MB): installed into the other slot
-//   POST /api/factory-reset     confirm=erase: everything back to the defaults at the next start (sendspin-link-run)
+//   POST /api/factory-reset     confirm=erase [ssh=remove]: everything back to the defaults at the next start
+//                               (sendspin-link-run), the SSH keys too with ssh=remove
 //   POST /api/ssh-keys          action=add key=<a public key line> | action=remove index=<n>: the keys that may log in
 //                               as root (ssh_keys.h); like an update, it waits for the password or the button
 //

@@ -119,9 +119,14 @@ void App::start_web() {
         wh.factory_reset = [this](const std::map<std::string, std::string>& form) {
             auto it = form.find("confirm");
             if (it == form.end() || it->second != "erase") return sl::json_fail("confirm=erase is needed");
-            return with_press("reset the Link to its factory settings", [this] {
-                if (!sl::fs::write_atomic(opt_.state + "/factory-reset", "", 0600)) return sl::json_fail("could not mark it");
-                LOGW("main", "factory reset asked for on the settings page: restarting into it");
+            // ssh=remove: the SSH keys go too (the marker says so to the run script); anything else keeps them
+            auto s = form.find("ssh");
+            const bool ssh = s != form.end() && s->second == "remove";
+            return with_press(ssh ? "reset the Link to its factory settings, SSH keys too" : "reset the Link to its factory settings",
+                              [this, ssh] {
+                if (!sl::fs::write_atomic(opt_.state + "/factory-reset", ssh ? "ssh\n" : "", 0600))
+                    return sl::json_fail("could not mark it");
+                LOGW("main", "factory reset asked for on the settings page%s: restarting into it", ssh ? ", SSH keys too" : "");
                 restart_for("a factory reset", RESTART_AFTER_MS);
                 return sl::Json().add("ok", true).add("url", "http://" + node_ + ".local/").str();
             });

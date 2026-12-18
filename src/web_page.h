@@ -511,6 +511,7 @@ body.ap #layout, body.ap .banner { display:none !important; }
     <button class="plain" id="restart-btn">Restart the player</button>
     <button class="danger hw-linux" id="reboot-btn">Reboot the Link</button>
     <button class="danger hidden" id="factory-btn">Factory reset</button>
+    <label class="hidden" id="factory-ssh-row"><input type="checkbox" id="factory-ssh"> with it, remove the SSH keys</label>
     <span class="msg" id="maint-msg"></span>
   </div>
   <pre id="log" class="hidden"></pre>
@@ -713,6 +714,7 @@ async function loadSettings() {
     setHTML($("#ssh-list"), h || stat("Keys", "none: SSH lets nobody in"));
   }
   show($("#factory-btn"), caps.factory_reset);
+  show($("#factory-ssh-row"), caps.factory_reset && caps.ssh);
   show($("#pair-token-row"), d.pairing_token);
   $("#pair-token").value = d.pairing_token || "";
   if (caps.update && d.update) {
@@ -1131,13 +1133,17 @@ $("#restart-btn").addEventListener("click", async () => {
   try { await post("/api/restart", {}); msg(m, "Restarting…", "warn"); waitBack(m); } catch (e) { msg(m, e.message, "err"); }
 });
 $("#factory-btn").addEventListener("click", async () => {
+  const ssh = $("#factory-ssh").checked;
   if (!confirm("Factory reset?\n\nEverything goes back to the defaults: all settings, this page's password, the " +
       "network (Ethernet with DHCP; the Wi-Fi forgotten) and the host name. Music Assistant sees a new player and " +
-      "Home Assistant has to add the Link again. The software, its log and the SSH keys stay (if the Link changes " +
-      "hands, remove them under SSH keys first).\n\nDownload a backup first if you may want the settings back.")) return;
+      "Home Assistant has to add the Link again. " +
+      (ssh ? "The SSH keys go too: nobody can log in over SSH until a key is added again on this page (with a press " +
+             "of the Link's button). The software and its log stay."
+           : "The software, its log and the SSH keys stay (tick \"remove the SSH keys\" if the Link changes hands).") +
+      "\n\nDownload a backup first if you may want the settings back.")) return;
   const m = $("#maint-msg");
   try {
-    const r = await viaButton(await post("/api/factory-reset", { confirm: "erase" }), m);
+    const r = await viaButton(await post("/api/factory-reset", { confirm: "erase", ssh: ssh ? "remove" : "keep" }), m);
     if (!r.ok) { msg(m, r.errors || "Not done", "err"); return; }
     if (r.restarting) { msg(m, "Resetting. The Link comes back on Ethernet with DHCP under its default name.", "warn"); return; }
     m.innerHTML = `Resetting. The Link comes back on Ethernet with DHCP as <a href="${esc(r.url)}">${esc(r.url)}</a>.`;

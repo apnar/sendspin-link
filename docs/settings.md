@@ -154,8 +154,8 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   key whose first field names that type, and a comment of plain ASCII; no options such as `command=`, 16 keys at
   most. A line written into the file by hand is listed as such and can be removed. A change is a hand-over like an
   update: with a page password it is done at once, without one it waits for a press of the action button. The keys,
-  with the SSH host keys, are the unit's own (`/data/sendspin-link/config/ssh`): every slot uses them, and an update or a
-  factory reset leaves them; they are not in a backup.
+  with the SSH host keys, are the unit's own (`/data/sendspin-link/config/ssh`): every slot uses them, an update leaves them, a
+  factory reset leaves them unless asked to remove them too; they are not in a backup.
 - **Updates** (Linux only): this version and the last update; *Check for an update* (asks GitHub for the project's
   latest release, only when pressed), *Install* it, *Go back* to the version before, or install a file (a
   release's system bundle, or a player binary such as a release's `sendspin-link-armv7`). See *Updates* below.
@@ -165,8 +165,11 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   back in about 20 s), and a **factory
   reset**: all settings, this page's password, the time zone, the network settings (back to Ethernet or automatic
   with DHCP, the Wi-Fi forgotten) and the host name back to the defaults, and the device's identity new (Music
-  Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder, the SSH keys
-  and the log stay.
+  Assistant sees a new player, Home Assistant adds the Link again). The software, its update folder and the log
+  stay. The SSH keys stay too, unless *with it, remove the SSH keys* is ticked (for a Link that changes hands): then
+  the authorized keys and the host keys go, nobody can log in over SSH until a key is added again here (which,
+  with no page password after the reset, takes a press of the action button), and the Link answers SSH with a new
+  host key from its next boot.
   `sendspin-link-run` does it at the next start, with the player stopped. The 10 s button hold is the hardware's
   way back to this page (network and password); the page does the rest. Under *Advanced*: a syslog server the player's log also goes to (optional).
 - **Diagnostics** (read-only, nothing to set): the CPU speed now with its range and governor, the CPU
@@ -433,6 +436,7 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `POST /api/update/install` | downloads and checks the latest release's system bundle and installs it into the other slot; the Link then reboots into it, on trial: `{"ok", "version"}` |
 | `POST /api/update/rollback` | makes the other slot (the version before) the one to boot; the Link reboots into it: `{"ok", "version"}` |
 | `POST /api/update/upload` | the body is a system bundle or a player binary (`Content-Type: application/octet-stream`, up to 64 MB; a player under 32 MB): checked, installed into the other slot, rebooted into |
+| `POST /api/factory-reset` | `confirm=erase`, and `ssh=remove` to remove the SSH keys too (anything else keeps them); the player restarts into the reset: `{"ok", "url"}` |
 | `POST /api/ssh-keys` | `action=add` with `key` (one public key line), or `action=remove` with `index` and `id` (as `GET /api/settings`'s `ssh_keys` lists them: a key whose place now holds another is refused); `{"ok"}` or why not. The list is left out of `GET /api/settings` for a client on the setup network; a key file over 48 KiB (hand-written) is not edited |
 
 Without a page password, a first password, forget, install, rollback, upload, SSH keys and factory reset answer `{"ok": true,
