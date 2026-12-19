@@ -66,9 +66,9 @@ fi
 cp -a --no-preserve=ownership --remove-destination "$H"/overlay/. "$R"/
 # and the modes its own, not the checkout's (a clone made under umask 077 would give / and /etc 0700, which dnsmasq's
 # own user could not enter): folders 755, files 755 if git has them executable, 644 otherwise
-(cd "$H"/overlay && find . -type d) | (cd "$R" && xargs chmod 755)
-(cd "$H"/overlay && find . -type f -perm -u+x) | (cd "$R" && xargs chmod 755)
-(cd "$H"/overlay && find . -type f ! -perm -u+x) | (cd "$R" && xargs chmod 644)
+(cd "$H"/overlay && find . -type d -print0) | (cd "$R" && xargs -0 -r chmod 755)
+(cd "$H"/overlay && find . -type f -perm -u+x -print0) | (cd "$R" && xargs -0 -r chmod 755)
+(cd "$H"/overlay && find . -type f ! -perm -u+x -print0) | (cd "$R" && xargs -0 -r chmod 644)
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 # the project's release keys (keys/: one in use, one kept cold): link-update checks a downloaded release's signature
 # with them
@@ -86,7 +86,7 @@ mkdir -p "$R"/data "$R"/run "$R"/tmp
 # everything in the root is root's (a build machine's user would otherwise come along), shadow's group apart
 bad=$(find "$R" ! \( -uid 0 -gid 0 \) ! \( -path "$R"/etc/shadow -uid 0 -gid 42 \) -print)
 if [ -n "$bad" ]; then
-    printf '%s\n' "$bad" | head | xargs ls -lnd >&2
+    printf '%s\n' "$bad" | head | while IFS= read -r f; do ls -lnd "$f" >&2 || true; done
     echo "files above are not root's ($(printf '%s\n' "$bad" | wc -l) in all)" >&2
     exit 1
 fi

@@ -115,7 +115,12 @@ sign)
         if [ "${FORCE:-}" = 1 ]; then gh release upload "$TAG" "$D/SHA256SUMS.minisig" -R "$REPO" --clobber
         else gh release upload "$TAG" "$D/SHA256SUMS.minisig" -R "$REPO"; fi
     fi
-    gh release edit "$TAG" -R "$REPO" --draft=false > /dev/null
+    case "$TAG" in
+    *-*) gh release edit "$TAG" -R "$REPO" --draft=false > /dev/null ;;
+    *) gh release edit "$TAG" -R "$REPO" --draft=false --latest > /dev/null   # what a Link's update check asks for
+       latest=$(gh api "repos/$REPO/releases/latest" -q .tag_name)
+       [ "$latest" = "$TAG" ] || die "published, but GitHub's latest release is $latest, not $TAG" ;;
+    esac
     echo "sign-release.sh: $TAG signed and published" ;;
 *) die "get or sign" ;;
 esac
