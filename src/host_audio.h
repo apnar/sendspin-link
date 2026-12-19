@@ -56,6 +56,10 @@ public:
     void set_tone(const ToneConfig&) {}
     void set_sub_trim(int) {}
     void set_digital_att(int) {}
+    enum class Layout { LINK, WOOFER };
+    void set_layout(Layout) {}
+    uint32_t device_rate(uint32_t rate) const { return rate; }
+    void set_muted(bool) {}
     uint32_t underruns() const { return 0; }
     uint32_t stalls() const { return 0; }
     void close() {

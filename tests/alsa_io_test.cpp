@@ -12,9 +12,11 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 static int failed = 0;
 #define CHECK(c, ...) do { if (!(c)) { std::printf("FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); failed++; } } while (0)
@@ -34,10 +36,15 @@ struct FakeState {
     std::atomic<int> opens{0}, prepares{0}, starts{0}, drops{0};
     std::atomic<long> delay{-1};
     uint32_t channels = 0, period = 0, sample_bits = 16;
+    uint32_t rate = 0;
+    uint32_t probe = 2;   // the channel looked at for audio: AOUT2 left on the Link's 6, the first of a woofer's 2
     // playback: frames written whose AOUT2 left sample is not zero (real audio, not the period's silence), and the
     // last such sample
     std::atomic<uint64_t> audio_frames{0};
     std::atomic<int32_t> last_aout2{0};
+    std::atomic<bool> pair_differs{false};   // a woofer's two channels ever not the same
+    std::atomic<bool> record{false};         // every frame's probe channel into samples (under mu)
+    std::vector<int32_t> samples;
     // capture: frames given per transfer, and their sample value
     uint32_t chunk = 100;
     std::atomic<int16_t> value{1000};
@@ -51,6 +58,7 @@ public:
         s_->channels = c.channels;
         s_->period = c.period;
         s_->sample_bits = c.sample_bits;
+        s_->rate = c.rate;
         ++s_->opens;
         ++s_->prepares;
         if (c.capture) ++s_->starts;
@@ -64,7 +72,7 @@ public:
         bool has_audio = capture_;
         if (!capture_) {
             const auto* p = static_cast<const int32_t*>(buf);
-            for (uint32_t f = 0; f < frames && !has_audio; f++) has_audio = p[f * s_->channels + 2] != 0;
+            for (uint32_t f = 0; f < frames && !has_audio; f++) has_audio = p[f * s_->channels + s_->probe] != 0;
         }
         if (has_audio) {
             std::lock_guard<std::mutex> l(s_->mu);
@@ -90,7 +98,12 @@ public:
         const auto* p = static_cast<const int32_t*>(buf);
         uint64_t audio = 0;
         for (uint32_t f = 0; f < frames; f++) {
-            const int32_t v = p[f * s_->channels + 2];
+            const int32_t v = p[f * s_->channels + s_->probe];
+            if (s_->channels == 2 && p[f * 2] != p[f * 2 + 1]) s_->pair_differs = true;
+            if (s_->record) {
+                std::lock_guard<std::mutex> l(s_->mu);
+                s_->samples.push_back(v);
+            }
             audio += v != 0;
             if (v) s_->last_aout2 = v;
         }
@@ -287,6 +300,67 @@ void output_bad_format() {
     CHECK(s->opens.load() == 0, "no device opened");
 }
 
+// A woofer (the Sub): 48 kHz only, 2 channels both the crossover's low-pass of the mix, silenced when muted
+void output_woofer() {
+    auto s = std::make_shared<FakeState>();
+    s->probe = 0;
+    Played p;
+    AlsaOutput o(300, p.fn(), fake(s));
+    o.set_layout(AlsaOutput::Layout::WOOFER);
+    CHECK(o.device_rate(44100) == 48000, "a woofer plays at 48 kHz");
+    CHECK(!o.configure(44100, 2, 16), "44.1 kHz refused");
+    CHECK(s->opens.load() == 0, "no device opened for it");
+    BassConfig bc;
+    bc.crossover_hz = 80;
+    o.set_bass(bc);
+    CHECK(o.configure(48000, 2, 16), "configure");
+    CHECK(s->channels == 2 && s->rate == 48000, "2 channels at 48 kHz (%u, %u)", s->channels, s->rate);
+    s->record = true;
+    feed(o, 9600);   // a constant: the low-pass passes it, 3 dB down (the pad), once settled
+    CHECK(eventually([&] { return p.frames.load() == 9600; }), "played");
+    const double want = 1000 * 256 * std::pow(10.0, -BassConfig::PAD_DB / 20.0);
+    {
+        std::lock_guard<std::mutex> l(s->mu);
+        size_t i0 = 0;
+        while (i0 < s->samples.size() && s->samples[i0] == 0) i0++;
+        const double got = i0 + 4800 < s->samples.size() ? s->samples[i0 + 4800] : 0;
+        CHECK(std::fabs(got - want) < 0.02 * want, "the low-pass, padded, settled: %.0f, want %.0f", got, want);
+    }
+    CHECK(!s->pair_differs.load(), "both channels the same");
+    size_t n0;
+    { std::lock_guard<std::mutex> l(s->mu); n0 = s->samples.size(); }
+    o.set_digital_att(12);   // the woofer's volume: -6 dB, glided to
+    feed(o, 9600);
+    CHECK(eventually([&] { return p.frames.load() == 19200; }), "played");
+    std::this_thread::sleep_for(50ms);
+    {
+        // the settled value is the one most of this block's samples have (the glide and the filter's edges are few)
+        std::lock_guard<std::mutex> l(s->mu);
+        std::map<int32_t, size_t> count;
+        for (size_t i = n0; i < s->samples.size(); i++)
+            if (s->samples[i]) count[s->samples[i]]++;
+        int32_t mode = 0;
+        size_t best = 0;
+        for (const auto& [v, c] : count)
+            if (c > best) { best = c; mode = v; }
+        const double got = mode;
+        const double w6 = want * std::pow(10.0, -6.0 / 20.0);
+        CHECK(std::fabs(got - w6) < 0.02 * w6, "the volume: -6 dB in the samples: %.0f, want %.0f", got, w6);
+    }
+    o.set_muted(true);
+    feed(o, 9600);
+    CHECK(eventually([&] { return p.frames.load() == 28800; }), "played");
+    std::this_thread::sleep_for(50ms);
+    {
+        std::lock_guard<std::mutex> l(s->mu);
+        const size_t n = s->samples.size();
+        size_t loud = 0;
+        for (size_t i = n > 7000 ? n - 7000 : 0; i < n; i++) loud += s->samples[i] != 0;
+        CHECK(n > 28800 && loud == 0, "muted: silent once the glide is over (%zu of the last 7000 not)", loud);
+    }
+    o.close();
+}
+
 void capture_periods() {
     auto s = std::make_shared<FakeState>();
     s->delay = 0;
@@ -360,6 +434,7 @@ int main() {
     output_played_time();
     output_digital_att();
     output_bad_format();
+    output_woofer();
     capture_periods();
     capture_24bit_and_clip();
     capture_stall();

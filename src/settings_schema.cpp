@@ -25,7 +25,8 @@ std::vector<SettingDef> make() {
          .ha = {.key = HK_LINE_IN, .object_id = "line_in_streaming", .name = "Line-in streaming",
                 .icon = "mdi:record-player"}});
     add({.key = "hires", .type = D::CHOICE, .str = &S::hires,
-         .choices = {{"96", "Up to 96 kHz"}, {"48", "Up to 48 kHz"}}, .restart = true});
+         .choices = {{"96", "Up to 96 kHz"}, {"48", "Up to 48 kHz"}}, .restart = true,
+         .need = D::STEREO});   // (a woofer's output takes 48 kHz only)
     add({.key = "line_in_bits", .type = D::CHOICE, .str = &S::line_in_bits,
          .choices = {{"24", "24-bit"}, {"16", "16-bit"}}, .restart = true, .need = D::INPUTS});
     add({.key = "line_in_gain", .type = D::INT, .num = &S::line_in_gain, .lo = -15, .hi = 15, .range = "-15 to +15 dB",
@@ -95,6 +96,7 @@ std::vector<SettingDef> make() {
          .ha = {.key = HK_HP_MUTES_RCA, .object_id = "headphones_mute_rca", .name = "Headphones mute the RCA outputs",
                 .icon = "mdi:headphones", .hw = true}});
     add({.key = "bass", .type = D::INT, .num = &S::bass, .lo = -12, .hi = 12, .range = "-12 to +12 dB",
+         .need = D::STEREO,   // (the RCA pair's tone, crossover.h: a woofer's level is the sub level)
          .ha = {.key = HK_BASS, .object_id = "bass", .name = "Bass", .icon = "mdi:speaker", .unit = "dB", .mode = 2,
                 .hw = true}});
     add({.key = "treble", .type = D::INT, .num = &S::treble, .lo = -12, .hi = 12, .range = "-12 to +12 dB",

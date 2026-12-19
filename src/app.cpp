@@ -16,6 +16,7 @@
 #include "button_logic.h"
 #ifdef SL_DEVICE
 #include "link_hw.h"
+#include "sub_hw.h"
 #endif
 #include "system_info.h"
 #include "util/clock.h"
@@ -47,13 +48,14 @@ uint8_t volume_load(const std::string& path, uint8_t dflt) {
     long v = sl::fs::read_long(path, dflt);
     return static_cast<uint8_t>(v < 0 || v > 100 ? dflt : v);
 }
-// The board for an id resolve_board gave.  On an Echo: its class (link: LinkHw), or for a board this build has no
+// The board for an id resolve_board gave.  On an Echo: its class (link: LinkHw, sub: SubHw), or for a board this build has no
 // class for, Board itself (its caps, no hardware).  On a PC: host's stand-ins (host_audio.h) with the id's caps
 std::unique_ptr<Board> make_board(const std::string& id, int verbose) {
     const BoardCaps* caps = board_caps(id);
     if (!caps) caps = board_caps("none");
 #ifdef SL_DEVICE
     if (std::string_view(caps->id) == "link") return std::make_unique<LinkHw>(verbose);
+    if (std::string_view(caps->id) == "sub") return std::make_unique<SubHw>(verbose);
     LOGW("board", "%s: no hardware support in this build: the network and the player only", caps->model);
     return std::make_unique<Board>(*caps);
 #else
@@ -105,7 +107,11 @@ void App::load_settings() {
 // The player's formats and output, the controller, the source and its capture
 void App::make_player() {
     PlayerRoleConfig pc;
-    if (ON_DEVICE) {
+    if (ON_DEVICE && hw_->caps().woofer) {
+        // A woofer's output takes 48 kHz only (alsa_output.h Layout::WOOFER): Music Assistant resamples to it
+        for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, 48000, bits});
+        pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
+    } else if (ON_DEVICE) {
         // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  88.2 and 96 kHz where the
         // kernel's codec drivers run the DACs in double-speed mode (kernel patch 2002; the device says so), listed
         // after 48 kHz: Music Assistant follows a track's own rate when the player lists it and otherwise takes the
@@ -147,6 +153,7 @@ void App::make_player() {
     hw_->poll_input();
     out_ = std::make_unique<Output>(static_cast<int64_t>(opt_.latency_ms * 1000), played);
     Output* out = out_.get();
+    if (hw_->caps().woofer) out->set_layout(Output::Layout::WOOFER);
     // the stream takes the output from whoever has it (the monitor, the test tone: their buffered frames dropped)
     player_listener_.out = {[this, out](uint32_t r, uint8_t c, uint8_t b) {
                                 if (out_yield_.load()) return false;   // (a phone is taking it: bt_tick)
@@ -182,6 +189,7 @@ void App::make_player() {
     player_listener_.started = [this] { bt_block_stream_.store(false); };
     hw_->on_sub_trim = [out](int t) { out->set_sub_trim(t); };
     hw_->on_digital_att = [out](int a) { out->set_digital_att(a); };
+    hw_->on_silence = [out](bool s) { out->set_muted(s); };
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
     controller_->set_listener(&controller_listener_);
@@ -263,7 +271,7 @@ int App::run() {
 
     SendspinClientConfig config;
     config.name = opt_.name;
-    config.product_name = "Echo Link (sendspin-link)";
+    config.product_name = std::string(board_caps(opt_.board)->model) + " (sendspin-link)";
     config.manufacturer = "Amazon";
     config.software_version = SENDSPIN_LINK_VERSION;
     config.server_port = static_cast<uint16_t>(opt_.port);
@@ -300,9 +308,10 @@ int App::run() {
     hw_->leds_ready(saved_volume_);
 
     // Home Assistant (esphome_api.h): the node name is a host name that never changes (Home Assistant matches the
-    // device by it and by the MAC): "echo-link-" and the MAC's last three bytes, as ESPHome's name_add_mac_suffix
+    // device by it and by the MAC): the board's host name ("echo-link", "echo-sub"), "-" and the MAC's last three
+    // bytes, as ESPHome's name_add_mac_suffix
     mac_ = sl::net::device_mac();
-    node_ = "echo-link-";
+    node_ = std::string(board_caps(opt_.board)->host) + "-";
     for (size_t i = mac_.size() >= 8 ? mac_.size() - 8 : 0; i < mac_.size(); i++)
         if (mac_[i] != ':') node_ += static_cast<char>(tolower(static_cast<unsigned char>(mac_[i])));
     clock_.start();
@@ -390,6 +399,10 @@ void App::apply_settings() {
     bc.invert = c.sub_polarity == "inverted";
     bc.mains_highpass = c.mains_highpass;
     bc.delay_ms = c.sub_delay;
+    if (hw_->caps().woofer) {   // (a woofer plays the low-pass alone: no sub out to choose, no mains)
+        bc.sub = BassConfig::LOWPASS;
+        bc.mains_highpass = false;
+    }
     out_->set_bass(bc);
     ToneConfig tc;
     tc.bass_db = c.bass;
@@ -703,7 +716,7 @@ std::string App::test_tone() {
     tone_on_.store(true);
     tone_abort_.store(false);
     tone_thread_ = std::thread([this] { tone_run(); });
-    return sl::Json().add("ok", true).add("seconds", 6).str();
+    return sl::Json().add("ok", true).add("seconds", hw_->caps().woofer ? 2 : 6).str();
 }
 
 void App::tone_run() {
@@ -738,10 +751,11 @@ void App::tone_run() {
     };
     bool whole = ours;
     if (ours) {
-        LOGI("tone", "test tone: left, right, then 50 Hz for the sub");
+        LOGI("tone", "%s", hw_->caps().woofer ? "test tone: 50 Hz" : "test tone: left, right, then 50 Hz for the sub");
         std::vector<int16_t> buf(CHUNK * 2);
         const double amp = 0.25 * 32767;
         for (const Part& p : parts) {
+            if (hw_->caps().woofer && p.ch != 3) continue;   // (a woofer plays the low-pass alone: the 50 Hz)
             const auto n = static_cast<uint32_t>(p.s * RATE);
             double ph = 0;
             for (uint32_t done = 0; done < n && whole;) {

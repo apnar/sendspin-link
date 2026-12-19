@@ -154,3 +154,19 @@ LedNext led_frame(LedAnim a, long t, const LedInputs& in, uint8_t b[13]) {
     }
     return LedNext::DRAW;
 }
+
+// A frame as the one LED's colour: the button's, or the ring's average white (led_frames.h's bytes)
+void led_fold_rgb(const uint8_t* bytes, int n, int pct, uint8_t rgb[3]) {
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    if (n < 3) return;
+    if (bytes[LED_RED] || bytes[LED_GREEN] || bytes[LED_BLUE]) {
+        rgb[0] = bytes[LED_RED];
+        rgb[1] = bytes[LED_GREEN];
+        rgb[2] = bytes[LED_BLUE];
+        return;
+    }
+    int sum = 0;
+    for (int i = LED_WHITE; i < n; i++) sum += bytes[i];
+    const int w = n > LED_WHITE ? sum / (n - LED_WHITE) * pct / 100 : 0;
+    rgb[0] = rgb[1] = rgb[2] = static_cast<uint8_t>(w);
+}

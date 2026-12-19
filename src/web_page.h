@@ -627,10 +627,10 @@ function showTab(scroll) {
     if (target.focus) target.focus({ preventScroll: true });
   }
 }
-function syncTabs() {   // a tab whose sections are all hidden here (no hardware, no network) loses its link
+function syncTabs() {   // a tab whose sections are all hidden or absent here (no hardware, no network) loses its link
   let changed = false;
   for (const t of TABS) {
-    const a = tabLink(t), on = $$(`[data-tab="${t}"]`).some(s => !s.classList.contains("hidden"));
+    const a = tabLink(t), on = $$(`[data-tab="${t}"]`).some(s => !s.classList.contains("hidden") && !s.classList.contains("nocap"));
     if (a.classList.contains("hidden") === on) { show(a, on); changed = true; }
   }
   if (changed) showTab(false);

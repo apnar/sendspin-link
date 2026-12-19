@@ -304,6 +304,27 @@ static void test_resampler() {
     check(std::fabs(hz - 1002) < 2 && peak > 15800 && peak < 16200, m);
     r2.set_ratio(2.0);
     check(r2.ratio() == 1.0 + DriftResampler::MAX_DEVIATION, "resampler: the ratio kept within its limit");
+
+    // 44.1 kHz into a 48 kHz-only output (the Sub): a second in is a second out, 1 kHz stays 1 kHz, at its level
+    DriftResampler r3;
+    r3.set_nominal(44100.0 / 48000.0);
+    r3.reset();
+    r3.set_ratio(1.0);
+    std::vector<int16_t> s44(44100 * 2), o3(49000 * 2);
+    for (size_t i = 0; i < 44100; i++) s44[2 * i] = s44[2 * i + 1] = static_cast<int16_t>(16000 * std::sin(2 * M_PI * 1000 * i / 44100.0));
+    made = r3.process(s44.data(), 44100, o3.data(), 49000);
+    check(std::abs(static_cast<long>(made) - 48000) < 40, "resampler: 44.1 to 48 kHz, 48000 frames a second (" + std::to_string(made) + ")");
+    crossings = 0;
+    peak = 0;
+    for (size_t i = 2000; i + 1 < made; i++) {
+        if (o3[2 * i] < 0 && o3[2 * i + 2] >= 0) crossings++;
+        peak = std::max(peak, std::fabs(static_cast<double>(o3[2 * i])));
+    }
+    const double hz3 = crossings / ((made - 2001) / 48000.0);
+    std::snprintf(m, sizeof m, "resampler: 1 kHz at 44.1 is %.1f Hz at 48, peak %.0f", hz3, peak);
+    check(std::fabs(hz3 - 1000) < 2 && peak > 15800 && peak < 16200, m);
+    r3.set_ratio(1.003);
+    check(std::fabs(r3.ratio() - 44100.0 / 48000.0 * 1.003) < 1e-12, "resampler: the drift on top of the nominal ratio");
 }
 
 int main() {

@@ -1,7 +1,12 @@
 // sendspin-link: the Echo Link's LEDs (the AW9120 driver: /sys/class/leds/aw9120_led/echoux, "solid" and up to 13
 // bytes in hex; brightness scales the white ones).  The main loop plays animations (led_frames.h draws them),
 // never blocking: tick() draws the frame due, every call.  Before this runs, the LED driver pulses the button blue
-// while the kernel starts
+// while the kernel starts.
+//
+// One RGB LED instead (the Echo Sub's, the AW9110 driver: /sys/class/leds/sub:rgb, a multicolor LED): the same
+// animations and states, each frame folded into the one colour (single_rgb): the button's colour where it has one,
+// else the ring's white at its average level (so the volume bar is a white as bright as the volume), the ring's white
+// scaled by the brightness setting as the AW9120 scales it
 #pragma once
 
 #include <chrono>
@@ -12,6 +17,7 @@
 
 class LinkLeds {
 public:
+    explicit LinkLeds(bool single_rgb = false) : single_(single_rgb) {}
     // How long the button has been held now (the HOLD animation follows it)
     std::function<int()> held_ms;
 
@@ -47,6 +53,9 @@ private:
     void rest_changed();
     void update_status();
     bool write(const uint8_t* bytes, int n);
+    bool write_rgb(const uint8_t* bytes, int n);
+    bool single_ = false;
+    bool rgb_on_ = false;           // the multicolor LED's brightness set to its full (once)
 
     LedAnim anim_ = LedAnim::NONE;
     std::chrono::steady_clock::time_point start_{}, last_frame_{};

@@ -172,6 +172,23 @@ int main() {
     unknown.playing = true;
     check(button_action(1, "play_pause", unknown) == A::PAUSE, "no state from the server yet: pause is tried");
 
+    // One RGB LED (the Sub): the button's colour where there is one, else the ring's average white by the brightness
+    {
+        uint8_t f[13] = {}, c[3];
+        f[LED_BLUE] = 0x20;
+        f[LED_WHITE] = 0xff;
+        led_fold_rgb(f, 13, 40, c);
+        check(c[0] == 0 && c[1] == 0 && c[2] == 0x20, "one LED: the button's colour (red, green, blue order)");
+        uint8_t g[13] = {};
+        led_volume_bar(50, g);
+        led_fold_rgb(g, 13, 100, c);
+        check(c[0] == c[1] && c[1] == c[2] && c[0] >= 0x70 && c[0] <= 0x80, "one LED: the volume bar as a white that bright");
+        led_fold_rgb(g, 13, 0, c);
+        check(c[0] == 0, "one LED: the white dark at brightness 0");
+        led_fold_rgb(nullptr, 0, 40, c);
+        check(c[0] == 0 && c[1] == 0 && c[2] == 0, "one LED: dark for an empty frame");
+    }
+
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

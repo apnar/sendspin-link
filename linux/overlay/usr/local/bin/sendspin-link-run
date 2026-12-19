@@ -32,10 +32,16 @@ if [ -f $S/factory-reset ]; then
     /usr/local/bin/link-net reset >> $L 2>&1
     echo "=== factory reset done" >> $L
 fi
-# The mDNS host: network.conf's HOSTNAME, else echo-link-<the MAC's last three bytes> (as link-net and the ESPHome
-# node name: two Links never share a default).  NAME= there is an older place for the name: settings.conf's wins
+# The mDNS host: network.conf's HOSTNAME, else the board's, echo-link- or echo-sub-, and the MAC's last three bytes
+# (as link-net and the ESPHome node name: two units never share a default): Ethernet's, else (an Echo Sub has none)
+# the unit's own Wi-Fi MAC from its IDME record.  NAME= there is an older place for the name: settings.conf's wins
+case "$(tr '\0' ' ' 2> /dev/null < /proc/device-tree/compatible)" in
+    *amzn,pablo*) NAME="Echo Sub" HOST=echo-sub ;;
+    *) NAME="Echo Link" HOST=echo-link ;;
+esac
 MAC=$(tr -d ':' 2> /dev/null < /sys/class/net/eth0/address)
-NAME="Echo Link" HOSTNAME=echo-link${MAC:+-$(echo "$MAC" | tail -c 7)}
+[ -n "$MAC" ] || MAC=$(tr -d '\000\n\r ' 2> /dev/null < /proc/device-tree/idme/mac_addr/value)
+HOSTNAME=$HOST${MAC:+-$(echo "$MAC" | tail -c 7 | tr 'A-F' 'a-f')}
 # shellcheck source=/dev/null
 [ -f $C/network.conf ] && . $C/network.conf
 # Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>

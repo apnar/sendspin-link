@@ -70,10 +70,14 @@ WAIT=${LINK_NET_WAIT:-90}
 
 uptime_s() { cut -d. -f1 $R/proc/uptime; }
 
-# echo-link-<the MAC's last three bytes>: the default host name (as sendspin-link-run and the ESPHome node name)
+# echo-link- (an Echo Sub: echo-sub-) and the MAC's last three bytes: the default host name (as sendspin-link-run and
+# the ESPHome node name); the MAC Ethernet's, else (a Sub has none) the unit's own Wi-Fi MAC from its IDME record
 default_host() {
+    host=echo-link
+    case "$(tr '\0' ' ' 2> /dev/null < $R/proc/device-tree/compatible)" in *amzn,pablo*) host=echo-sub ;; esac
     mac=$(tr -d ':' 2> /dev/null < $R/sys/class/net/eth0/address)
-    echo "echo-link${mac:+-$(echo "$mac" | tail -c 7)}"
+    [ -n "$mac" ] || mac=$(idme mac_addr 2> /dev/null)
+    echo "$host${mac:+-$(echo "$mac" | tail -c 7 | tr 'A-F' 'a-f')}"
 }
 
 load() {
@@ -87,7 +91,10 @@ wanted() {
     case "$CONNECTION" in
         ethernet) echo eth0 ;;
         wifi) echo wlan0 ;;
-        *) if [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0; else echo wlan0; fi ;;
+        # (a unit with no Ethernet at all, an Echo Sub: Wi-Fi)
+        *) if [ ! -e $R/sys/class/net/eth0 ]; then echo wlan0
+           elif [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0
+           else echo wlan0; fi ;;
     esac
 }
 

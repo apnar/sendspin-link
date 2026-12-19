@@ -6,6 +6,10 @@
 // Windowed sinc, 32 taps (Kaiser, beta 8), 256 phases interpolated between: at a ratio of exactly 1 and a whole
 // position it passes the samples through unchanged; off it, flat to about 20 kHz at 44.1 kHz.  Stereo, int16 in,
 // int16 out.  Pure (tests/bt_proto_test.cpp).
+//
+// It also converts a rate where the output takes only one (the Echo Sub's 48 kHz, alsa_output.h device_rate): the
+// nominal ratio (set_nominal, 44.1 into 48 kHz: 0.91875), the drift's ratio on top of it.  Upsampling only (a
+// nominal below 1 or at it): the filter's cut-off is the input's Nyquist, which is all a step up needs.
 #pragma once
 
 #include <algorithm>
@@ -38,13 +42,15 @@ public:
     }
 
     // Input frames per output frame: above 1 plays faster (the buffer drains), below slower
-    void set_ratio(double r) { step_ = std::clamp(r, 1.0 - MAX_DEVIATION, 1.0 + MAX_DEVIATION); }
+    void set_ratio(double r) { step_ = nominal_ * std::clamp(r, 1.0 - MAX_DEVIATION, 1.0 + MAX_DEVIATION); }
     double ratio() const { return step_; }
+    // Input frames per output frame before the drift (input rate / output rate; 1: the same rate).  Then reset()
+    void set_nominal(double n) { nominal_ = std::clamp(n, 0.25, 1.0); }
 
     void reset() {
         hist_.assign(static_cast<size_t>(TAPS) * 2, 0);
         pos_ = TAPS / 2.0 - 1;   // the newest whole sample the filter can center on, with the history all silence
-        step_ = 1.0;
+        step_ = nominal_;
     }
 
     // Takes all of in (frames stereo frames), writes what it can make of it to out (room for out_max frames, at
@@ -101,5 +107,5 @@ private:
 
     std::array<std::array<float, TAPS>, PHASES + 1> table_{};
     std::vector<int16_t> hist_;
-    double pos_ = 0, step_ = 1.0;
+    double pos_ = 0, step_ = 1.0, nominal_ = 1.0;
 };

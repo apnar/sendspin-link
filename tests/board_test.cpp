@@ -45,11 +45,11 @@ int main() {
 
     // the Sub: a woofer, no inputs or outputs to choose, no knob or ring; its crossover and the rest kept
     for (const char* k : {"input", "line_in", "line_in_gain", "monitor", "line_out", "digital_out", "hp_mutes_rca",
-                          "sub_out", "mains_highpass", "treble", "balance", "rca_mono", "knob_step", "visualizer",
-                          "led_volume", "button_color"})
+                          "sub_out", "mains_highpass", "bass", "treble", "balance", "rca_mono", "knob_step",
+                          "visualizer", "led_volume", "button_color", "hires"})
         check(!offers("sub", k), std::string("the Sub lacks ") + k);
-    for (const char* k : {"name", "max_volume", "sub_crossover", "sub_level", "sub_polarity", "sub_delay", "bass",
-                          "button", "led_brightness", "status_light", "bluetooth_audio", "hires"})
+    for (const char* k : {"name", "max_volume", "sub_crossover", "sub_level", "sub_polarity", "sub_delay",
+                          "button", "led_brightness", "status_light", "bluetooth_audio"})
         check(offers("sub", k), std::string("the Sub offers ") + k);
 
     // the PC: its line in (the stand-in's tone) and the settings with no hardware

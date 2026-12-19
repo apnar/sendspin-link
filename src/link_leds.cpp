@@ -8,7 +8,26 @@
 #include <algorithm>
 #include <cstring>
 
+bool LinkLeds::write_rgb(const uint8_t* bytes, int n) {
+    if (!rgb_on_) {
+        int fd = ::open("/sys/class/leds/sub:rgb/brightness", O_WRONLY | O_CLOEXEC);
+        if (fd < 0) return false;
+        rgb_on_ = ::write(fd, "255", 3) == 3;
+        ::close(fd);
+    }
+    uint8_t c[3];
+    led_fold_rgb(bytes, n, pct_, c);
+    int fd = ::open("/sys/class/leds/sub:rgb/multi_intensity", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[16];
+    const int len = std::snprintf(buf, sizeof buf, "%u %u %u", c[0], c[1], c[2]);   // the driver's red, green, blue
+    const bool ok = ::write(fd, buf, static_cast<size_t>(len)) == len;
+    ::close(fd);
+    return ok;
+}
+
 bool LinkLeds::write(const uint8_t* bytes, int n) {
+    if (single_) return write_rgb(bytes, n);
     int fd = ::open("/sys/class/leds/aw9120_led/echoux", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return false;
     char buf[8 + 2 * 13] = "solid ";
@@ -26,6 +45,10 @@ void LinkLeds::set_brightness(int pct) {
     pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
     pct_ = pct;
     update_status();
+    if (single_) {   // (the white is scaled in the colour written: the next frame has it)
+        last_valid_ = false;
+        return;
+    }
     int fd = ::open("/sys/class/leds/aw9120_led/brightness", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
     char b[8];

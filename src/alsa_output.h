@@ -15,6 +15,11 @@
 //     could not save, a write error, a stall): the library counts it as queued until then;
 //   - non-blocking (pcm_io.h): a device that stops taking audio for a second is dropped and prepared again (counted
 //     as a stall), and close() never waits on it; the thread runs SCHED_FIFO.
+//
+// A woofer's output (Layout::WOOFER, the Echo Sub: its DL1 memory interface into the internal codec's line out): 2
+// channels, both the crossover's sub (the low-pass of (L + R) / 2, crossover.h), at 48 kHz only (the card takes no
+// other: device_rate says so, and a stream at another rate is refused); the volume is in the samples: set_muted
+// silences them and set_digital_att is the woofer's attenuation, both one 2 ms glide (no click).
 #pragma once
 
 #include "crossover.h"
@@ -41,16 +46,23 @@ public:
     AlsaOutput(const AlsaOutput&) = delete;
     AlsaOutput& operator=(const AlsaOutput&) = delete;
 
+    // The board's output, once, before the first configure()
+    enum class Layout { LINK, WOOFER };
+    void set_layout(Layout l) { layout_ = l; }
+    // The rate a stream of this rate plays at: its own (the Link), or the one rate a woofer's output takes (a
+    // Bluetooth feeder resamples to it, bt_audio.h)
+    uint32_t device_rate(uint32_t rate) const { return layout_ == Layout::WOOFER ? WOOFER_RATE : rate; }
     bool configure(uint32_t rate, uint8_t channels, uint8_t bits);
     size_t write(const uint8_t* data, size_t len, uint32_t timeout_ms);
     void clear();
     void set_volume(uint8_t) {}      // the CS42526's own volume (link_hw.h): nothing done to the samples
-    void set_muted(bool) {}
+    void set_muted(bool m) { muted_.store(m); }   // a woofer: silence in the samples (any thread); the Link: its DAC
     void set_bass(const BassConfig& c) { xover_.set(c); }   // any thread
     void set_tone(const ToneConfig& t) { xover_.set_tone(t); }   // any thread
     void set_sub_trim(int halfdb) { xover_.set_trim(halfdb); }   // any thread (dac_volume.h: what AOUT3 cannot give)
     // The headphone / S/PDIF pair's samples (dac_volume.h digital_att): 0 as they are (bit-exact), n > 0 attenuated by
-    // n half dB with TPDF dither, -1 silent; changes glide over about 10 ms.  Any thread
+    // n half dB with TPDF dither, -1 silent; changes glide over about 10 ms.  A woofer: its volume (n half dB down,
+    // no dither: 24-bit samples, the codec dithers its own).  Any thread
     void set_digital_att(int halfdb) { digital_att_.store(halfdb); }
     void close();
     // Frames written and not yet taken by the output's thread (-1: not configured): how far ahead a writer is
@@ -60,7 +72,8 @@ public:
     uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
     uint32_t stalls() const { return stalls_.load(std::memory_order_relaxed); }
 
-    static constexpr int CARD = 0, DEVICE = 0, OUT_CHANNELS = 6;
+    static constexpr int CARD = 0, DEVICE = 0, OUT_CHANNELS = 6, WOOFER_CHANNELS = 2;
+    static constexpr uint32_t WOOFER_RATE = 48000;
     static constexpr uint32_t PERIOD_MS = 10, PERIODS = 4;   // 40 ms in the DMA buffer
     static constexpr int STALL_MS = 1000;
 
@@ -85,6 +98,9 @@ private:
     size_t frame_bytes_ = 0;
     std::atomic<uint32_t> underruns_{0}, stalls_{0};
     std::atomic<int> digital_att_{0};
+    Layout layout_ = Layout::LINK;
+    int out_ch_ = OUT_CHANNELS;          // the device's channels (configure(), from the layout)
+    std::atomic<bool> muted_{false};
 
     std::vector<uint8_t> ring_;
     size_t head_ = 0, tail_ = 0, fill_ = 0;

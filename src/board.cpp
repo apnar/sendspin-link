@@ -13,9 +13,8 @@ namespace {
 //         id      model        host         hw     in     hp     line   dig    sub    woof   knob   ring   eth
 constexpr std::array<BoardCaps, 4> BOARDS = {{
         {"link", "Echo Link", "echo-link", true,  true,  true,  true,  true,  true,  false, true,  true,  true},
-        // The Echo Sub (pablo): one amplified woofer (a TLV320AIC32x4 into an external amplifier), the action button,
-        // an AW9110 LED driver, Wi-Fi only (its tree disables the Ethernet MAC).  No board class yet: the network,
-        // the protocol and the page, without its hardware
+        // The Echo Sub (pablo): one amplified woofer (the MT8167's internal codec into an external amplifier), the action button,
+        // an AW9110 LED driver (one RGB LED), Wi-Fi only (its tree disables the Ethernet MAC): sub_hw.h
         {"sub",  "Echo Sub",  "echo-sub",  true,  false, false, false, false, false, true,  false, false, false},
         // A PC: stand-ins, named as a Link (the protocol tests and their snapshots know it as one); its line in a tone
         {"host", "Echo Link", "echo-link", false, true,  false, false, false, false, false, false, false, true},

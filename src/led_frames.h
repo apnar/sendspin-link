@@ -45,4 +45,7 @@ void led_volume_bar(uint8_t volume, uint8_t b[13]);
 // loudness (0..65535); beat, the whole ring flashing on each beat and fading over 200 ms (since: ms since the beat,
 // downbeat: brighter).  The button is left as the status light has it
 void led_visual(bool beat_mode, uint16_t loudness, long since_beat_ms, bool downbeat, const uint8_t status[3], uint8_t b[13]);
+// A frame folded into one RGB LED's red, green, blue (link_leds.h single_rgb): the button's colour where it has one,
+// else the ring's average white, scaled by the brightness (pct)
+void led_fold_rgb(const uint8_t* bytes, int n, int pct, uint8_t rgb[3]);
 inline void led_status(const uint8_t status[3], uint8_t b[13]) { b[LED_RED] = status[0]; b[LED_GREEN] = status[1]; b[LED_BLUE] = status[2]; }

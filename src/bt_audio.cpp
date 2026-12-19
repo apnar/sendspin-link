@@ -785,7 +785,7 @@ void BtAudio::feed() {
 #endif
     DriftResampler rs;
     std::vector<int16_t> in, out;
-    uint32_t gen_out = 0, gen_fifo = UINT32_MAX, rate = 0;
+    uint32_t gen_out = 0, gen_fifo = UINT32_MAX, rate = 0, out_rate = 0;
     bool prebuffer = true;
     double ema = -1;
     // Each turn waits for a packet from the phone (or 20 ms) unless the last one wrote: never a turn that does nothing
@@ -826,10 +826,12 @@ void BtAudio::feed() {
         }
         if (granted != gen_out || fifo_rate != rate || fgen != gen_fifo) {
             if (sl::mono_ms() < configure_retry_ms) continue;
-            if (!hooks_.configure(fifo_rate)) {
+            out_rate = hooks_.configure(fifo_rate);
+            if (!out_rate) {
                 configure_retry_ms = sl::mono_ms() + 1000;   // (an output that will not take it: not every packet)
                 continue;
             }
+            rs.set_nominal(static_cast<double>(fifo_rate) / out_rate);
             gen_out = granted;
             rate = fifo_rate;
             gen_fifo = fgen;
@@ -844,7 +846,7 @@ void BtAudio::feed() {
         }
         const long ahead = hooks_.buffered();
         if (ahead < 0) continue;
-        if (ahead > static_cast<long>(rate) * OUT_AHEAD_MS / 1000) {
+        if (ahead > static_cast<long>(out_rate) * OUT_AHEAD_MS / 1000) {
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
             wait = false;
             continue;
@@ -853,7 +855,8 @@ void BtAudio::feed() {
         ema = ema < 0 ? static_cast<double>(fill) : ema + 0.005 * (static_cast<double>(fill) - ema);
         const double err_s = (ema - static_cast<double>(target)) / rate;
         rs.set_ratio(1.0 + std::clamp(err_s * 0.02, -0.003, 0.003));
-        const size_t want = static_cast<size_t>(std::ceil(rate / 100.0 * rs.ratio()));
+        // (10 ms of the output's frames: the input's frames they take)
+        const size_t want = static_cast<size_t>(std::ceil(out_rate / 100.0 * rs.ratio()));
         in.assign(want * 2, 0);
         size_t got = 0;
         {
@@ -879,7 +882,7 @@ void BtAudio::feed() {
         } else {
             wait = false;   // (more may be waiting: the next turn looks at once)
         }
-        out.resize(want * 2 + 64);
+        out.resize((static_cast<size_t>(static_cast<double>(want) / rs.ratio()) + 32) * 2);
         const size_t made = rs.process(in.data(), want, out.data(), out.size() / 2);
         if (made && hooks_.write(reinterpret_cast<const uint8_t*>(out.data()), made * 4, 100) == OutputFns::NOT_OURS)
             gen_out = 0;

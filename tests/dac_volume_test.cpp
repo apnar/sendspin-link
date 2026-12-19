@@ -109,6 +109,21 @@ int main() {
     o = dac::levels(in);
     check(o.aout1 > 0 && o.aout3 > 0, "headphones out: the RCA outputs back");
 
+    // The Sub's woofer (dac::woofer): 100 % at 0 dB in the samples, the same taper, the sub level on top (the trim
+    // above 0 dB), silence muted
+    {
+        using dac::woofer::level;
+        check(level(100, false, 0).att == 0 && level(100, false, 0).trim == 0 && !level(100, false, 0).silent,
+              "woofer: 100 % is 0 dB");
+        check(level(50, false, 0).att == 24 && level(50, false, 0).trim == 0, "woofer: 50 % is -12 dB");
+        check(level(100, false, 6).att == 0 && level(100, false, 6).trim == 12, "woofer: a +6 dB sub level is the trim");
+        check(level(100, false, 40).trim == 24, "woofer: the sub level held to +12 dB");
+        check(level(50, false, 6).att == 12 && level(50, false, 6).trim == 0, "woofer: -12 dB and +6 dB is -6 dB");
+        check(level(1, false, -12).att == 184, "woofer: 1 % at -12 dB is -92 dB");
+        check(level(0.0001, false, 0).att == dac::woofer::FLOOR_HALFDB, "woofer: the taper's bottom is -100 dB");
+        check(level(0, false, 0).silent && level(80, true, 0).silent, "woofer: 0 % and muted are silence");
+    }
+
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

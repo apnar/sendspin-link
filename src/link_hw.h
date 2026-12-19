@@ -16,15 +16,13 @@
 //            silence and not noise; in automatic mode, after FALLBACK_S of it, the RCA jacks are used until PCM is
 //            heard again.  Headphones: the "headphone-jack" switch (SW_HEADPHONE_INSERT, GPIO14).
 //   LEDs:    link_leds.h (the AW9120 driver), their animations led_frames.h.
-//   Controls: link_controls.h (the knob and the action button).
+//   Controls: link_controls.h (the knob and the action button).  Both through echo_board.h.
 #pragma once
 
-#include "board.h"
+#include "echo_board.h"
 #include "crossover.h"
 
 #include "alsa_ctl.h"
-#include "link_controls.h"
-#include "link_leds.h"
 
 #include <atomic>
 #include <functional>
@@ -34,7 +32,7 @@
 #include <cstdint>
 #include <thread>
 
-class LinkHw final : public Board {
+class LinkHw final : public EchoBoard {
 public:
     explicit LinkHw(int verbose);
     ~LinkHw() override;
@@ -66,35 +64,6 @@ public:
     bool digital_no_pcm() const override { return no_pcm_muted_; }
     static constexpr int FALLBACK_S = 5;
 
-    // The LEDs (link_leds.h) and the controls (link_controls.h), for the main loop
-    void leds_volume(uint8_t volume, bool now = true) override { leds_.volume(volume, now); }
-    void leds_ready(uint8_t volume) override { leds_.ready(volume); }
-    void leds_connected() override { leds_.connected(); }
-    void leds_tick() override { leds_.tick(); }
-    void leds_off() override { leds_.off(); }
-    void leds_hold(int held_ms, int full_ms) override { leds_.hold(held_ms, full_ms); }
-    void leds_reset_done() override { leds_.reset_done(); }
-    void leds_setup(int mode) override { leds_.setup(mode); }
-    void leds_bt_pairing(bool on) override { leds_.bt_pairing(on); }
-    void leds_confirm(bool on) override { leds_.confirm(on); }
-    void leds_muted(bool on) override { leds_.muted(on); }
-    void leds_net_down(bool on) override { leds_.net_down(on); }
-    void leds_visual(bool beat, uint16_t loudness, long since_beat_ms, bool downbeat) override {
-        leds_.visual(beat, loudness, since_beat_ms, downbeat);
-    }
-    void leds_visual_off() override { leds_.visual_off(); }
-    void leds_identify() override { leds_.identify(); }
-    void leds_authorized() override { leds_.authorized(); }
-    void set_led_brightness(int pct) override { leds_.set_brightness(pct); }
-    void set_led_volume(bool on) override { leds_.set_show_volume(on); }
-    void set_status_light(bool on) override { leds_.set_status_light(on); }
-    void leds_status_ok(bool ok) override { leds_.set_status_ok(ok); }
-    void leds_status_music(int32_t rgb) override { leds_.set_status_music(rgb); }
-    bool start_controls() override { return controls_.start(); }
-    int take_knob() override { return controls_.take_knob(); }
-    int take_presses() override { return controls_.take_presses(); }
-    int held_ms() const override { return controls_.held_ms(); }
-    bool take_long_hold(int ms) override { return controls_.take_long_hold(ms); }
 
 private:
     void apply_input(Input i);
@@ -134,6 +103,4 @@ private:
     int probe_ticks_ = 0;
     int read_pcm() const;               // 1 PCM, 0 none, -1 unknown
 
-    LinkLeds leds_;
-    LinkControls controls_;
 };

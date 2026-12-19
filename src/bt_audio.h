@@ -51,7 +51,9 @@ public:
     struct Hooks {
         std::function<uint32_t()> granted;         // the output given to Bluetooth: a count that grows with each
                                                    // grant (0: not ours)
-        std::function<bool(uint32_t rate)> configure;                         // stereo, 16 bits
+        // stereo, 16 bits: the rate the output runs at for it (its own, or the one the output takes: resampled
+        // to), 0 when it will not
+        std::function<uint32_t(uint32_t rate)> configure;
         std::function<size_t(const uint8_t*, size_t, uint32_t)> write;      // OutputFns::NOT_OURS when not ours
         std::function<long()> buffered;            // frames in the output not yet played (< 0: not ours)
         std::function<void(int pct)> volume;       // the phone set its volume (0..100); on the reading thread

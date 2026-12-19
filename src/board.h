@@ -7,10 +7,10 @@
 //               and the main loop calls them all the same; what a board has is in caps(), for the parts that offer a
 //               choice (settings, the page, Home Assistant's entities, the source role).
 //   BoardCaps:  what a board has.  A capability that is off hides its settings and entities; their values are kept.
-//   Boards:     link (the Echo Link: link_hw.h), host (a PC's stand-ins: host_audio.h) and none (an Echo whose tree
-//               names no board this build knows: the network, the player's protocol and the page, no hardware).
-//               --board names one instead of the device tree's (the host build takes link's or sub's caps that way,
-//               for the page).  The sub has caps and no class yet.
+//   Boards:     link (the Echo Link: link_hw.h), sub (the Echo Sub: sub_hw.h), host (a PC's stand-ins: host_audio.h)
+//               and none (an Echo whose tree names no board this build knows: the network, the player's protocol and
+//               the page, no hardware).  --board names one instead of the device tree's (the host build takes link's
+//               or sub's caps that way, for the page).
 #pragma once
 
 #include "crossover.h"
@@ -65,6 +65,9 @@ public:
     // attenuation the output thread gives the digital outputs' samples
     std::function<void(int)> on_sub_trim;
     std::function<void(int)> on_digital_att;
+    // Set once, before the first set_volume: the output's samples silenced or not (a board whose DAC has no mute it
+    // can use: the Sub, alsa_output.h set_muted)
+    std::function<void(bool)> on_silence;
 
     // The inputs (main loop)
     virtual void set_input_mode(InputMode) {}

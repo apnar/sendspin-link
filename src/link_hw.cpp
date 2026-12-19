@@ -46,7 +46,7 @@ std::string find_pcm_file() {
 
 }  // namespace
 
-LinkHw::LinkHw(int) : Board(*board_caps("link")) { leds_.held_ms = [this] { return controls_.held_ms(); }; }
+LinkHw::LinkHw(int) : EchoBoard(*board_caps("link"), false) {}
 
 int LinkHw::read_pcm() const {
     if (pcm_path_.empty()) return -1;

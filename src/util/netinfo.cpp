@@ -151,14 +151,34 @@ bool mac(const std::string& iface, uint8_t out[6]) {
     return any != 0;
 }
 
+// The unit's own Wi-Fi MAC from its IDME record (lk's copy in the device tree: 12 hex digits), which link-net gives
+// wlan0: an Echo Sub's, which has no eth0, before its Wi-Fi is loaded
+static bool idme_mac(uint8_t* m) {
+    std::string v;
+    if (!fs::read_all("/proc/device-tree/idme/mac_addr/value", &v, 64)) return false;
+    auto hex = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    };
+    if (v.size() < 12) return false;
+    unsigned all = 0, ones = 0xff;
+    for (int i = 0; i < 6; i++) {
+        const int hi = hex(v[2 * i]), lo = hex(v[2 * i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        m[i] = static_cast<uint8_t>(hi << 4 | lo);
+        all |= m[i];
+        ones &= m[i];
+    }
+    return all != 0 && ones != 0xff;   // (not an empty record's zeros or erased flash's ones)
+}
+
 std::string device_mac() {
     uint8_t m[6];
-    bool ok = mac("eth0", m);
-    if (!ok) {
+    bool ok = mac("eth0", m) || idme_mac(m) || mac("wlan0", m);
+    if (!ok) {   // a PC: any interface but loopback and a USB gadget's (whose MAC is new at every boot)
         ifaddrs* ifs = nullptr;
         if (!getifaddrs(&ifs)) {
             for (ifaddrs* i = ifs; i && !ok; i = i->ifa_next)
-                if (!(i->ifa_flags & IFF_LOOPBACK)) ok = mac(i->ifa_name, m);
+                if (!(i->ifa_flags & IFF_LOOPBACK) && std::strncmp(i->ifa_name, "usb", 3) != 0) ok = mac(i->ifa_name, m);
             freeifaddrs(ifs);
         }
     }

@@ -303,6 +303,17 @@ printf '02:11:22:a1:b2:c3\n' > "$R/sys/class/net/eth0/address"
 "$LN" up > /dev/null 2>&1
 check "$(grep -q 'hostname echo-link-a1b2c3' "$R/calls"; echo $?)" "default host name: echo-link-a1b2c3"
 
+# An Echo Sub: no Ethernet at all, so Wi-Fi, and echo-sub- with the unit's own Wi-Fi MAC from its IDME record
+fresh
+rm "$R/data/sendspin-link/config/network.conf"
+rm -r "$R/sys/class/net/eth0"
+mkdir -p "$R/proc/device-tree/idme/mac_addr"
+printf 'amzn,pablo-pvt\0amzn,pablo\0mediatek,mt8167\0' > "$R/proc/device-tree/compatible"
+printf '689A87D4E5F6\0' > "$R/proc/device-tree/idme/mac_addr/value"
+"$LN" up > /dev/null 2>&1
+check "$(grep -q 'hostname echo-sub-d4e5f6' "$R/calls"; echo $?)" "a Sub's default host name: echo-sub- and its IDME Wi-Fi MAC"
+check "$(is "$(cat "$R/run/link-net.iface" 2>/dev/null)" wlan0)" "a Sub (no eth0): Wi-Fi"
+
 echo
 [ $fails = 0 ] && echo "all passed" || echo "$fails failed"
 exit $((fails > 0))

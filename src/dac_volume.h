@@ -74,4 +74,35 @@ inline Levels levels(const Inputs& in) {
     return o;
 }
 
+// The Echo Sub's woofer: the MT8167 internal codec's line out (kernel patch 2003), its analog gain left at Fire
+// OS's +4 dB ("Voice Amp Playback Volume" 11 of 0..15, 2 dB steps: too coarse for a volume), so the volume is in the
+// samples: an attenuation in half-dB steps (alsa_output.h set_digital_att, which the woofer's output glides to) and
+// above 0 dB the crossover's trim (set_sub_trim), as the Link's sub out takes what its DAC cannot give.  The
+// player's 100 % is 0 dB in the samples (a full-scale stream 3 dB under full scale after the crossover's pad, as the
+// Link's outputs at 100 %); the sub level on top, up to +12 dB, only a level above 0 can clip.  The same 40 log10
+// taper as value(), down to -100 dB; the player muted or at 0 % is silence in the samples (on_silence).
+namespace woofer {
+
+constexpr long LINE_OUT_GAIN = 11;     // "Voice Amp Playback Volume": +4 dB, the codec's (and Fire OS's) default
+constexpr int FLOOR_HALFDB = 200;      // -100 dB: the taper's bottom
+
+struct Level {
+    int att = 0;           // set_digital_att: half dB down, 0 as they are
+    int trim = 0;          // set_sub_trim: half dB up
+    bool silent = true;    // the samples silenced (muted, or 0 %)
+};
+
+inline Level level(double player_pct, bool muted, int level_db) {
+    Level o;
+    o.silent = muted || player_pct <= 0;
+    if (o.silent) return o;
+    const double db = 40.0 * std::log10(std::min(player_pct, 100.0) / 100.0);
+    const long half = std::lround(db * 2.0) + 2L * std::clamp(level_db, -12, 12);
+    o.att = static_cast<int>(std::clamp(-half, 0L, static_cast<long>(FLOOR_HALFDB)));
+    o.trim = static_cast<int>(std::clamp(half, 0L, 24L));
+    return o;
+}
+
+}  // namespace woofer
+
 }  // namespace dac

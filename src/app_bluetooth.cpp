@@ -13,7 +13,8 @@ void App::start_bluetooth() {
     h.granted = [this] { return owner_.load() == Owner::BLUETOOTH ? bt_grant_.load() : 0u; };
     h.configure = [this, out](uint32_t rate) {
         std::lock_guard<std::mutex> l(out_mu_);
-        return owner_.load() == Owner::BLUETOOTH && out->configure(rate, 2, 16);
+        const uint32_t r = out->device_rate(rate);
+        return owner_.load() == Owner::BLUETOOTH && out->configure(r, 2, 16) ? r : 0u;
     };
     h.write = [this, out](const uint8_t* d, size_t n, uint32_t t) {
         std::lock_guard<std::mutex> l(out_mu_);

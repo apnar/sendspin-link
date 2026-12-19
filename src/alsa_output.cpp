@@ -31,6 +31,10 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
         LOGW("output", "%u Hz %u ch %u-bit audio not handled", rate, channels, bits);
         return false;
     }
+    if (layout_ == Layout::WOOFER && rate != WOOFER_RATE) {
+        LOGW("output", "%u Hz: the woofer's output takes %u Hz only", rate, WOOFER_RATE);
+        return false;
+    }
     if (pcm_ && rate == rate_ && channels == channels_ && bits == bits_) return true;
     if (pcm_) {
         // The old format's audio already taken plays out first (integration guide: it counts as queued until
@@ -46,7 +50,8 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
     auto pcm = make_pcm_();
     PcmConfig c;
     c.rate = rate;
-    c.channels = OUT_CHANNELS;
+    out_ch_ = layout_ == Layout::WOOFER ? WOOFER_CHANNELS : OUT_CHANNELS;
+    c.channels = static_cast<uint32_t>(out_ch_);
     c.sample_bits = 32;
     c.period = period_;
     c.periods = PERIODS;
@@ -62,7 +67,7 @@ bool AlsaOutput::configure(uint32_t rate, uint8_t channels, uint8_t bits) {
     run_.store(true);
     thread_ = std::thread([this] { run(); });
     LOGI("output", "ALSA card %d device %d, %u Hz %u-bit in, %u ch S24 out, %u ms x %u, latency %lld us",
-                 CARD, DEVICE, rate, bits, OUT_CHANNELS, PERIOD_MS, PERIODS, static_cast<long long>(latency_us_));
+                 CARD, DEVICE, rate, bits, out_ch_, PERIOD_MS, PERIODS, static_cast<long long>(latency_us_));
     return true;
 }
 
@@ -90,7 +95,7 @@ bool AlsaOutput::write_period(const int32_t* buf, unsigned& write_errors) {
     bool retried = false;
     int64_t stuck_since = 0;
     while (done < period_ && run_.load()) {
-        long r = pcm_->transfer(const_cast<int32_t*>(buf) + static_cast<size_t>(done) * OUT_CHANNELS, period_ - done);
+        long r = pcm_->transfer(const_cast<int32_t*>(buf) + static_cast<size_t>(done) * out_ch_, period_ - done);
         if (r > 0) {
             done += static_cast<uint32_t>(r);
             stuck_since = 0;
@@ -136,7 +141,12 @@ bool AlsaOutput::write_period(const int32_t* buf, unsigned& write_errors) {
 void AlsaOutput::run() {
     set_realtime("output", 60);
     std::vector<uint8_t> in(period_ * frame_bytes_);
-    std::vector<int32_t> out(static_cast<size_t>(period_) * OUT_CHANNELS);
+    std::vector<int32_t> out(static_cast<size_t>(period_) * out_ch_);
+    const bool woofer = layout_ == Layout::WOOFER;
+    // a woofer's mute and volume, gliding like the digital pair's gain: from where they stand (a first write before
+    // this thread's first look would otherwise play at unity for the glide's length)
+    const int att0 = digital_att_.load();
+    double mg = muted_.load() ? 0.0 : att0 < 0 ? 0.0 : att0 == 0 ? 1.0 : std::pow(10.0, -att0 / 40.0);
     unsigned write_errors = 0;
     // The digital pair's gain (set_digital_att): a one-pole glide to the target, 2 ms time constant
     double dg = 1.0;
@@ -152,6 +162,7 @@ void AlsaOutput::run() {
         const int att = digital_att_.load(std::memory_order_relaxed);
         const double dt = att < 0 ? 0.0 : att == 0 ? 1.0 : std::pow(10.0, -att / 40.0);
         const bool exact = dt == 1.0 && std::fabs(dg - 1.0) < 1e-9;
+        const double mt = muted_.load(std::memory_order_relaxed) ? 0.0 : 1.0;
         size_t got = take(in.data(), in.size());
         uint32_t frames = static_cast<uint32_t>(got / frame_bytes_);
         // To S24_LE (low 24 bits of a 32-bit word): the RCA pair through the crossover, the headphone / S/PDIF pair
@@ -173,6 +184,15 @@ void AlsaOutput::run() {
             }
             int32_t ml = s[0], mr = s[1], sub = 0;
             xover_.run(ml, mr, sub);
+            if (woofer) {   // both channels the sub (the codec's line out takes the left), at the volume
+                const double tw = mt * dt;   // set_digital_att: the woofer's volume (dac_volume.h woofer)
+                mg += (tw - mg) * dk;
+                if (std::fabs(mg - tw) < 1e-7) mg = tw;
+                const int32_t w = mg == 1.0 ? sub : static_cast<int32_t>(std::lround(sub * mg));
+                out[f * 2] = w;
+                out[f * 2 + 1] = w;
+                continue;
+            }
             int32_t* o = &out[f * OUT_CHANNELS];
             o[0] = ml; o[1] = mr;       // AOUT1: RCA
             if (exact) {
