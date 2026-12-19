@@ -335,7 +335,7 @@ here. All items **open** unless marked.
 | N4 | Parametric EQ on the RCA pair (5-10 bands, REW import) | med | small-medium | The biquads, glides and headroom rule exist; bass and treble only today | open |
 | N5 | Sync and lip-sync controls on the page | med | small | The output delay is shown but set only from the server; `-l` is command-line only. An AVR on optical adds tens of ms. Also a lower-latency monitor mode for a TV (60 ms today) | open |
 | N6 | Headphone behaviour | med | small | One volume for everything: plugging in headphones keeps the speaker volume. A remembered headphone volume and a headphone limit | open |
-| N7 | Crash evidence | med | small | "after a crash, or killed" is all a crash leaves. A backtrace from a signal handler into the log; pstore/ramoops for kernel panics (replaces the parked crash kernel); the last crash in diagnostics | open |
+| N7 | Crash evidence | med | small | "after a crash, or killed" is all a crash leaves. A backtrace from a signal handler into the log; pstore/ramoops for kernel panics (replaces the parked crash kernel); the last crash in diagnostics. First check on the hardware that lk leaves a reserved RAM region alone across a warm reboot (see [System ideas](#system-ideas-from-harmony-ng-v4-2026-12-19)) | open |
 | N8 | Soak telemetry | med | small | Counters that survive restarts (restarts by reason, underruns, mDNS cycles used, watchdog actions), a daily line in the log. Makes the beta exit a measurement | open |
 | N9 | Now playing on the page | low-med | small | Title, artist and artwork through the metadata role; the Control section has transport but no state beyond the format | open |
 | N10 | A reset for passing the unit on | low-med | small | The factory reset keeps the logs (Wi-Fi names, addresses), `netloss-*.txt`, the update folder, the SSH host keys and `authorized_keys` | open |
@@ -446,3 +446,16 @@ help, diagnostics ahead of the settings, rare tuning beside everyday choices, an
 | 4 | Tone, sub, input and brightness apply as they change; *restarts* marks and *Save and restart*; one rule for button styles; *Restart the player* and *Restore* ask first; no `alert()`; the log button toggles; 44 px buttons on touch screens; `role="status"`/`"alert"`, `<output>`; inline styles to classes; rows hidden that do nothing (the Wi-Fi rows on Ethernet only, the line-in's while it is off, the gain on a digital input) | done |
 | 5 | The tabs as a menu on the left from 1,000 px | done |
 | — | Hand check on a real phone: each tab, a deep link from the banner, a restart-save with another form unsaved, the captive portal | open (rendered and driven in headless Chromium against the Link's live data, on a phone's and a desktop's width) |
+
+## System ideas from harmony-ng v4 (2026-12-19)
+
+harmony-ng (the Harmony Hub firmware that moved to a mainline 6.18 LTS kernel first) shipped v4 with a few
+system-level changes. Each was weighed for the Link:
+
+| # | Idea | Status |
+|---|---|---|
+| S1 | **Persistent panic log** (pstore/ramoops): the kernel's last log kept in RAM across a reboot | open, as N7's kernel part. Needs a `reserved-memory` ramoops node in the DTS and `CONFIG_PSTORE_RAM`; first check that lk leaves that region alone on a warm reboot (a watchdog reset), or it gives nothing |
+| S2 | **Read-only SquashFS root per slot**: each slot's root one image file on userdata (`root-a.sqfs`, `root-b.sqfs`), loop-mounted by the initramfs, with `/var`, `/tmp` and `/run` on tmpfs. All writable state is already in `/data/sendspin-link/config` and `system/`, so no writable overlay is needed | open, to consider. For: a root that cannot drift or be changed by accident; an install writes and hashes one file instead of unpacking a tar; the initramfs could check the root against the release's signed checksums at boot. Against: build, initramfs and `link-update` changes; no editing a file in the root over SSH to try something (a tmpfs overlay as a debug option would cover that); the A/B system bundles already keep the root unchanged. lz4 or zstd rather than XZ (unpacking XZ is slow on the A35); space is no reason (1.5 GiB userdata) |
+| — | Own GPL drivers in place of vendor code | already so: every driver is a patch in `kernel/patches/`. The exception is the MT7668 Wi-Fi driver (MediaTek's vendor driver, about 217k lines); a clean rewrite is out of scope while it works. Upstreaming the small drivers: [upstream.md](upstream.md) |
+| — | Kernel futexes | already so: `CONFIG_FUTEX=y`, and musl uses them (harmony-ng's 2.6.31 kernel and old C library spun on the CPU instead) |
+| — | ZRAM swap | declined: their Hubs have 32 or 64 MB; the Link has 512 MB with the daemon at about 20 MB, and the daemon locks its memory for the audio thread, so swap would not be used |
