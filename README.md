@@ -309,8 +309,8 @@ clang-tidy, shellcheck and ruff are clean, and CI runs all of it on every push, 
 ThreadSanitizer, and the Link's binary once under qemu; a release is made only when all of it passes:
 [docs/daemon.md](docs/daemon.md#checks). The sources are pinned (dependencies by commit, the kernel and tools by
 sha256, Alpine's packages against `linux/packages.lock`, the workflows' actions by commit), and a weekly workflow
-builds the kernel and the root from scratch to show any drift, and runs every fuzzer for 15 minutes from the corpora
-CI keeps.
+builds the kernel and the root from scratch to show any drift. CI builds the fuzzers; they are run locally after a
+major change.
 
 ## Repository layout
 
@@ -350,7 +350,7 @@ tests/                  esphome_api_test.py (the ESPHome API against aioesphomea
 fuzz/                   libFuzzer harnesses (HTTP, ESPHome API, mDNS, settings forms, backups, Bluetooth GATT,
                         Bluetooth audio), seeds,
                         run.sh
-.github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, a minute of each fuzzer,
+.github/workflows/      ci (the Link and PC builds, the tests, ThreadSanitizer, the fuzzers built,
                         clang-tidy, shellcheck, ruff), release (for a tag: tools/release-assets.sh's files,
                         the bundle staged as a Link would; a pre-release for an -rc tag),
                         system (weekly: the kernel, the root and a release's files from scratch)

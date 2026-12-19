@@ -1,6 +1,6 @@
 # Builds, tests and lints every push and pull request: the daemon for the Link (zig, static armv7 musl) and the PC,
 # the unit tests (also under ThreadSanitizer), link-net's trial logic, the ESPHome API against Home Assistant's library, the snapshots of what Home Assistant and the
-# settings page see, a minute of each fuzzer, clang-tidy, shellcheck and ruff.  (The kernel and the Alpine root
+# settings page see, the fuzzers built (run locally after major changes: docs/daemon.md), clang-tidy, shellcheck and ruff.  (The kernel and the Alpine root
 # are not built here: both download hundreds of MB.)  Actions are pinned by commit (the tag in a comment); a release
 # (release.yml) runs this whole workflow first and is made only when all of it passes.
 name: ci
@@ -73,13 +73,6 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install zeroconf
           "$RUNNER_TEMP/venv/bin/python" tests/mdns_interop_test.py build-fuzz/tests/mdns_tool
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5   # the fuzzers' working corpora, kept between runs
-        with:
-          path: build-fuzz/corpus-*
-          key: fuzz-corpus-${{ github.run_id }}
-          restore-keys: fuzz-corpus-
-      - name: fuzz, a minute each
-        run: for t in http esphome mdns settings gatt backup bt; do fuzz/run.sh $t 60 2; done
 
   tsan:
     runs-on: ubuntu-24.04

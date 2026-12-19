@@ -349,7 +349,9 @@ cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIM
 
 Everything that reads from the network is fuzzed, the whole daemon goes through clang-tidy (clang 18 or later, with
 its sanitizer runtimes; zig's clang has neither), and the scripts through shellcheck. CI
-(`.github/workflows/ci.yml`) runs all of it on every push, with the Link and PC builds; the unit tests, and the
+(`.github/workflows/ci.yml`) runs all of it on every push, with the Link and PC builds, apart from the fuzzing itself: it
+builds the fuzzers, and they are run locally after a major change (below), at least a few minutes each for the
+parsers it touched; the unit tests, and the
 whole PC daemon driven by the route and API tests, also run under ThreadSanitizer. `system.yml` builds the kernel
 and the Alpine root from scratch weekly (pinned sources; package drift against `linux/packages.lock` shown), and
 `release.yml` builds the Link's player for a `v*` tag, the release the settings page's update check finds.

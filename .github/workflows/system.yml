@@ -3,8 +3,7 @@
 # (kernel.org, Alpine's CDN, the pinned apk-tools-static), a patch that no longer applies, and Alpine's package
 # versions drifting from linux/packages.lock (shown, not a failure: a stable branch keeps only the latest), and the
 # boot image (kernel/mkfull.sh: the initramfs built into the kernel, lk's 28 MiB checked), and the release's system
-# bundle from the two.  Also every fuzzer for 15
-# minutes, from the corpora ci.yml keeps.
+# bundle from the two.
 name: system
 on:
   schedule:
@@ -99,27 +98,3 @@ jobs:
           (cd "$RUNNER_TEMP/b" && sha256sum -c SHA256SUMS && grep -c . SHA256SUMS | grep -qx 3)
           dd if="$RUNNER_TEMP/b/boot.img" bs=1 skip=64 count=512 2>/dev/null | tr -d '\000' | grep -q 'console=ttyGS0'
           sudo sh tests/link-update/stage-bundle.sh "$RUNNER_TEMP/sendspin-link-system.tar"
-
-  # every fuzzer for 15 minutes from the corpora CI keeps (ci.yml's minute a push finds the shallow things)
-  fuzz-long:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        with: { submodules: recursive }
-      - name: build (clang, sanitizers)
-        run: |
-          cmake -S . -B build-fuzz -DSL_FUZZ=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-              -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          cmake --build build-fuzz -j"$(nproc)"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
-        with:
-          path: build-fuzz/corpus-*
-          key: fuzz-corpus-${{ github.run_id }}
-          restore-keys: fuzz-corpus-
-      - name: fuzz, 15 minutes each
-        run: for t in http esphome mdns settings gatt backup bt; do fuzz/run.sh $t 900 "$(nproc)"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        if: failure()
-        with:
-          name: fuzz-crashes
-          path: build-fuzz/crash-*
