@@ -61,7 +61,9 @@ elif [ -f "$H"/packages.lock ] && ! diff -u "$H"/packages.lock "$O"/packages.txt
     echo "the packages differ from linux/packages.lock (above)" >&2
     [ "${LOCK:-}" = strict ] && exit 1
 fi
-cp -a --remove-destination "$H"/overlay/. "$R"/   # replaces busybox symlinks (a file of ours in their place) instead of writing through them
+# --remove-destination: replaces busybox symlinks (a file of ours in their place) instead of writing through them;
+# --no-preserve=ownership: root's, not the checkout's owner (a CI runner's uid 1001 otherwise, the root folder too)
+cp -a --no-preserve=ownership --remove-destination "$H"/overlay/. "$R"/
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 # the project's release keys (keys/: one in use, one kept cold): link-update checks a downloaded release's signature
 # with them
@@ -76,5 +78,11 @@ install -d -m 700 "$R"/root/.ssh
 ln -sfn /data/sendspin-link/config/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
+# nothing in the root belongs to a user of the build machine (Alpine's own users are below 1000)
+if [ -n "$(find "$R" \( -uid +999 -o -gid +999 \) -print -quit)" ]; then
+    find "$R" \( -uid +999 -o -gid +999 \) -exec ls -lnd {} + | head >&2
+    echo "files above are owned by a build-machine user, not root" >&2
+    exit 1
+fi
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .
 ls -la "$O"/rootfs.tar
