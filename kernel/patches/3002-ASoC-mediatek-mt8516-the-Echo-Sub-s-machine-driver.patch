@@ -1,0 +1,275 @@
+Subject: ASoC: mediatek: mt8516: the Amazon Echo Sub's machine driver
+
+The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the MT8167's internal codec, its line out into the woofer's amplifier (enable GPIO105, mute GPIO106: on, unmuted 56 ms later, as Fire OS), 48 kHz only.  Fire OS 8888 plays the woofer so (mixer_paths.xml: LINEOUT Mux = VOICE_AMP, the I2S output off; the HAL's QuantumAudioStreamOutLidarLineout).  Amazon's tree also names a TLV320AIC32x4 on I2C2: production units have none (nothing answers there, under Fire OS's own kernel either).  From Amazon's GPL release for the Sub (pablo.c, pablo.dtsi).  Played on an Echo Sub 2026-12-19.
+
+---
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -342,4 +342,13 @@
+ 	  codename "sapphire": a CS42526 codec on the TDM output and a
+ 	  CS8422 S/PDIF receiver and input selector on the I2S input.
+ 
++config SND_SOC_MT8516_AMAZON_PABLO
++	tristate "ASoC Audio driver for the MT8167 based Amazon Echo Sub"
++	depends on SND_SOC_MT8516
++	select SND_SOC_MT8167_CODEC
++	help
++	  This adds the ASoC machine driver for the Amazon Echo Sub,
++	  codename "pablo": the MT8167's internal codec, its line out into
++	  the woofer's amplifier.
++
+ endmenu
+--- a/sound/soc/mediatek/mt8516/Makefile
++++ b/sound/soc/mediatek/mt8516/Makefile
+@@ -10,3 +10,4 @@
+ 
+ # machine driver
+ obj-$(CONFIG_SND_SOC_MT8516_AMAZON_SAPPHIRE) += mt8516-amazon-sapphire.o
++obj-$(CONFIG_SND_SOC_MT8516_AMAZON_PABLO) += mt8516-amazon-pablo.o
+--- a/sound/soc/mediatek/mt8516/mt8516-amazon-pablo.c
++++ b/sound/soc/mediatek/mt8516/mt8516-amazon-pablo.c
+@@ -0,0 +1,244 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Amazon Echo Sub ("pablo") ALSA SoC machine driver, MT8167 (MT8516 AFE).
++ *
++ * Playback only: the DL1 memory interface into the AFE's internal-DAC back end (INT ADDA, O03/O04), into the
++ * MT8167's internal codec, whose line out (the voice amplifier, from the left DAC: mono) feeds the woofer's
++ * amplifier.  So Fire OS plays it (8888's mixer_paths.xml, "normal-playback speaker": LINEOUT Mux = VOICE_AMP,
++ * the I2S output off; the audio HAL's QuantumAudioStreamOutLidarLineout), card 0 device 5, 48 kHz.  Amazon's
++ * device tree also names a TLV320AIC32x4 on I2C2: production units have none (nothing answers there, under
++ * Fire OS's own kernel either).
++ *
++ * The amplifier: GPIO105 enables it and GPIO106 mutes it (high: muted), Fire OS's Ext_Speaker_Amp_Switch and
++ * Ext_Speaker_Amp_Mute (pablo.c's pin states extamp-on/off, -unmute/-mute).  Fire OS, as a stream opens:
++ * enable, then unmute 56 ms later; as it closes: mute, then disable 56 ms later.  Here the same when DAPM powers
++ * the woofer up and down, and the back end's stop mutes it at once (before its hw_free stops the DAC), its start
++ * unmutes it again.
++ *
++ * Written for mainline from Amazon's GPL release for the Sub (pablo.c, pablo.dtsi, mt8167-afe-pcm.c's INT ADDA,
++ * mt8167-codec.c) and modelled on mt8516-amazon-sapphire.c.
++ */
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++
++/* Fire OS's own delay between enabling the amplifier and unmuting it (and back) */
++#define PABLO_AMP_SETTLE_MS	56
++
++enum {
++	DAI_LINK_DL1_PLAYBACK,
++	DAI_LINK_INT_ADDA,
++};
++
++struct pablo_priv {
++	struct gpio_desc *amp_enable;
++	struct gpio_desc *amp_mute;
++	bool amp_ready;		/* enabled and settled: a stream's start may unmute it */
++};
++
++static int pablo_woofer_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *kcontrol, int event)
++{
++	struct snd_soc_card *card = snd_soc_dapm_to_card(w->dapm);
++	struct pablo_priv *priv = snd_soc_card_get_drvdata(card);
++
++	if (SND_SOC_DAPM_EVENT_ON(event)) {
++		gpiod_set_value(priv->amp_mute, 1);
++		gpiod_set_value_cansleep(priv->amp_enable, 1);
++		msleep(PABLO_AMP_SETTLE_MS);
++		WRITE_ONCE(priv->amp_ready, true);
++		gpiod_set_value(priv->amp_mute, 0);
++	} else {
++		WRITE_ONCE(priv->amp_ready, false);
++		gpiod_set_value(priv->amp_mute, 1);
++		msleep(PABLO_AMP_SETTLE_MS);
++		gpiod_set_value_cansleep(priv->amp_enable, 0);
++	}
++	return 0;
++}
++
++/* The amplifier's mute around the stream: set on stop, released on start */
++static int pablo_be_trigger(struct snd_pcm_substream *substream, int cmd)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct pablo_priv *priv = snd_soc_card_get_drvdata(rtd->card);
++
++	switch (cmd) {
++	case SNDRV_PCM_TRIGGER_START:
++	case SNDRV_PCM_TRIGGER_RESUME:
++	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
++		if (READ_ONCE(priv->amp_ready))
++			gpiod_set_value(priv->amp_mute, 0);
++		break;
++	case SNDRV_PCM_TRIGGER_STOP:
++	case SNDRV_PCM_TRIGGER_SUSPEND:
++	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		gpiod_set_value(priv->amp_mute, 1);
++		break;
++	}
++	return 0;
++}
++
++static const struct snd_soc_ops pablo_be_ops = {
++	.trigger = pablo_be_trigger,
++};
++
++/* 48 kHz only, as Fire OS plays it: a woofer gains nothing from more, and the server resamples */
++static int pablo_fe_startup(struct snd_pcm_substream *substream)
++{
++	return snd_pcm_hw_constraint_single(substream->runtime, SNDRV_PCM_HW_PARAM_RATE, 48000);
++}
++
++static const struct snd_soc_ops pablo_fe_ops = {
++	.startup = pablo_fe_startup,
++};
++
++static const struct snd_soc_dapm_widget pablo_widgets[] = {
++	SND_SOC_DAPM_SPK("Woofer", pablo_woofer_event),
++};
++
++static const struct snd_soc_dapm_route pablo_routes[] = {
++	{"Woofer", NULL, "AU_LOL"},
++};
++
++SND_SOC_DAILINK_DEFS(playback,
++		     DAILINK_COMP_ARRAY(COMP_CPU("DL1")),
++		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++SND_SOC_DAILINK_DEFS(int_adda,
++		     DAILINK_COMP_ARRAY(COMP_CPU("INT ADDA")),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++static struct snd_soc_dai_link pablo_dai_links[] = {
++	/* Front End: PCM 0, playback */
++	[DAI_LINK_DL1_PLAYBACK] = {
++		.name = "DL1_FE",
++		.stream_name = "Playback",
++		.id = DAI_LINK_DL1_PLAYBACK,
++		.trigger = {
++			SND_SOC_DPCM_TRIGGER_POST,
++			SND_SOC_DPCM_TRIGGER_POST
++		},
++		.dynamic = 1,
++		.playback_only = 1,
++		.dpcm_merged_format = 1,
++		.dpcm_merged_rate = 1,
++		.dpcm_merged_chan = 1,
++		.ops = &pablo_fe_ops,
++		SND_SOC_DAILINK_REG(playback),
++	},
++	/* Back End: the internal DAC and its line out */
++	[DAI_LINK_INT_ADDA] = {
++		.name = "INT_ADDA_BE",
++		.id = DAI_LINK_INT_ADDA,
++		.no_pcm = 1,
++		.playback_only = 1,
++		.ops = &pablo_be_ops,
++		SND_SOC_DAILINK_REG(int_adda),
++	},
++};
++
++static struct snd_soc_card pablo_card = {
++	.name = "echo-sub",
++	.owner = THIS_MODULE,
++	.dai_link = pablo_dai_links,
++	.num_links = ARRAY_SIZE(pablo_dai_links),
++	.dapm_widgets = pablo_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(pablo_widgets),
++	.dapm_routes = pablo_routes,
++	.num_dapm_routes = ARRAY_SIZE(pablo_routes),
++};
++
++static void pablo_put_node(void *data)
++{
++	of_node_put(data);
++}
++
++static void pablo_put_codecs(void *data)
++{
++	struct snd_soc_dai_link *link = data;
++
++	snd_soc_of_put_dai_link_codecs(link);
++	link->codecs = NULL;
++	link->num_codecs = 0;
++}
++
++static int pablo_probe(struct platform_device *pdev)
++{
++	struct snd_soc_card *card = &pablo_card;
++	struct device *dev = &pdev->dev;
++	struct device_node *platform_node;
++	struct snd_soc_dai_link *link;
++	struct pablo_priv *priv;
++	int i, ret;
++
++	platform_node = of_parse_phandle(dev->of_node, "mediatek,platform", 0);
++	if (!platform_node)
++		return dev_err_probe(dev, -EINVAL, "missing mediatek,platform property\n");
++	ret = devm_add_action_or_reset(dev, pablo_put_node, platform_node);
++	if (ret)
++		return ret;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	/* muted and off until DAPM powers the woofer */
++	priv->amp_mute = devm_gpiod_get(dev, "amp-mute", GPIOD_OUT_HIGH);
++	if (IS_ERR(priv->amp_mute))
++		return dev_err_probe(dev, PTR_ERR(priv->amp_mute), "failed to get the amplifier mute GPIO\n");
++	if (gpiod_cansleep(priv->amp_mute))
++		return dev_err_probe(dev, -EINVAL, "the amplifier mute must be set from a trigger: a GPIO that sleeps\n");
++	priv->amp_enable = devm_gpiod_get(dev, "amp-enable", GPIOD_OUT_LOW);
++	if (IS_ERR(priv->amp_enable))
++		return dev_err_probe(dev, PTR_ERR(priv->amp_enable), "failed to get the amplifier enable GPIO\n");
++
++	card->dev = dev;
++	snd_soc_card_set_drvdata(card, priv);
++
++	for_each_card_prelinks(card, i, link) {
++		link->cpus->of_node = platform_node;
++		link->platforms->of_node = platform_node;
++	}
++
++	{
++		struct device_node *link_node __free(device_node) = of_get_child_by_name(dev->of_node, "woofer-dai-link");
++		struct device_node *codec_node __free(device_node) = of_get_child_by_name(link_node, "codec");
++
++		link = &card->dai_link[DAI_LINK_INT_ADDA];
++		if (!codec_node)
++			return dev_err_probe(dev, -EINVAL, "missing woofer-dai-link codec node\n");
++		ret = snd_soc_of_get_dai_link_codecs(dev, codec_node, link);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to get the woofer's codec\n");
++		ret = devm_add_action_or_reset(dev, pablo_put_codecs, link);
++		if (ret)
++			return ret;
++	}
++
++	return devm_snd_soc_register_card(dev, card);
++}
++
++static const struct of_device_id pablo_dt_match[] = {
++	{ .compatible = "amazon,pablo-sound" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, pablo_dt_match);
++
++static struct platform_driver pablo_driver = {
++	.driver = {
++		.name = "mt8516-amazon-pablo",
++		.of_match_table = pablo_dt_match,
++		.pm = &snd_soc_pm_ops,
++	},
++	.probe = pablo_probe,
++};
++module_platform_driver(pablo_driver);
++
++MODULE_DESCRIPTION("Amazon Echo Sub ALSA SoC machine driver");
++MODULE_LICENSE("GPL");

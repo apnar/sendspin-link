@@ -1,5 +1,6 @@
 #!/bin/sh
-# mkfull.sh: out/boot-mainline-full.img from the current build (kernel with its initramfs built in, and the DTB),
+# mkfull.sh: out/boot-mainline-full.img from the current build (kernel with its initramfs built in, and the DTBs:
+# out/echo.dtbs, the Link's and the Sub's, of which lk picks its board's by compatible),
 # the image the Link's boot_a and boot_b take.  The header is mkboot.py's own (every Link's stock header has the same
 # fields); STOCK_BOOT=<a boot_a or boot_b dump> takes it from a dump instead.
 # The initramfs carries the build's modules (out/link-modules) in /lib/modules; its init copies them to userdata.
@@ -55,6 +56,6 @@ size=$(od -An -tu8 -j16 -N8 out/arch/arm64/boot/Image | tr -d ' ')
 [ "$size" -le 29360128 ] || { echo "mkfull.sh: the kernel takes $size bytes, over lk's 28 MiB" >&2; exit 1; }
 # shellcheck disable=SC2086  # (STOCK: two words or none)
 python3 -I mkboot.py ${STOCK:-} \
-    --image out/arch/arm64/boot/Image.gz --dtb out/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb \
+    --image out/arch/arm64/boot/Image.gz --dtb out/echo.dtbs \
     --ramdisk-empty --out out/boot-mainline-full.img
 echo "mkfull.sh: the kernel takes $((size / 1048576)) MiB of lk's 28"

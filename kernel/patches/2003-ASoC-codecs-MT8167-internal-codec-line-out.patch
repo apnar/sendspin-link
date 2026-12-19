@@ -1,0 +1,424 @@
+Subject: ASoC: codecs: the MT8167 internal codec's line out
+
+The MT8167's internal codec, cut down to its playback path to the line out (left DAC, voice amplifier, AU_LOL): the Amazon Echo Sub's woofer amplifier is fed from this line out (Fire OS 8888's mixer_paths.xml, "normal-playback speaker": LINEOUT Mux = VOICE_AMP).  The digital half is the AFE's ABB_AFE registers, the analog half APMIXEDSYS's AUDIO_CODEC_CON00..04: reached through their owners' regmaps, as Amazon's mt8167-codec.c (Amazon's GPL release for the Sub) does, whose register sequences these are.  Played on an Echo Sub 2026-12-19.
+
+---
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -2725,6 +2725,15 @@
+ 	  Enable support for the platform which uses MT6358 as
+ 	  external codec device.
+ 
++config SND_SOC_MT8167_CODEC
++	tristate "MediaTek MT8167 internal audio codec (line out)"
++	depends on ARCH_MEDIATEK || COMPILE_TEST
++	select REGMAP
++	select MFD_SYSCON
++	help
++	  The MT8167's internal codec, its playback path to the line out
++	  (the Amazon Echo Sub's woofer amplifier).
++
+ config SND_SOC_MT6359
+ 	tristate "MediaTek MT6359 Codec"
+ 	depends on MTK_PMIC_WRAP
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -193,6 +193,7 @@
+ snd-soc-mt6357-y := mt6357.o
+ snd-soc-mt6358-y := mt6358.o
+ snd-soc-mt6359-y := mt6359.o
++snd-soc-mt8167-codec-y := mt8167-codec.o
+ snd-soc-mt6359-accdet-y := mt6359-accdet.o
+ snd-soc-mt6660-y := mt6660.o
+ snd-soc-nau8315-y := nau8315.o
+@@ -624,6 +625,7 @@
+ obj-$(CONFIG_SND_SOC_MT6357)	+= snd-soc-mt6357.o
+ obj-$(CONFIG_SND_SOC_MT6358)	+= snd-soc-mt6358.o
+ obj-$(CONFIG_SND_SOC_MT6359)	+= snd-soc-mt6359.o
++obj-$(CONFIG_SND_SOC_MT8167_CODEC)	+= snd-soc-mt8167-codec.o
+ obj-$(CONFIG_SND_SOC_MT6359_ACCDET) += mt6359-accdet.o
+ obj-$(CONFIG_SND_SOC_MT6660)	+= snd-soc-mt6660.o
+ obj-$(CONFIG_SND_SOC_NAU8315)   += snd-soc-nau8315.o
+--- a/sound/soc/codecs/mt8167-codec.c
++++ b/sound/soc/codecs/mt8167-codec.c
+@@ -0,0 +1,380 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * MT8167 internal audio codec: playback through the line out only.
++ *
++ * Copyright (c) 2016 MediaTek Inc.
++ *
++ * Cut down for mainline from mt8167-codec.c in Amazon's GPL release for the Echo Sub ("pablo"), whose woofer
++ * amplifier is fed by this codec's line out (Fire OS's mixer path "normal-playback speaker": LINEOUT Mux =
++ * VOICE_AMP).  The codec's digital half is in the audio front end (the ABB_AFE registers), its analog half in
++ * APMIXEDSYS (AUDIO_CODEC_CON00..04): this driver reaches both through their owners' regmaps, as Amazon's does.
++ * The register sequences are Amazon's; the uplink, the headphone driver and its DC calibration, and the
++ * triangular test tone (a virtual switch, which mainline starts connected) are left out.
++ *
++ * The line out is mono: the voice amplifier takes the left DAC only.
++ */
++#include <linux/bitfield.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/mfd/syscon.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <sound/pcm_params.h>
++#include <sound/soc.h>
++#include <sound/tlv.h>
++
++/* a register's home: the AFE (offset in bits 11:0) or APMIXEDSYS */
++#define AFE_OFFSET		0xA0000000
++#define APMIXED_OFFSET		0x0B000000
++#define AFE_REG(r)		((r) | AFE_OFFSET)
++#define APMIXED_REG(r)		((r) | APMIXED_OFFSET)
++
++#define ABB_AFE_CON0		AFE_REG(0x0F00)
++#define ABB_AFE_CON1		AFE_REG(0x0F04)
++#define ABB_AFE_CON3		AFE_REG(0x0F0C)
++#define ABB_AFE_CON4		AFE_REG(0x0F10)
++#define ABB_AFE_CON10		AFE_REG(0x0F28)
++#define ABB_AFE_CON11		AFE_REG(0x0F2C)
++
++#define AUDIO_CODEC_CON00	APMIXED_REG(0x0700)
++#define AUDIO_CODEC_CON01	APMIXED_REG(0x0704)
++#define AUDIO_CODEC_CON02	APMIXED_REG(0x0708)
++#define AUDIO_CODEC_CON03	APMIXED_REG(0x070C)
++#define AUDIO_CODEC_CON04	APMIXED_REG(0x0710)
++
++#define ABB_AFE_CON11_DC_CTRL		BIT(9)
++#define ABB_AFE_CON11_TOP_CTRL		BIT(8)
++#define ABB_AFE_CON11_DC_CTRL_STATUS	BIT(1)
++#define ABB_AFE_CON11_TOP_CTRL_STATUS	BIT(0)
++
++#define AUDIO_CODEC_CON00_AUDULL_VCM14_EN	BIT(19)
++#define AUDIO_CODEC_CON00_AUDULR_VCM14_EN	BIT(1)
++
++/* the voice amplifier's gain, AUDIO_CODEC_CON02 12:9: -18 dB to +12 dB in 2 dB steps; Amazon's default +4 dB */
++#define LOUT_GAIN_MASK		GENMASK(12, 9)
++#define LOUT_GAIN_DEFAULT	0xB
++
++/* the headphone coupling capacitor the depop generator is set up for (Amazon's headphone-cap-sel 1: 22 uF) */
++#define HP_CAP_22UF		1
++
++enum {
++	REGMAP_AFE,
++	REGMAP_APMIXEDSYS,
++	REGMAP_NUMS,
++};
++
++struct mt8167_codec_priv {
++	struct device *dev;
++	struct regmap *modules[REGMAP_NUMS];
++	struct clk *clk;
++	unsigned int lout_gain;
++};
++
++static const struct {
++	unsigned int rate;
++	unsigned int val;
++} mt8167_codec_dl_rates[] = {
++	{ 8000, 0 }, { 11025, 1 }, { 12000, 2 }, { 16000, 3 }, { 22050, 4 },
++	{ 24000, 5 }, { 32000, 6 }, { 44100, 7 }, { 48000, 8 },
++};
++
++/* a new rate or DC compensation takes effect when its control bit changes to the status's opposite */
++static void mt8167_codec_toggle(struct snd_soc_component *c, unsigned int ctrl, unsigned int status)
++{
++	unsigned int v = snd_soc_component_read(c, ABB_AFE_CON11);
++
++	snd_soc_component_update_bits(c, ABB_AFE_CON11, ctrl, (v & status) ? 0 : ctrl);
++}
++
++static int mt8167_codec_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_params *params,
++				  struct snd_soc_dai *dai)
++{
++	struct snd_soc_component *c = dai->component;
++	unsigned int rate = params_rate(params);
++	int i;
++
++	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
++		return -EINVAL;
++
++	for (i = 0; i < ARRAY_SIZE(mt8167_codec_dl_rates); i++)
++		if (mt8167_codec_dl_rates[i].rate == rate)
++			break;
++	if (i == ARRAY_SIZE(mt8167_codec_dl_rates))
++		return -EINVAL;
++
++	snd_soc_component_update_bits(c, ABB_AFE_CON1, GENMASK(3, 0), mt8167_codec_dl_rates[i].val);
++	mt8167_codec_toggle(c, ABB_AFE_CON11_TOP_CTRL, ABB_AFE_CON11_TOP_CTRL_STATUS);
++
++	/* DC compensation on, at zero (Amazon's: its calibration is for the headphone driver) */
++	snd_soc_component_update_bits(c, ABB_AFE_CON10, 0x1, 0x1);
++	snd_soc_component_update_bits(c, ABB_AFE_CON3, GENMASK(15, 0), 0);
++	snd_soc_component_update_bits(c, ABB_AFE_CON4, GENMASK(15, 0), 0);
++	mt8167_codec_toggle(c, ABB_AFE_CON11_DC_CTRL, ABB_AFE_CON11_DC_CTRL_STATUS);
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops mt8167_codec_dai_ops = {
++	.hw_params = mt8167_codec_hw_params,
++};
++
++static struct snd_soc_dai_driver mt8167_codec_dai = {
++	.name = "mt8167-codec-dai",
++	.ops = &mt8167_codec_dai_ops,
++	.playback = {
++		.stream_name = "MT8167 Playback",
++		.channels_min = 1,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_8000_48000,
++		.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE,
++	},
++};
++
++/* the codec's downlink interface */
++static int mt8167_codec_aif_rx_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++
++	snd_soc_component_update_bits(c, ABB_AFE_CON0, 0x1, SND_SOC_DAPM_EVENT_ON(event) ? 0x1 : 0x0);
++	return 0;
++}
++
++/* the voice amplifier comes up and goes down at its smallest gain (Amazon's depop), the set gain kept */
++static int mt8167_codec_voice_amp_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	struct mt8167_codec_priv *priv = snd_soc_component_get_drvdata(c);
++
++	switch (event) {
++	case SND_SOC_DAPM_PRE_PMU:
++	case SND_SOC_DAPM_PRE_PMD:
++		priv->lout_gain = FIELD_GET(LOUT_GAIN_MASK, snd_soc_component_read(c, AUDIO_CODEC_CON02));
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, LOUT_GAIN_MASK, 0);
++		break;
++	case SND_SOC_DAPM_POST_PMU:
++	case SND_SOC_DAPM_POST_PMD:
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, LOUT_GAIN_MASK,
++					      FIELD_PREP(LOUT_GAIN_MASK, priv->lout_gain));
++		break;
++	}
++	return 0;
++}
++
++static int mt8167_codec_clk_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++
++	if (SND_SOC_DAPM_EVENT_ON(event)) {
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON01, BIT(20), BIT(20));	/* CLKLDO on */
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON03, BIT(30), BIT(30));	/* codec clock on */
++	} else {
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON03, BIT(30), 0);
++		snd_soc_component_update_bits(c, AUDIO_CODEC_CON01, BIT(20), 0);
++	}
++	return 0;
++}
++
++/* the 1.4 V common mode voltage */
++static int mt8167_codec_vcm14_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *k, int event)
++{
++	struct snd_soc_component *c = snd_soc_dapm_to_component(w->dapm);
++	unsigned int m = AUDIO_CODEC_CON00_AUDULL_VCM14_EN | AUDIO_CODEC_CON00_AUDULR_VCM14_EN;
++
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON00, m, SND_SOC_DAPM_EVENT_ON(event) ? m : 0);
++	return 0;
++}
++
++/* -18 dB to +12 dB */
++static const DECLARE_TLV_DB_SCALE(mt8167_codec_lout_tlv, -1800, 200, 0);
++
++static const struct snd_kcontrol_new mt8167_codec_controls[] = {
++	SOC_SINGLE_TLV("Voice Amp Playback Volume", AUDIO_CODEC_CON02, 9, 15, 0, mt8167_codec_lout_tlv),
++};
++
++static const struct snd_soc_dapm_widget mt8167_codec_widgets[] = {
++	SND_SOC_DAPM_AIF_IN_E("AIF RX", "MT8167 Playback", 0, SND_SOC_NOPM, 0, 0, mt8167_codec_aif_rx_event,
++			      SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
++	SND_SOC_DAPM_DAC("Left DAC", NULL, AUDIO_CODEC_CON01, 15, 0),
++	SND_SOC_DAPM_PGA_E("Voice Amp", AUDIO_CODEC_CON02, 8, 0, NULL, 0, mt8167_codec_voice_amp_event,
++			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMU |
++			   SND_SOC_DAPM_PRE_PMD | SND_SOC_DAPM_POST_PMD),
++
++	SND_SOC_DAPM_SUPPLY_S("CODEC_CLK", 1, SND_SOC_NOPM, 0, 0, mt8167_codec_clk_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S("DL_CLK", 2, AUDIO_CODEC_CON04, 15, 0, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("Vcm14", 3, SND_SOC_NOPM, 0, 0, mt8167_codec_vcm14_event,
++			      SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
++	SND_SOC_DAPM_SUPPLY_S("DL_Vref24", 4, AUDIO_CODEC_CON02, 16, 0, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("DAC_CLK", 4, AUDIO_CODEC_CON02, 27, 0, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("DL_VCM1", 4, AUDIO_CODEC_CON01, 13, 0, NULL, 0),
++	SND_SOC_DAPM_SUPPLY_S("DL_VCM2", 4, AUDIO_CODEC_CON02, 17, 0, NULL, 0),
++
++	SND_SOC_DAPM_OUTPUT("AU_LOL"),
++};
++
++static const struct snd_soc_dapm_route mt8167_codec_routes[] = {
++	{"AIF RX", NULL, "CODEC_CLK"},
++	{"AIF RX", NULL, "DL_CLK"},
++	{"AIF RX", NULL, "Vcm14"},
++
++	{"Left DAC", NULL, "AIF RX"},
++	{"Left DAC", NULL, "DL_Vref24"},
++	{"Left DAC", NULL, "DAC_CLK"},
++	{"Left DAC", NULL, "DL_VCM1"},
++
++	{"Voice Amp", NULL, "Left DAC"},
++	{"Voice Amp", NULL, "DL_VCM2"},
++	{"AU_LOL", NULL, "Voice Amp"},
++};
++
++/* Amazon's mt8167_codec_init_regs, its headphone depop set-up included (the DAC's bias current is set there) */
++static int mt8167_codec_component_probe(struct snd_soc_component *c)
++{
++	/* the uplink's choppers off */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON00, BIT(17), 0);
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON01, BIT(31), 0);
++	/* the audio buffer's quasi-current */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, GENMASK(31, 30), 0);
++	/* the line out's gain */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, LOUT_GAIN_MASK,
++				      FIELD_PREP(LOUT_GAIN_MASK, LOUT_GAIN_DEFAULT));
++
++	/* the DAC's bias current */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON01, 0x1F << 6, 0);
++	/* the depop VCM generator: charge type, the coupling capacitor's current step, 1.35 V, on */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, BIT(18), BIT(18));
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, GENMASK(20, 19), HP_CAP_22UF << 19);
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, BIT(21), 0);
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, BIT(22), BIT(22));
++	/* the headphone drivers' depop mux: 62.5 ohm, on; the DAC's clock off until DAPM wants it */
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, 0x3 << 23, 0x3 << 23);
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, BIT(27), 0);
++	snd_soc_component_update_bits(c, AUDIO_CODEC_CON02, BIT(25), BIT(25));
++
++	return 0;
++}
++
++static const struct snd_soc_component_driver mt8167_codec_component = {
++	.probe = mt8167_codec_component_probe,
++	.controls = mt8167_codec_controls,
++	.num_controls = ARRAY_SIZE(mt8167_codec_controls),
++	.dapm_widgets = mt8167_codec_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(mt8167_codec_widgets),
++	.dapm_routes = mt8167_codec_routes,
++	.num_dapm_routes = ARRAY_SIZE(mt8167_codec_routes),
++	.endianness = 1,
++};
++
++/* the codec's regmap: each register goes to its owner's */
++static struct regmap *mt8167_codec_module(struct mt8167_codec_priv *priv, unsigned int reg, unsigned int *off)
++{
++	if (reg & AFE_OFFSET) {
++		*off = reg & ~AFE_OFFSET;
++		return priv->modules[REGMAP_AFE];
++	}
++	if (reg & APMIXED_OFFSET) {
++		*off = reg & ~APMIXED_OFFSET;
++		return priv->modules[REGMAP_APMIXEDSYS];
++	}
++	return NULL;
++}
++
++static int mt8167_codec_reg_read(void *context, unsigned int reg, unsigned int *val)
++{
++	unsigned int off;
++	struct regmap *map = mt8167_codec_module(context, reg, &off);
++
++	return map ? regmap_read(map, off, val) : -EINVAL;
++}
++
++static int mt8167_codec_reg_write(void *context, unsigned int reg, unsigned int val)
++{
++	unsigned int off;
++	struct regmap *map = mt8167_codec_module(context, reg, &off);
++
++	return map ? regmap_write(map, off, val) : -EINVAL;
++}
++
++static const struct regmap_config mt8167_codec_regmap_config = {
++	.reg_bits = 32,
++	.val_bits = 32,
++	.reg_read = mt8167_codec_reg_read,
++	.reg_write = mt8167_codec_reg_write,
++	.cache_type = REGCACHE_NONE,
++};
++
++/* the AFE's own regmap (its driver made it: defer until it is there) */
++static struct regmap *mt8167_codec_afe_regmap(struct device *dev)
++{
++	struct device_node *np __free(device_node) = of_parse_phandle(dev->of_node, "mediatek,afe-regmap", 0);
++	struct platform_device *pdev;
++	struct regmap *map;
++
++	if (!np)
++		return ERR_PTR(-EINVAL);
++	pdev = of_find_device_by_node(np);
++	if (!pdev)
++		return ERR_PTR(-EPROBE_DEFER);
++	map = dev_get_regmap(&pdev->dev, NULL);
++	put_device(&pdev->dev);
++	return map ?: ERR_PTR(-EPROBE_DEFER);
++}
++
++static int mt8167_codec_dev_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct mt8167_codec_priv *priv;
++	struct regmap *map;
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++	priv->dev = dev;
++	priv->lout_gain = LOUT_GAIN_DEFAULT;
++
++	priv->modules[REGMAP_AFE] = mt8167_codec_afe_regmap(dev);
++	if (IS_ERR(priv->modules[REGMAP_AFE]))
++		return dev_err_probe(dev, PTR_ERR(priv->modules[REGMAP_AFE]), "no AFE regmap\n");
++
++	priv->modules[REGMAP_APMIXEDSYS] = syscon_regmap_lookup_by_phandle(dev->of_node,
++									    "mediatek,apmixedsys-regmap");
++	if (IS_ERR(priv->modules[REGMAP_APMIXEDSYS]))
++		return dev_err_probe(dev, PTR_ERR(priv->modules[REGMAP_APMIXEDSYS]), "no APMIXEDSYS regmap\n");
++	/* the SoC's tree stops APMIXEDSYS at 0x710: the board's must widen it to reach AUDIO_CODEC_CON04 */
++	if (regmap_get_max_register(priv->modules[REGMAP_APMIXEDSYS]) < (AUDIO_CODEC_CON04 & ~APMIXED_OFFSET))
++		return dev_err_probe(dev, -EINVAL, "APMIXEDSYS ends before AUDIO_CODEC_CON04 (%#x): widen its node\n",
++				     AUDIO_CODEC_CON04 & ~APMIXED_OFFSET);
++
++	/* the audio top clock the codec's digital half runs on (Amazon's "bus") */
++	priv->clk = devm_clk_get_enabled(dev, "bus");
++	if (IS_ERR(priv->clk))
++		return dev_err_probe(dev, PTR_ERR(priv->clk), "no bus clock\n");
++
++	map = devm_regmap_init(dev, NULL, priv, &mt8167_codec_regmap_config);
++	if (IS_ERR(map))
++		return dev_err_probe(dev, PTR_ERR(map), "failed to make the codec's regmap\n");
++
++	platform_set_drvdata(pdev, priv);
++	return devm_snd_soc_register_component(dev, &mt8167_codec_component, &mt8167_codec_dai, 1);
++}
++
++static const struct of_device_id mt8167_codec_of_match[] = {
++	{ .compatible = "mediatek,mt8167-codec" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mt8167_codec_of_match);
++
++static struct platform_driver mt8167_codec_driver = {
++	.driver = {
++		.name = "mt8167-codec",
++		.of_match_table = mt8167_codec_of_match,
++	},
++	.probe = mt8167_codec_dev_probe,
++};
++module_platform_driver(mt8167_codec_driver);
++
++MODULE_DESCRIPTION("MediaTek MT8167 internal audio codec (line out)");
++MODULE_LICENSE("GPL");

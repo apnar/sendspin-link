@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Amazon Echo Sub ("pablo"), MediaTek MT8167, on a mainline kernel.  Run on a Sub 2026-12-19; written from the DTB a
+ * retail Sub boots with (the one in its stock kernel that carries amzn,pablo-pvt, "Amazon Pablo EVT": pablo-evt.dts
+ * -> pablo.dtsi in Amazon's GPL source, which drops pablo.dtsi's three TMP108 sensors), Amazon's pablo.c, Fire OS
+ * 8888's audio HAL, and the Echo Link's tree (the same SoC, board family and boot chain).
+ *
+ * The eMMC, the USB gadget on the internal micro-USB, the watchdog, UART0, the audio (the MT8167's internal codec,
+ * its line out into the woofer's amplifier), the RGB LED (AW9110), the action button, Wi-Fi and Bluetooth (MT7668
+ * on MSDC2), the CPU supply with frequency scaling, and the thermal sensors.  No Ethernet (Amazon's tree disables
+ * the MAC), no MediaTek PMIC (mt8516-dcdc.dtsi, as on the Link: the CPU supply is an RT5738 on I2C1).
+ *
+ * lk picks the appended DTB by compatible, as on the Link: this one carries amzn,pablo-pvt for a retail unit.  The
+ * pins and GPIOs the Sub shares with the Link mean other things here: GPIO10 would reset Amazon's absent TLV320
+ * (the Link: the CS42526), GPIO106 mutes the amplifier (the Link: VA_EN, the codecs' supply), GPIO11 is the Wi-Fi's EINT (the
+ * Link: the CS8422's reset).
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/thermal/thermal.h>
+#include "mt8167.dtsi"
+
+/ {
+	model = "Amazon Echo Sub";
+	compatible = "amzn,pablo-pvt", "amzn,pablo-dvt", "amzn,pablo-evt", "amzn,pablo", "mediatek,mt8167";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc2;
+		/* the bus numbers of the hardware (and Fire OS): CPU supply on i2c-1, the DAC and the LED driver on i2c-2 */
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+	};
+
+	/* lk overwrites this with what the preloader found (Amazon's tree: 512 MiB at 0x40000000) */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x20000000>;
+	};
+
+	mmc_fixed_3v3: regulator-mmc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	mmc_fixed_1v8_io: regulator-mmc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	timer {
+		clock-frequency = <13000000>;
+	};
+
+	/* The MT7668's power: GPIO35, 500 ms to come up (Amazon's sdio_fixed_3v3, as on the Link) */
+	wifi_3v3: regulator-wifi-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "wifi_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 35 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <500000>;
+		off-on-delay-us = <5000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_pwr_pins>;
+	};
+
+	sound {
+		compatible = "amazon,pablo-sound";
+		mediatek,platform = <&afe>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_pins>;
+		/* Fire OS's Ext_Speaker_Amp_Switch (extamp-on: GPIO105 high) and Ext_Speaker_Amp_Mute (GPIO106 high) */
+		amp-enable-gpios = <&pio 105 GPIO_ACTIVE_HIGH>;
+		amp-mute-gpios = <&pio 106 GPIO_ACTIVE_HIGH>;
+
+		/* the internal codec's line out feeds the amplifier (Fire OS: LINEOUT Mux = VOICE_AMP) */
+		woofer-dai-link {
+			codec {
+				sound-dai = <&int_codec>;
+			};
+		};
+	};
+
+	/*
+	 * The MT8167's internal codec: its digital half in the AFE, its analog half in APMIXEDSYS (Amazon's
+	 * mt8167_audio_codec node); "bus" is the audio top clock (Amazon's CLK_TOP_AUDIO)
+	 */
+	int_codec: audio-codec {
+		compatible = "mediatek,mt8167-codec";
+		clocks = <&topckgen CLK_TOP_AUDIO>;
+		clock-names = "bus";
+		mediatek,afe-regmap = <&afe>;
+		mediatek,apmixedsys-regmap = <&apmixedsys>;
+		#sound-dai-cells = <0>;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		button-action {
+			label = "action";
+			gpios = <&pio 42 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PLAYPAUSE>;
+			debounce-interval = <50>;
+		};
+	};
+
+	soc {
+		thermal: thermal@1100d000 {
+			compatible = "mediatek,mt8516-thermal";
+			reg = <0 0x1100d000 0 0x1000>;
+			interrupts = <GIC_SPI 77 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&topckgen CLK_TOP_THEM>, <&topckgen CLK_TOP_AUX_ADC>;
+			clock-names = "therm", "auxadc";
+			mediatek,auxadc = <&auxadc>;
+			mediatek,apmixedsys = <&apmixedsys>;
+			nvmem-cells = <&thermal_calibration>;
+			nvmem-cell-names = "calibration-data";
+			#thermal-sensor-cells = <0>;
+		};
+	};
+
+	thermal-zones {
+		cpu-thermal {
+			polling-delay-passive = <1000>;
+			polling-delay = <2000>;
+			thermal-sensors = <&thermal>;
+
+			trips {
+				cpu_passive: cpu-passive {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_crit: cpu-crit {
+					temperature = <115000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
+
+&mmc0 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
+	bus-width = <8>;
+	/* plain high speed (52 MHz), as on the Link: no HS200 until the tuning states are ported */
+	max-frequency = <52000000>;
+	cap-mmc-highspeed;
+	cap-mmc-hw-reset;
+	vmmc-supply = <&mmc_fixed_3v3>;
+	vqmmc-supply = <&mmc_fixed_1v8_io>;
+	non-removable;
+	no-sd;
+	no-sdio;
+	status = "okay";
+};
+
+&cpu0 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu1 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu2 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&cpu3 {
+	proc-supply = <&vproc>;
+	#cooling-cells = <2>;
+};
+
+&efuse {
+	thermal_calibration: calib@180 {
+		reg = <0x180 0xc>;
+	};
+};
+
+/*
+ * The CPU's supply: a Richtek RT5738 (Amazon: richtek,rt5738_l, rt,vsel_gpio GPIO2).  The Link's runs on VSEL0 with
+ * its VSEL pin (GPIO3 there) held low; the Sub's VSEL pin is GPIO2, held low the same way: on a Sub NSEL0 follows
+ * the frequency (1.15 V at 598 MHz, 1.30 V at 1.3 GHz) and NSEL1 stays at the boot loader's 1.15 V
+ */
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	vproc: regulator@57 {
+		compatible = "richtek,rt5738";
+		reg = <0x57>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&vproc_vsel_pins>;
+		regulator-name = "vproc";
+		regulator-min-microvolt = <1000000>;
+		regulator-max-microvolt = <1300000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+/* I2C2: the LED driver (AW9110 @5b) */
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+	/* Amazon's tree names a TLV320AIC32x4 here (0x18): production Subs have none; the internal codec plays */
+
+	/* the RGB LED: OUT0 blue, OUT1 red, OUT2 green; Amazon's imax 3 (its lowest current) */
+	led-controller@5b {
+		compatible = "awinic,aw9110";
+		reg = <0x5b>;
+		reset-gpios = <&pio 4 GPIO_ACTIVE_LOW>;
+		awinic,imax = <3>;
+	};
+};
+
+/* the audio front end: DL1 into the internal codec (no TDM output here) */
+&afe {
+	status = "okay";
+};
+
+/* the internal codec's analog registers (AUDIO_CODEC_CON00..04) are at 0x700-0x713: past the SoC tree's 0x710 */
+&apmixedsys {
+	reg = <0 0x10018000 0 0x1000>;
+};
+
+/* the MT7668 on MSDC2: SDIO function 1 is the Wi-Fi, function 2 Bluetooth (Amazon's tree: as the Link's) */
+&mmc2 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc2_pins>;
+	pinctrl-1 = <&mmc2_pins>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	no-sd;
+	no-mmc;
+	vmmc-supply = <&wifi_3v3>;
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	wifi@1 {
+		reg = <1>;
+	};
+};
+
+&usb0 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_phy {
+	status = "okay";
+};
+
+&pwrap {
+	status = "disabled";
+};
+
+&spm {
+	status = "disabled";
+};
+
+&mmsys {
+	status = "disabled";
+};
+
+&imgsys {
+	status = "disabled";
+};
+
+&vdecsys {
+	status = "disabled";
+};
+
+&pio {
+	uart0_pins: uart0-pins {
+		pins {
+			pinmux = <MT8167_PIN_62_URXD0__FUNC_URXD0>,
+				 <MT8167_PIN_63_UTXD0__FUNC_UTXD0>;
+		};
+	};
+
+	/* the amplifier's enable (GPIO105, starts low: off) and mute (GPIO106, starts high: muted) */
+	amp_pins: amp-pins {
+		pins-enable {
+			pinmux = <MT8167_PIN_105_MSDC1_CLK__FUNC_GPIO105>;
+			output-low;
+		};
+
+		pins-mute {
+			pinmux = <MT8167_PIN_106_MSDC1_DAT0__FUNC_GPIO106>;
+			output-high;
+		};
+	};
+
+	mmc2_pins: mmc2-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8167_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8167_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8167_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8167_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <8>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <8>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	wifi_pwr_pins: wifi-pwr-pins {
+		pins {
+			pinmux = <MT8167_PIN_35_UTXD2__FUNC_GPIO35>;
+			bias-disable;
+		};
+	};
+
+	i2c1_pins: i2c1-pins {
+		pins {
+			pinmux = <MT8167_PIN_52_SDA1__FUNC_SDA1_0>,
+				 <MT8167_PIN_53_SCL1__FUNC_SCL1_0>;
+			bias-disable;
+		};
+	};
+
+	vproc_vsel_pins: vproc-vsel-pins {
+		pins {
+			pinmux = <MT8167_PIN_2_EINT2__FUNC_GPIO2>;
+			output-low;
+		};
+	};
+
+	i2c2_pins: i2c2-pins {
+		pins {
+			pinmux = <MT8167_PIN_60_SDA2__FUNC_SDA2_0>,
+				 <MT8167_PIN_61_SCL2__FUNC_SCL2_0>;
+			bias-disable;
+		};
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pins {
+			pinmux = <MT8167_PIN_42_KPCOL0__FUNC_GPIO42>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+	};
+
+	mmc0_pins_default: mmc0-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8167_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8167_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8167_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8167_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8167_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8167_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8167_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8167_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-rst {
+			pinmux = <MT8167_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc0_pins_uhs: mmc0-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8167_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8167_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8167_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8167_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8167_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8167_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8167_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8167_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8167_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			drive-strength = <6>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-clk {
+			pinmux = <MT8167_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			drive-strength = <8>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+
+		pins-rst {
+			pinmux = <MT8167_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+};

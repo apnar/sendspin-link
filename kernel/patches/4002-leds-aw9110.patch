@@ -1,0 +1,195 @@
+Subject: leds: Awinic AW9110 driver for the Echo Sub
+
+The Echo Sub's RGB LED (OUT0 blue, OUT1 red, OUT2 green) as a multicolor LED, sub:rgb.  The chip's programming from Amazon's 4.4 driver (leds-aw9110.c in their GPL release): reset, ID 0x23, IMAX, LED mode, dimming.  Run on a Sub 2026-12-19.
+
+---
+--- a/drivers/leds/Kconfig
++++ b/drivers/leds/Kconfig
+@@ -117,6 +117,15 @@
+ 	  RGB LED and the ten white LEDs around the volume knob, with the
+ 	  same sysfs interface as Amazon's own driver.
+ 
++config LEDS_AW9110
++	tristate "LED support for Awinic AW9110 (Amazon Echo Sub)"
++	depends on LEDS_CLASS_MULTICOLOR
++	depends on I2C
++	depends on GPIOLIB
++	help
++	  The AW9110 LED driver on the Amazon Echo Sub: its RGB LED, as a
++	  multicolor LED.
++
+ config LEDS_AW200XX
+ 	tristate "LED support for Awinic AW20036/AW20054/AW20072/AW20108"
+ 	depends on LEDS_CLASS
+--- a/drivers/leds/Makefile
++++ b/drivers/leds/Makefile
+@@ -17,6 +17,7 @@
+ obj-$(CONFIG_LEDS_ARIEL)		+= leds-ariel.o
+ obj-$(CONFIG_LEDS_AW200XX)		+= leds-aw200xx.o
+ obj-$(CONFIG_LEDS_AW9120)		+= leds-aw9120.o
++obj-$(CONFIG_LEDS_AW9110)		+= leds-aw9110.o
+ obj-$(CONFIG_LEDS_AW2013)		+= leds-aw2013.o
+ obj-$(CONFIG_LEDS_BCM6328)		+= leds-bcm6328.o
+ obj-$(CONFIG_LEDS_BCM6358)		+= leds-bcm6358.o
+--- a/drivers/leds/leds-aw9110.c
++++ b/drivers/leds/leds-aw9110.c
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Awinic AW9110 LED driver, as wired on the Amazon Echo Sub ("pablo"): one RGB LED on OUT0 (blue), OUT1 (red)
++ * and OUT2 (green).  A multicolor LED ("sub:rgb"): brightness 0..255 and multi_intensity "red green blue".
++ *
++ * From Amazon's 4.4 driver (leds-aw9110.c in their GPL release): the chip comes out of reset (its reset pin, which
++ * Amazon pulses low for 1 ms) answering ID 0x23 at register 0x10; register 0x11 holds the current limit (IMAX,
++ * bits 1..0; Amazon's tree sets 3, the lowest) and the blink enable (bit 7); 0x12 and 0x13 put the outputs in LED
++ * mode (a bit clear) or GPIO mode (set); 0x20 + n is output n's dimming, 0..255.  Breathing (0x14..0x16) is not
++ * used: the player animates the light itself.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/led-class-multicolor.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++
++#define AW9110_REG_ID		0x10
++#define AW9110_REG_CTRL		0x11
++#define AW9110_REG_MODE_P0	0x12
++#define AW9110_REG_MODE_P1	0x13
++#define AW9110_REG_EN_BREATH	0x14
++#define AW9110_REG_DIM(n)	(0x20 + (n))
++#define AW9110_ID		0x23
++#define AW9110_IMAX_MASK	0x03
++
++#define AW9110_OUT_BLUE		0
++#define AW9110_OUT_RED		1
++#define AW9110_OUT_GREEN	2
++
++struct aw9110 {
++	struct i2c_client *client;
++	struct gpio_desc *reset;
++	struct led_classdev_mc mc;
++	struct mc_subled sub[3];
++	struct mutex lock;	/* the dimming registers, one colour at a time */
++	u8 imax;
++};
++
++static int aw9110_write(struct aw9110 *aw, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(aw->client, reg, val);
++}
++
++static int aw9110_set(struct led_classdev *cdev, enum led_brightness brightness)
++{
++	struct led_classdev_mc *mc = lcdev_to_mccdev(cdev);
++	struct aw9110 *aw = container_of(mc, struct aw9110, mc);
++	int i, ret = 0;
++
++	led_mc_calc_color_components(mc, brightness);
++	guard(mutex)(&aw->lock);
++	for (i = 0; i < ARRAY_SIZE(aw->sub) && !ret; i++)
++		ret = aw9110_write(aw, AW9110_REG_DIM(aw->sub[i].channel), aw->sub[i].brightness);
++
++	return ret;
++}
++
++static int aw9110_init_chip(struct aw9110 *aw)
++{
++	struct device *dev = &aw->client->dev;
++	int id, ret;
++
++	if (aw->reset) {
++		gpiod_set_value_cansleep(aw->reset, 1);
++		usleep_range(1000, 2000);
++		gpiod_set_value_cansleep(aw->reset, 0);
++		usleep_range(1000, 2000);
++	}
++
++	id = i2c_smbus_read_byte_data(aw->client, AW9110_REG_ID);
++	if (id < 0)
++		return dev_err_probe(dev, id, "cannot read the chip ID\n");
++	if (id != AW9110_ID)
++		return dev_err_probe(dev, -ENODEV, "chip ID 0x%02x, not an AW9110\n", id);
++
++	/* LED mode on port 0 and the three outputs of port 1, the rest of port 1 GPIOs (as Amazon's driver leaves them:
++	 * 0x00 and 0xf8, read back under Fire OS's kernel); the unused LED outputs stay at zero; no breathing; dark */
++	ret = aw9110_write(aw, AW9110_REG_MODE_P0, 0x00);
++	if (!ret)
++		ret = aw9110_write(aw, AW9110_REG_MODE_P1,
++				   (u8)~(BIT(AW9110_OUT_BLUE) | BIT(AW9110_OUT_RED) | BIT(AW9110_OUT_GREEN)));
++	if (!ret)
++		ret = aw9110_write(aw, AW9110_REG_EN_BREATH, 0x00);
++	for (int i = 0; i < 3 && !ret; i++)
++		ret = aw9110_write(aw, AW9110_REG_DIM(i), 0);
++	if (!ret)
++		ret = aw9110_write(aw, AW9110_REG_CTRL, aw->imax);
++
++	return ret;
++}
++
++static int aw9110_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct led_init_data init = { };
++	struct aw9110 *aw;
++	u32 imax = 3;
++	int ret;
++
++	aw = devm_kzalloc(dev, sizeof(*aw), GFP_KERNEL);
++	if (!aw)
++		return -ENOMEM;
++	aw->client = client;
++	ret = devm_mutex_init(dev, &aw->lock);
++	if (ret)
++		return ret;
++
++	/* held in reset until the init below (Amazon requests it low, then pulses it) */
++	aw->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(aw->reset))
++		return dev_err_probe(dev, PTR_ERR(aw->reset), "cannot get the reset GPIO\n");
++
++	of_property_read_u32(dev->of_node, "awinic,imax", &imax);
++	aw->imax = imax & AW9110_IMAX_MASK;
++
++	ret = aw9110_init_chip(aw);
++	if (ret)
++		return ret;
++
++	aw->sub[0] = (struct mc_subled){ .color_index = LED_COLOR_ID_RED, .channel = AW9110_OUT_RED, .intensity = 255 };
++	aw->sub[1] = (struct mc_subled){ .color_index = LED_COLOR_ID_GREEN, .channel = AW9110_OUT_GREEN,
++					 .intensity = 255 };
++	aw->sub[2] = (struct mc_subled){ .color_index = LED_COLOR_ID_BLUE, .channel = AW9110_OUT_BLUE, .intensity = 255 };
++	aw->mc.subled_info = aw->sub;
++	aw->mc.num_colors = ARRAY_SIZE(aw->sub);
++	aw->mc.led_cdev.max_brightness = 255;
++	aw->mc.led_cdev.brightness_set_blocking = aw9110_set;
++
++	init.fwnode = dev_fwnode(dev);
++	init.devicename = "sub";
++	init.default_label = "rgb";
++	ret = devm_led_classdev_multicolor_register_ext(dev, &aw->mc, &init);
++	if (ret)
++		return dev_err_probe(dev, ret, "cannot register the LED\n");
++
++	return 0;
++}
++
++static const struct of_device_id aw9110_of_match[] = {
++	{ .compatible = "awinic,aw9110" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, aw9110_of_match);
++
++static struct i2c_driver aw9110_driver = {
++	.driver = {
++		.name = "leds-aw9110",
++		.of_match_table = aw9110_of_match,
++	},
++	.probe = aw9110_probe,
++};
++module_i2c_driver(aw9110_driver);
++
++MODULE_DESCRIPTION("Awinic AW9110 LED driver (Amazon Echo Sub)");
++MODULE_LICENSE("GPL");

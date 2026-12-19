@@ -21,10 +21,14 @@ for p in patches/*.patch; do
     fi
     touch "$st"
 done
-cp dts/mt8167-echo-link.dts "$K/arch/arm64/boot/dts/mediatek/"
-# shellcheck disable=SC2016  # (make's syntax, written as it is)
-grep -q mt8167-echo-link.dtb "$K/arch/arm64/boot/dts/mediatek/Makefile" ||
-    echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8167-echo-link.dtb' >> "$K/arch/arm64/boot/dts/mediatek/Makefile"
+# the boards' trees: the Link's and the Sub's (lk picks the one whose compatible names its board from those appended
+# to the kernel: out/echo.dtbs, both)
+BOARDS="link sub"
+for b in $BOARDS; do
+    cp "dts/mt8167-echo-$b.dts" "$K/arch/arm64/boot/dts/mediatek/"
+    grep -q "mt8167-echo-$b.dtb" "$K/arch/arm64/boot/dts/mediatek/Makefile" ||
+        echo "dtb-\$(CONFIG_ARCH_MEDIATEK) += mt8167-echo-$b.dtb" >> "$K/arch/arm64/boot/dts/mediatek/Makefile"
+done
 export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make -C "$K" O="$O" allnoconfig >/dev/null
 "$K/scripts/kconfig/merge_config.sh" -n -m -O "$O" "$O/.config" config/link.config >/dev/null
@@ -36,7 +40,8 @@ grep -E '^CONFIG_[A-Z0-9_]+=' config/link.config | while IFS= read -r l; do
     else grep -qx "$l" "$O/.config" || echo "  did not stick: $l ($(grep "^$s=" "$O/.config" || echo unset))"; fi
 done
 # a failed build stops here (the grep only filters what is shown; make's own status decides)
-make -C "$K" O="$O" -j"${JOBS:-$(nproc)}" Image.gz mediatek/mt8167-echo-link.dtb > "$O/build-image.log" 2>&1 ||
+make -C "$K" O="$O" -j"${JOBS:-$(nproc)}" Image.gz mediatek/mt8167-echo-link.dtb mediatek/mt8167-echo-sub.dtb \
+    > "$O/build-image.log" 2>&1 ||
     { grep -E "error|Error" "$O/build-image.log" | head -30; echo "build.sh: the kernel build failed" >&2; exit 1; }
 grep -E "error|warning:" "$O/build-image.log" || true
 # modules: the MT7668 Wi-Fi driver (its ~400 vendor warnings are not shown).  The old module goes first, so a
@@ -51,4 +56,6 @@ make -C "$K" O="$O" -j"${JOBS:-$(nproc)}" modules > "$O/build-modules.log" 2>&1 
 for m in "$M" $BT; do [ -s "$m" ] || { echo "build.sh: no $m" >&2; exit 1; }; done
 # shellcheck disable=SC2086
 mkdir -p "$O/link-modules" && cp "$M" $BT "$O/link-modules/"
-ls -la "$O/arch/arm64/boot/Image" "$O/arch/arm64/boot/Image.gz" "$O/arch/arm64/boot/dts/mediatek/mt8167-echo-link.dtb"
+D="$O/arch/arm64/boot/dts/mediatek"
+cat "$D/mt8167-echo-link.dtb" "$D/mt8167-echo-sub.dtb" > "$O/echo.dtbs"
+ls -la "$O/arch/arm64/boot/Image" "$O/arch/arm64/boot/Image.gz" "$D/mt8167-echo-link.dtb" "$D/mt8167-echo-sub.dtb" "$O/echo.dtbs"
