@@ -35,6 +35,9 @@ printf '%s\n' "$out" | grep -qx 'reboot=1' || fail "no reboot asked for"
 for k in "$H"/../../keys/*.pub; do
     cmp -s "$k" "$LX/root-b/etc/sendspin-link/keys/${k##*/}" || fail "the root does not carry keys/${k##*/}"
 done
+# the release's own root, as a Link unpacks it: every file root's, shadow's group apart
+bad=$(find "$LX/root-b" ! \( -uid 0 -gid 0 \) ! \( -path "$LX/root-b/etc/shadow" -uid 0 -gid 42 \) -print | head -5)
+[ -z "$bad" ] || fail "files in the root are not root's: $bad"
 n=$(tar -xOf "$B" boot.img | wc -c)
 [ "$(tar -xOf "$B" boot.img | sha256sum)" = "$(head -c "$n" "$P/boot_b" | sha256sum)" ] || fail "boot_b is not the image"
 LINK_PARTS=$P LINK_CMDLINE=$W/cmdline "$LS" show | grep -qx 'b_prio=15 b_tries=4 b_ok=0' || fail "slot b not on trial"

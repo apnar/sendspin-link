@@ -64,6 +64,11 @@ fi
 # --remove-destination: replaces busybox symlinks (a file of ours in their place) instead of writing through them;
 # --no-preserve=ownership: root's, not the checkout's owner (a CI runner's uid 1001 otherwise, the root folder too)
 cp -a --no-preserve=ownership --remove-destination "$H"/overlay/. "$R"/
+# and the modes its own, not the checkout's (a clone made under umask 077 would give / and /etc 0700, which dnsmasq's
+# own user could not enter): folders 755, files 755 if git has them executable, 644 otherwise
+(cd "$H"/overlay && find . -type d) | (cd "$R" && xargs chmod 755)
+(cd "$H"/overlay && find . -type f -perm -u+x) | (cd "$R" && xargs chmod 755)
+(cd "$H"/overlay && find . -type f ! -perm -u+x) | (cd "$R" && xargs chmod 644)
 install -D -m 644 "$O"/packages.txt "$R"/etc/sendspin-link/packages
 # the project's release keys (keys/: one in use, one kept cold): link-update checks a downloaded release's signature
 # with them
@@ -78,10 +83,11 @@ install -d -m 700 "$R"/root/.ssh
 ln -sfn /data/sendspin-link/config/ssh/authorized_keys "$R"/root/.ssh/authorized_keys
 install -m 755 "$H"/../build-link/sendspin-link.stripped "$R"/usr/local/bin/sendspin-link
 mkdir -p "$R"/data "$R"/run "$R"/tmp
-# nothing in the root belongs to a user of the build machine (Alpine's own users are below 1000)
-if [ -n "$(find "$R" \( -uid +999 -o -gid +999 \) -print -quit)" ]; then
-    find "$R" \( -uid +999 -o -gid +999 \) -exec ls -lnd {} + | head >&2
-    echo "files above are owned by a build-machine user, not root" >&2
+# everything in the root is root's (a build machine's user would otherwise come along), shadow's group apart
+bad=$(find "$R" ! \( -uid 0 -gid 0 \) ! \( -path "$R"/etc/shadow -uid 0 -gid 42 \) -print)
+if [ -n "$bad" ]; then
+    printf '%s\n' "$bad" | head | xargs ls -lnd >&2
+    echo "files above are not root's ($(printf '%s\n' "$bad" | wc -l) in all)" >&2
     exit 1
 fi
 tar --numeric-owner -C "$R" -cf "$O"/rootfs.tar .

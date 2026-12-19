@@ -58,6 +58,7 @@ jobs:
           sudo apt-get install -y -q gcc-aarch64-linux-gnu flex bison bc libssl-dev xz-utils
           NO_KEXEC=1 kernel/fetch.sh && kernel/build.sh && DEBUG=0 kernel/mkfull.sh
       - name: "the root (no SSH keys: the Link's own are on userdata)"
+        shell: bash   # pipefail: a failing build-rootfs.sh fails this step, not tee
         run: |
           # a release keeps to linux/packages.lock (LOCK=strict: a package Alpine has moved since stops it; refresh
           # the lock with an rc first); a pre-release shows the drift
