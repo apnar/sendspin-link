@@ -14,7 +14,7 @@
 
 namespace {
 
-#ifdef SL_LINK_HW
+#ifdef SL_DEVICE
 constexpr unsigned DEFAULT_WEB_PORT = 80;
 #else
 constexpr unsigned DEFAULT_WEB_PORT = 8080;   // a PC: no root needed
@@ -23,7 +23,7 @@ constexpr unsigned DEFAULT_WEB_PORT = 8080;   // a PC: no root needed
 void usage(const char* p) {
     std::fprintf(stderr,
             "usage: %s [options]\n"
-            "  -n NAME       name shown in Music Assistant (default \"Echo Link\")\n"
+            "  -n NAME       name shown in Music Assistant (default: the board's, \"Echo Link\" on the Link)\n"
             "  -d DIR        its folder: the configuration (settings, identity, pairing) in DIR/config, the log in DIR/log\n"
             "                (default /data/sendspin-link)\n"
             "  -s URL        also dial this server (ws://host:port/sendspin)\n"
@@ -40,7 +40,9 @@ void usage(const char* p) {
             "  -N FILE       the network settings, Linux on the Link (default /data/sendspin-link/config/network.conf)\n"
             "                (-n, -i, -t, -k: defaults; DIR/config/settings.conf, which the page writes, wins)\n"
             "  -m            no mDNS announcement\n"
-            "  -H HOST       mDNS host name (default echo-link: echo-link.local)\n"
+            "  -H HOST       mDNS host name (default: the board's, echo-link on the Link: echo-link.local)\n"
+            "  -b BOARD      link, sub, host or none instead of the one the device tree names (on a PC: host's\n"
+            "                stand-ins with that board's settings and page)\n"
             "  -L            measure: the analog round trip with the line out wired to the line in, then exit\n"
             "  -v            info logging (-vv debug); note: info shows the Pairing PSK on first boot\n"
             "  -V            print the version and the Linux root level it needs (needs-root=N), then exit\n",
@@ -57,9 +59,10 @@ Options::Options() : port(sendspin::SendspinClientConfig::DEFAULT_SERVER_PORT), 
 
 bool parse_options(int argc, char** argv, Options* o, int* exit_code) {
     // getopt: at start, on the main thread alone
-    for (int c; (c = getopt(argc, argv, "n:d:s:p:l:c:i:t:k:w:e:N:H:mLvVh")) != -1;) {   // NOLINT(concurrency-mt-unsafe)
+    for (int c; (c = getopt(argc, argv, "n:b:d:s:p:l:c:i:t:k:w:e:N:H:mLvVh")) != -1;) {   // NOLINT(concurrency-mt-unsafe)
         switch (c) {
             case 'n': o->name = optarg; break;
+            case 'b': o->board = optarg; break;
             case 'd': o->state = optarg; break;
             case 's': o->server = optarg; break;
             case 'p': o->port = static_cast<unsigned>(sl::to_long(optarg, o->port)); break;

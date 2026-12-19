@@ -42,7 +42,7 @@ endif()
 # shared helpers (src/util): the clock, the log, files, commands, text and JSON, network facts
 set(SL_UTIL_SOURCES ${CMAKE_SOURCE_DIR}/src/util/fs.cpp ${CMAKE_SOURCE_DIR}/src/util/log.cpp
     ${CMAKE_SOURCE_DIR}/src/util/netinfo.cpp ${CMAKE_SOURCE_DIR}/src/util/proc.cpp ${CMAKE_SOURCE_DIR}/src/util/text.cpp)
-set(SL_SOURCES ${SL_UTIL_SOURCES} src/main.cpp src/app.cpp src/app_ha.cpp src/app_web.cpp src/app_setup.cpp src/options.cpp src/clock_sync.cpp
+set(SL_SOURCES ${SL_UTIL_SOURCES} src/main.cpp src/app.cpp src/app_ha.cpp src/app_web.cpp src/app_setup.cpp src/options.cpp src/board.cpp src/clock_sync.cpp
     src/net_control.cpp src/system_info.cpp src/mdns_responder.cpp src/settings.cpp src/settings_schema.cpp src/wpa_psk.cpp src/backup.cpp src/updater.cpp src/ssh_keys.cpp src/ha_bridge.cpp src/web_ui.cpp src/esphome_api.cpp src/gatt_server.cpp src/improv.cpp src/ble_peripheral.cpp src/bt_radio.cpp src/bt_audio.cpp src/bt_sdp.cpp src/avdtp.cpp src/avrcp.cpp src/sbc_decoder.cpp src/app_bluetooth.cpp src/third_party/file_persistence_provider.cpp)
 set(SL_HW_SOURCES src/alsa_capture.cpp src/alsa_output.cpp src/pcm_kernel.cpp src/alsa_ctl.cpp src/link_hw.cpp src/link_leds.cpp src/led_frames.cpp src/link_controls.cpp src/latency_probe.cpp)
 if(SL_TARGET STREQUAL "link")
@@ -54,7 +54,7 @@ target_compile_features(sendspin-link PRIVATE cxx_std_20)
 target_compile_definitions(sendspin-link PRIVATE SENDSPIN_LINK_VERSION="${SL_VERSION}")
 target_link_libraries(sendspin-link PRIVATE sendspin)
 if(SL_TARGET STREQUAL "link")
-    target_compile_definitions(sendspin-link PRIVATE SL_LINK_HW=1)
+    target_compile_definitions(sendspin-link PRIVATE SL_DEVICE=1)
     # fully static (musl, libc++): runs on any rootfs, Alpine's included
     target_link_options(sendspin-link PRIVATE -static)
     # and stripped beside it (sendspin-link.stripped: what linux/build-rootfs.sh installs), when zig is the toolchain

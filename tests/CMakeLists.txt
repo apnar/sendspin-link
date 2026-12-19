@@ -20,6 +20,8 @@ sl_test(improv_test improv_test.cpp ${CMAKE_SOURCE_DIR}/src/gatt_server.cpp ${CM
 sl_test(crossover_test crossover_test.cpp)
 sl_test(dac_volume_test dac_volume_test.cpp)
 sl_test(settings_page_test settings_page_test.cpp ${CMAKE_SOURCE_DIR}/src/settings.cpp ${CMAKE_SOURCE_DIR}/src/settings_schema.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
+# The boards: the device tree's compatible to a board, and the settings each board has the hardware for
+sl_test(board_test board_test.cpp ${CMAKE_SOURCE_DIR}/src/board.cpp ${CMAKE_SOURCE_DIR}/src/settings.cpp ${CMAKE_SOURCE_DIR}/src/settings_schema.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
 sl_test(led_frames_test led_frames_test.cpp ${CMAKE_SOURCE_DIR}/src/led_frames.cpp)
 sl_test(wpa_psk_test wpa_psk_test.cpp ${CMAKE_SOURCE_DIR}/src/wpa_psk.cpp)
 sl_test(text_test text_test.cpp)

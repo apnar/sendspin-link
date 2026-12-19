@@ -108,7 +108,7 @@ void App::start_web() {
         if (control_asked_.size() < 16) control_asked_.emplace_back(a, v);
         return sl::json_ok(true);
     };
-    if (ON_LINK) wh.test_tone = [this] { return test_tone(); };
+    if (ON_DEVICE) wh.test_tone = [this] { return test_tone(); };
     if (bt_) wh.bluetooth = [this](const std::map<std::string, std::string>& form) { return bluetooth_action(form); };
     wh.save_network = [this](const std::map<std::string, std::string>& form) { return net_.save(form); };
     wh.confirm_network = [this] { return net_.confirm(); };
@@ -123,7 +123,7 @@ void App::start_web() {
     wh.backup = [this](bool secrets) { return backup_file(secrets); };
     wh.diagnostics = [this] { return diagnostics(); };
     // A factory reset (the Link's run script does it at the next start: sendspin-link-run)
-    if (ON_LINK && net_.enabled())
+    if (ON_DEVICE && net_.enabled())
         wh.factory_reset = [this](const std::map<std::string, std::string>& form) {
             auto it = form.find("confirm");
             if (it == form.end() || it->second != "erase") return sl::json_fail("confirm=erase is needed");
@@ -182,9 +182,9 @@ void App::start_web() {
         });
     };
     // Updates of the player itself, where link-update is installed (the Link's root)
-    updater_ = std::make_unique<Updater>(ON_LINK && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
+    updater_ = std::make_unique<Updater>(ON_DEVICE && sl::fs::exists("/usr/local/bin/link-update"), SENDSPIN_LINK_VERSION);
     // a player put in place by hand onto an older root: said in the log (the page's Updates show it too)
-    if (ON_LINK) {
+    if (ON_DEVICE) {
         const long have = sl::fs::read_long(ROOT_LEVEL_FILE, 0);
         if (have < ROOT_NEEDED)
             LOGW("update", "this player needs Linux root level %d, this root is level %ld: update the root (docs/install.md)",
@@ -230,7 +230,7 @@ void App::start_web() {
     }
     // (tests: a PC build under SL_TEST_GATES has stand-ins for the Link's guarded actions, which do nothing but
     // answer, so the route tests see their gate: a press without a password, a job with one)
-    if (!ON_LINK && gates_) {
+    if (!ON_DEVICE && gates_) {
         auto stand_in = [](const char* what) { return sl::Json().add("ok", true).add("stand_in", what).str(); };
         wh.update_rollback = [this, stand_in] { return with_press("go back (a test stand-in)", [stand_in] { return stand_in("rollback"); }); };
         wh.factory_reset = [this, stand_in](const std::map<std::string, std::string>& form) {
@@ -276,7 +276,7 @@ std::string App::status_json() {
         j.raw("ip6", "[" + list + "]");
     }
     clock_.json(j);
-    if (std::string sys = ON_LINK ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
+    if (std::string sys = ON_DEVICE ? system_json() : ""; !sys.empty()) j.raw("system", sys);   // (the Link's, not a PC's)
     if (!std::isnan(st.soc_temp)) j.add("soc_temp", st.soc_temp, 1);
     if (st.iface == "wlan0")
         j.add("wifi_ssid", net_.load().wifi_ssid).add("wifi_signal", st.wifi_signal).add("wifi_security", st.wifi_security);
@@ -347,9 +347,17 @@ std::string App::settings_json(bool on_ap) {
     if (net_.enabled()) j.raw("network", net_.settings_json());
     struct utsname un {};
     uname(&un);
-    j.raw("caps", sl::Json().add("hw", ON_LINK).add("network", net_.enabled())
+    // the board's (board.h): hw its own hardware; absent the settings it has no hardware for (the page hides them)
+    const BoardCaps& bc = hw_->caps();
+    std::string absent;
+    if (bc.hardware)
+        for (const auto& d : settings_schema())
+            if (!board_offers(bc, d)) absent += (absent.empty() ? "" : ",") + sl::json_str(d.key);
+    j.raw("caps", sl::Json().add("hw", bc.hardware).add("network", net_.enabled())
+                      .add("board", bc.id).add("model", bc.model).add("inputs", bc.inputs)
+                      .add("headphones", bc.headphones).raw("absent", "[" + absent + "]")
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
-                      .add("factory_reset", ON_LINK && net_.enabled()).add("ssh", ON_LINK)
+                      .add("factory_reset", ON_DEVICE && net_.enabled()).add("ssh", ON_DEVICE)
                       .add("version", SENDSPIN_LINK_VERSION).str());
     if (updater_ && updater_->enabled()) j.raw("update", updater_->status_json());
     // the SSH keys, but not to the open setup network (their comments name people and computers)
@@ -412,7 +420,7 @@ std::string App::diagnostics() {
         std::string ul;
         if (sl::fs::read_all("/data/sendspin-link/system/update/log", &ul, 1 << 20)) out += tail(ul, 20);
     }
-    if (ON_LINK) {
+    if (ON_DEVICE) {
         std::string nl;
         if (sl::fs::read_all("/run/link-net.log", &nl, 1 << 20)) out += "\n== network (link-net)\n" + tail(nl, 40);
         out += "\n== kernel log (the last 150 lines)\n" + tail(sl::proc::capture({"/bin/dmesg"}, 10), 150);
@@ -506,13 +514,13 @@ std::string App::restore_backup(const std::map<std::string, std::string>& form) 
 }
 
 bool App::test_gates() {
-    if constexpr (ON_LINK) return false;   // (the Link has its gates anyway)
+    if constexpr (ON_DEVICE) return false;   // (the Link has its gates anyway)
     const char* t = std::getenv("SL_TEST_GATES");   // NOLINT(concurrency-mt-unsafe): read at construction
     return t && std::string(t) == "1";
 }
 
 std::string App::press_file() const {
-    if (ON_LINK) return "/run/sendspin-link.press";
+    if (ON_DEVICE) return "/run/sendspin-link.press";
     return gates_ ? opt_.state + "/test-press" : std::string();
 }
 
@@ -564,8 +572,8 @@ bool App::take_press() {
     if (!press_ || press_busy_ || press_->until <= sl::mono_ms()) return false;
     std::unique_ptr<PressWait> p = std::move(press_);
     LOGI("button", "pressed: %s", p->what.c_str());
-    hw_.leds_confirm(false);
-    hw_.leds_authorized();
+    hw_->leds_confirm(false);
+    hw_->leds_authorized();
     launch(std::move(p));
     return true;
 }
@@ -615,7 +623,7 @@ void App::press_tick() {
         }
         waiting = press_ != nullptr;
     }
-    hw_.leds_confirm(waiting || client_events_.window_wanted());   // (a server waits to pair: the same)
+    hw_->leds_confirm(waiting || client_events_.window_wanted());   // (a server waits to pair: the same)
 }
 
 void App::press_status(sl::Json& j) {

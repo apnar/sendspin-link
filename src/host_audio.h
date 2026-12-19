@@ -1,13 +1,14 @@
-// sendspin-link: host (PC) stand-ins for the Link's audio and hardware classes, for protocol tests against a real server
-// from a Linux box.  Same interface as alsa_output.h, alsa_capture.h and link_hw.h.  The output plays nothing: a thread
-// takes 10 ms of audio every 10 ms of steady clock and reports it played, so the library's sync runs as on a
-// device.  The capture is a 440 Hz tone at -20 dBFS (the signal reads present), or silence with
+// sendspin-link: host (PC) stand-ins for the Link's audio classes and its board, for protocol tests against a real
+// server from a Linux box.  Same interface as alsa_output.h and alsa_capture.h; the board is board.h's.  The output
+// plays nothing: a thread takes 10 ms of audio every 10 ms of steady clock and reports it played, so the library's
+// sync runs as on a device.  The capture is a 440 Hz tone at -20 dBFS (the signal reads present), or silence with
 // SENDSPIN_LINK_SILENT=1.
 #pragma once
 
 #include "util/log.h"
 
 #include "sendspin/client.h"
+#include "board.h"
 #include "crossover.h"
 
 #include <algorithm>
@@ -156,60 +157,19 @@ private:
     std::thread thr_;
 };
 
-// The Link's controls, LEDs and mixer: none.  The volume and mute go to the log
-class HostHw {
+// A PC's board: no controls, LEDs or mixer.  The volume and mute go to the log; the caps are --board's (host's
+// unless it names another, for the page)
+class HostHw final : public Board {
 public:
-    enum class Input { RCA, OPTICAL, COAX };
-    enum class InputMode { AUTO, RCA, OPTICAL, COAX };
-    explicit HostHw(int) {}
-    std::function<void(int)> on_sub_trim;
-    std::function<void(int)> on_digital_att;
-    void set_digital_out(bool) {}
-    bool digital_no_pcm() const { return false; }
-    void route_init() {}
-    void set_volume(uint8_t v, bool m) {
+    explicit HostHw(const BoardCaps& caps) : Board(caps) {}
+    void set_volume(uint8_t v, bool m) override {
         if (v != volume_) LOGI("host", "output: volume %u", v);
         if (m != muted_ || first_) LOGI("host", "output: %s", m ? "muted" : "unmuted");
         volume_ = v;
         muted_ = m;
         first_ = false;
     }
-    void set_output_options(bool, int, int) {}
-    void set_adc_gain(int) {}
-    void set_hp_mutes_rca(bool) {}
-    void set_bass(const BassConfig&) {}
-    void set_input_mode(InputMode) {}
-    void set_coax_first(bool) {}
-    bool poll_input() { return false; }
-    Input input() const { return Input::RCA; }
-    bool headphones() const { return false; }
-    static const char* name(Input) { return "-"; }
-    void leds_volume(uint8_t, bool = true) {}
-    void leds_ready(uint8_t) {}
-    void leds_connected() {}
-    void leds_tick() {}
-    void leds_off() {}
-    void leds_hold(int, int) {}
-    void leds_reset_done() {}
-    void leds_setup(int) {}
-    void leds_confirm(bool) {}
-    void leds_bt_pairing(bool) {}
-    void leds_muted(bool) {}
-    void leds_net_down(bool) {}
-    void leds_visual(bool, uint16_t, long, bool) {}
-    void leds_visual_off() {}
-    void leds_identify() {}
-    void leds_authorized() {}
-    void set_led_brightness(int) {}
-    void set_led_volume(bool) {}
-    void set_status_light(bool) {}
-    void leds_status_ok(bool) {}
-    void leds_status_music(int32_t) {}
-    bool start_controls() { return true; }
-    int take_knob() { return 0; }
-    int take_presses() { return 0; }
-    int held_ms() const { return 0; }
-    bool take_long_hold(int) { return false; }
+    bool start_controls() override { return true; }   // (none, and nothing to report)
 
 private:
     uint8_t volume_ = 255;

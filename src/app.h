@@ -16,8 +16,9 @@
 // and one for a page action confirmed with the button (press_worker_).
 // cfg_ and status_ are shared under cfg_mu_.
 //
-// Targets (CMake SL_TARGET): link (Linux on the Link: SL_LINK_HW, a static musl build), host (a PC: stand-ins for the
-// hardware, for protocol tests against a real server)
+// Targets (CMake SL_TARGET): link (Linux on an Echo: SL_DEVICE, a static musl build; the board, the Echo Link or
+// another, chosen when it starts: board.h), host (a PC: stand-ins for the hardware, for protocol tests against a real
+// server)
 #pragma once
 
 #include <atomic>
@@ -50,18 +51,16 @@
 #include "sendspin/player_role.h"
 #include "sendspin/source_role.h"
 
-#ifdef SL_LINK_HW
+#include "board.h"
+#ifdef SL_DEVICE
 #include "alsa_capture.h"
 #include "alsa_output.h"
-#include "link_hw.h"
-using Hw = LinkHw;
 using Output = AlsaOutput;
-inline constexpr bool ON_LINK = true;
+inline constexpr bool ON_DEVICE = true;    // Linux on an Echo; which one, and its hardware: hw_ (board.h)
 #else
 #include "host_audio.h"
-using Hw = HostHw;
 using Output = HostOutput;
-inline constexpr bool ON_LINK = false;
+inline constexpr bool ON_DEVICE = false;
 #endif
 
 class App {
@@ -148,7 +147,7 @@ private:
     };
     // Where the press gate applies: on the Link, and on a PC build under test (SL_TEST_GATES=1, whose press is the
     // file <state>/test-press, as /run/sendspin-link.press is the Link's), so the route tests can hold it to account
-    const bool gates_ = ON_LINK || test_gates();
+    const bool gates_ = ON_DEVICE || test_gates();
     static bool test_gates();
     std::string press_file() const;
     // always: the press even with a page password (the setup access point's join: its page needs none)
@@ -240,9 +239,9 @@ private:
     std::string syslog_applied_ = "\x01";    // the remote syslog last set (main loop)
     std::thread tone_thread_;
 
-    ClockSync clock_{ON_LINK};
+    ClockSync clock_{ON_DEVICE};
     NetControl net_;
-    Hw hw_;
+    std::unique_ptr<Board> hw_;   // (made before anything that calls it; never null)
     std::unique_ptr<Output> out_;
     std::unique_ptr<AlsaCapture> cap_;
     bool capture_up_ = false;                // the line-in's PCM opened at start
@@ -252,7 +251,7 @@ private:
     // sound card's output (the device opens, or is busy).  Not the line-in: it may be off, and a capture that fails
     // for a reason the previous version shares must not make every update look broken
     bool parts_up() const {
-        return (!opt_.web_port || web_) && (!opt_.esphome_port || api_) && (!ON_LINK || playback_up_);
+        return (!opt_.web_port || web_) && (!opt_.esphome_port || api_) && (!ON_DEVICE || playback_up_);
     }
     static bool playback_present();
     std::unique_ptr<sendspin::SendspinClient> client_;

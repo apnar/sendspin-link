@@ -201,7 +201,7 @@ bool from_setup_ap(const sockaddr_storage& peer) {
     // the network that counts as the access point's: its own, or the test's stand-in (read once)
     static const std::pair<uint32_t, uint32_t> net = [] {
         std::pair<uint32_t, uint32_t> n{SETUP_AP_NET, SETUP_AP_MASK};
-#ifndef SL_LINK_HW   // (the PC build's tests only: never on the Link)
+#ifndef SL_DEVICE   // (the PC build's tests only: never on the Link)
         if (const char* t = std::getenv("SL_TEST_SETUP_AP_NET"); t && *t) {   // NOLINT(concurrency-mt-unsafe): once
             std::string s = t;
             int bits = 32;
@@ -218,7 +218,7 @@ bool from_setup_ap(const sockaddr_storage& peer) {
 #endif
         return n;
     }();
-#ifdef SL_LINK_HW
+#ifdef SL_DEVICE
     // with ap0 down (the access point off) no client is on it
     {
         const std::string f = fs::read_word(std::string("/sys/class/net/") + SETUP_AP_IFACE + "/flags");   // "0x1003"

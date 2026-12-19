@@ -26,20 +26,20 @@ void App::start_api() {
         }
         d.mac = mac_;
         d.version = SENDSPIN_LINK_VERSION;
-        d.model = "Echo Link";
+        d.model = hw_->caps().model;
         d.web_port = static_cast<uint16_t>(opt_.web_port);
         return d;
     };
-    // (the SoC's temperature on the Link alone: a PC's own thermal zone is no business of Home Assistant's here)
+    // (the SoC's temperature on an Echo alone: a PC's own thermal zone is no business of Home Assistant's here)
     // (built once: the list does not change while the player runs, and publishing a state looks it up)
     auto list = std::make_shared<const std::vector<EsphomeApi::Entity>>(
-        ha_entities(ON_LINK, ON_LINK && net_.enabled(), ON_LINK && !std::isnan(soc_temp())));
+        ha_entities(hw_->caps(), ON_DEVICE && net_.enabled(), ON_DEVICE && !std::isnan(soc_temp())));
     ah.entities = [list] { return list; };
     ah.state = [this](uint32_t key) { return ha_state(key); };
     ah.command = [this](uint32_t key, const EsphomeApi::State& v) { ha_command(key, v); };
     ah.sendspin_client_id = [this] { return client_id_; };
     ah.pairing_token = [this] { return pairing_token_; };
-    if (ON_LINK) {
+    if (ON_DEVICE) {
         ah.want_time = [this] {
             std::lock_guard<std::mutex> l(cfg_mu_);
             return cfg_.time_source != "ntp";
@@ -154,11 +154,11 @@ void App::publish_status() {
     const int64_t now = sl::mono_ms();
     if (!told_any_ || st.signal != told_.signal) keys.push_back(HK_SIGNAL);
     if (!told_any_ || st.connected != told_.connected) keys.push_back(HK_MA_CONNECTED);
-    if (ON_LINK && (!told_any_ || st.clipping != told_.clipping)) keys.push_back(HK_CLIPPING);
+    if (ON_DEVICE && (!told_any_ || st.clipping != told_.clipping)) keys.push_back(HK_CLIPPING);
     if (!told_any_ || st.streaming != told_.streaming) keys.push_back(HK_STREAMING);
     if (!told_any_ || st.input != told_.input) keys.push_back(HK_CUR_INPUT);
     if (!told_any_ || st.headphones != told_.headphones) keys.push_back(HK_HEADPHONES);
-    if (ON_LINK && (!told_any_ || st.bluetooth != told_.bluetooth)) keys.push_back(HK_BT_STATE);
+    if (ON_DEVICE && (!told_any_ || st.bluetooth != told_.bluetooth)) keys.push_back(HK_BT_STATE);
     if (!told_any_ || st.iface != told_.iface) {
         keys.push_back(HK_CONNECTION);
         keys.push_back(HK_WIFI_SIGNAL);
@@ -178,7 +178,7 @@ void App::publish_status() {
         temp_told_ = st.soc_temp;
     }
     // the glitch counters at most every 30 s
-    if (ON_LINK) {
+    if (ON_DEVICE) {
         const uint32_t under = st.underruns + st.out_stalls, over = st.overruns + st.in_stalls;
         if (!told_any_ || (now - xruns_told_ms_ >= 30000 && (under != under_told_ || over != over_told_))) {
             if (!told_any_ || under != under_told_) keys.push_back(HK_UNDERRUNS);
@@ -198,7 +198,7 @@ void App::publish_status() {
     told_.level = level;
     told_any_ = true;
     for (uint32_t k : keys) api_->publish(k);
-    if (ON_LINK && now >= next_time_ask_ms_) {   // (ask_time_all asks each connection at most every 6 h)
+    if (ON_DEVICE && now >= next_time_ask_ms_) {   // (ask_time_all asks each connection at most every 6 h)
         next_time_ask_ms_ = now + 60000;
         api_->ask_time_all();
     }

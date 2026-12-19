@@ -13,11 +13,12 @@ inline constexpr int ROOT_NEEDED = 3;
 inline constexpr const char* ROOT_LEVEL_FILE = "/etc/sendspin-link/root";
 
 struct Options {
-    std::string name = "Echo Link";
+    std::string name;                                     // (empty: the board's model, "Echo Link")
+    std::string board;                                    // (empty: the device tree's; board.h)
     std::string state = "/data/sendspin-link";
     std::string server;                                   // also dial this server
     std::string input = "auto";
-    std::string mdns_host = "echo-link";
+    std::string mdns_host;                                // (empty: the board's, "echo-link")
     std::string netconf = "/data/sendspin-link/config/network.conf";
     unsigned port;                                         // our WebSocket's (sendspin-cpp's default)
     unsigned web_port;                                     // 80 on the Link, 8080 on a PC

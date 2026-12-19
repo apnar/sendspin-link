@@ -31,8 +31,9 @@ for the hardware, for protocol tests against a real server).
 | `system_info.cpp`, `status.h` | the System panel's readings; the status the page and Home Assistant show |
 | `player_glue.h` | sendspin-cpp's listeners for the player, controller, source, color and visualizer roles |
 | `alsa_output.cpp`, `crossover.h`, `alsa_capture.cpp`, `pcm_kernel.cpp`, `alsa_ctl.cpp` | playback (with the sub out's crossover and the RCA pair's tone), the line-in, the PCM device they share (`pcm_io.h`), the mixer |
-| `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`, `button_logic.h` | the Link's hardware: routing, volumes and inputs; the LEDs and their animations; the knob and the button, and what a press does |
-| `host_audio.h` | the PC build's stand-ins for the audio and the hardware |
+| `board.cpp` | the board: one interface for an Echo's hardware (`Board`), what each board has (`BoardCaps`: the settings, entities and page sections that go with it), and which board the device tree names (the bootloader picks that tree by the same strings), so one image can serve more than one Echo |
+| `link_hw.cpp`, `dac_volume.h`, `link_leds.cpp`, `led_frames.cpp`, `link_controls.cpp`, `button_logic.h` | the Link's board: routing, volumes and inputs; the LEDs and their animations; the knob and the button, and what a press does |
+| `host_audio.h` | the PC build's stand-ins for the audio and the board (with `-b`, another board's settings and page) |
 | `esphome_api.cpp`, `web_ui.cpp` + `web_page.h`, `mdns_responder.cpp` | the ESPHome API, the settings page's server and page, mDNS |
 | `improv.cpp`, `gatt_server.cpp`, `ble_peripheral.cpp` | the setup over Bluetooth: Improv's rules, the GATT server, the LE peripheral |
 | `bt_radio.cpp` | the Bluetooth controller through the kernel's management socket, shared by the setup and Bluetooth audio |
@@ -51,7 +52,7 @@ drops lines and says how many). With the `syslog` setting each line also goes to
 
 ```
 sendspin-link [options]
-  -n NAME       name shown in Music Assistant (default "Echo Link")
+  -n NAME       name shown in Music Assistant (default: the board's, "Echo Link" on the Link)
   -d DIR        its folder: the configuration (settings, identity, pairing, volume) in DIR/config, the log in
                 DIR/log (default /data/sendspin-link)
   -s URL        also dial this server (ws://host:port/sendspin)
@@ -66,9 +67,11 @@ sendspin-link [options]
   -e PORT       the ESPHome API's port, for Home Assistant (default 6053; 0: none)
   -N FILE       the network settings, Linux on the Link (default /data/sendspin-link/config/network.conf)
   -m            no mDNS announcement
-  -H HOST       mDNS host name (default echo-link: echo-link.local; on the Link sendspin-link-run passes
-                echo-link-<the MAC's last three bytes>)
-  -L            measure the analog round trip with the line out wired to the line in, then exit
+  -H HOST       mDNS host name (default: the board's, echo-link: echo-link.local; on the Link sendspin-link-run
+                passes echo-link-<the MAC's last three bytes>)
+  -b BOARD      link, sub, host or none instead of the board the device tree names (on a PC: the stand-ins
+                with that board's settings and page)
+  -L            measure the analog round trip with the line out wired to the line in, then exit (the Link only)
   -v            info logging (-vv debug); info shows the Pairing PSK on first boot
   -V            print the version and the Linux root level it needs (needs-root=N: options.h ROOT_NEEDED), then exit
 ```

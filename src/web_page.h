@@ -73,7 +73,7 @@ button.pick { display:block; margin:3px 0; text-align:left; width:100%; max-widt
 .banner b { color:var(--fg); }
 pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; max-height:420px; overflow:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
 a { color:var(--accent); }
-.hidden, .tab-off { display:none !important; }
+.hidden, .tab-off, .nocap { display:none !important; }
 body.ap #layout, body.ap .banner { display:none !important; }
 @media (max-width:600px) { .row { grid-template-columns:1fr; } .row label { padding-top:0; } }
 </style>
@@ -644,7 +644,9 @@ document.addEventListener("click", ev => {   // (the same hash again fires no ha
 function syncShown() {
   $$("[data-show]").forEach(s => { const i = $("#" + s.dataset.show); if (i) s.textContent = i.value; });
   show($("#level-row"), $("#line_out").value === "fixed");
-  $$(".sub-row").forEach(r => show(r, $("#sub_out").value !== "off"));
+  // (a board that is the subwoofer has no sub out to turn off: its crossover always in sight)
+  const subOn = (caps.absent || []).includes("sub_out") || $("#sub_out").value !== "off";
+  $$(".sub-row").forEach(r => show(r, subOn));
   show($("#prio-row"), $("#input").value === "auto");
   const li = $("#line_in").value !== "off";   // (off: no capture at all, so the input's settings do nothing)
   $$(".li-row").forEach(r => show(r, li));
@@ -712,6 +714,14 @@ async function loadSettings() {
   const d = await resp.json();
   caps = d.caps;
   $$(".hw").forEach(e => show(e, caps.hw));
+  // what the board has no hardware for (caps.absent: setting keys): their rows, and a section or an Advanced left
+  // without any, out of sight, whatever else would show them (nocap, beside hidden)
+  $$(".nocap").forEach(e => e.classList.toggle("nocap", false));
+  for (const k of caps.absent || []) { const el = $("#" + k); const r = el && el.closest(".row"); if (r) r.classList.add("nocap"); }
+  $$("section.hw, details").forEach(box => {
+    const rows = [...box.querySelectorAll(".row")];
+    if (rows.length && rows.every(r => r.classList.contains("nocap"))) box.classList.add("nocap");
+  });
   $$(".net").forEach(e => show(e, caps.network));
   $$(".hw-linux").forEach(e => show(e, caps.network));
   for (const [k, v] of Object.entries(d.settings)) { const el = $("#" + k); if (el && el.name && !kept(el)) el.value = v; }
@@ -834,13 +844,13 @@ async function loadStatus() {
   ctlState = d;
   if (document.activeElement !== $("#ctl-vol")) { $("#ctl-vol").value = d.volume; $("#ctl-vol-n").textContent = d.volume; }
   $("#ctl-mute").textContent = d.muted ? "Unmute" : "Mute";
-  if (caps.hw) {
+  if (caps.hw && caps.inputs) {
     h += stat("Input", esc(d.input) + (d.streaming ? " · streaming" : "") +
       (d.no_pcm ? ` <span class="t-warn">no PCM signal (nothing, or Dolby/DTS): muted</span>` : ""));
     h += stat("Input signal", dot(d.signal, "Present", "None") + sub(`${d.level.toFixed(0)} dBFS, peak ${d.peak.toFixed(0)} dBFS`) +
       (d.clipping ? ` <span class="t-bad">clipping: lower the <a href="#line_in_gain">RCA input gain</a> (or the source)</span>` : ""));
-    h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   }
+  if (caps.hw && caps.headphones) h += stat("Headphones", d.headphones ? "Plugged in" : "Not plugged in");
   if (d.iface) h += stat("Connection", d.iface === "wlan0" ?
     "Wi-Fi · " + esc(d.wifi_ssid || "") + (d.wifi_security ? " · " + esc(d.wifi_security) : "") +
     (d.wifi_signal ? " · " + d.wifi_signal + " dBm" : "") : "Ethernet");

@@ -11,9 +11,10 @@
 #include "ha_keys.h"
 #include "settings.h"
 
-// hw: the Link's own hardware (inputs, outputs, controls); net: link-net runs (the connection); soc_temp: the SoC
-// has a thermal zone
-std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net, bool soc_temp);
+// caps: the board's (board.h: its hardware, and the settings and sensors that go with it); net: link-net runs (the
+// connection); soc_temp: the SoC has a thermal zone
+struct BoardCaps;
+std::vector<EsphomeApi::Entity> ha_entities(const BoardCaps& caps, bool net, bool soc_temp);
 
 // A setting's state for Home Assistant (false: key is no setting's)
 bool ha_setting_state(const Settings& s, uint32_t key, EsphomeApi::State* out);

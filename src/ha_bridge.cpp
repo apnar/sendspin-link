@@ -1,6 +1,8 @@
 // sendspin-link: Home Assistant's view (ha_bridge.h)
 #include "ha_bridge.h"
 
+#include "board.h"
+
 #include <cmath>
 #include <tuple>
 
@@ -49,27 +51,36 @@ E entity(K kind, uint32_t key, const char* object_id, const char* name, const ch
 
 }  // namespace
 
-std::vector<EsphomeApi::Entity> ha_entities(bool hw, bool net, bool soc_temp) {
+std::vector<EsphomeApi::Entity> ha_entities(const BoardCaps& caps, bool net, bool soc_temp) {
+    const bool hw = caps.hardware, in = caps.inputs;
     std::vector<E> v;
     for (const auto& d : settings_schema())
-        if (d.ha.key && (hw || !d.ha.hw)) v.push_back(setting_entity(d));
-    v.push_back(entity(K::BINARY_SENSOR, HK_SIGNAL, "input_signal", "Input signal", "", "sound", EsphomeApi::NONE));
-    v.push_back(entity(K::BINARY_SENSOR, HK_STREAMING, "line_in_streaming_now", "Line-in streaming now", "mdi:access-point",
-                       "running", EsphomeApi::NONE));
-    E lvl = entity(K::SENSOR, HK_LEVEL, "input_level", "Input level", "mdi:waveform", "", EsphomeApi::DIAGNOSTIC);
-    lvl.unit = "dBFS";
-    lvl.decimals = 0;
-    lvl.state_class = 1;
-    v.push_back(lvl);
+        if (d.ha.key && (hw || !d.ha.hw) && board_offers(caps, d)) v.push_back(setting_entity(d));
+    if (in) {
+        v.push_back(entity(K::BINARY_SENSOR, HK_SIGNAL, "input_signal", "Input signal", "", "sound", EsphomeApi::NONE));
+        v.push_back(entity(K::BINARY_SENSOR, HK_STREAMING, "line_in_streaming_now", "Line-in streaming now",
+                           "mdi:access-point", "running", EsphomeApi::NONE));
+        E lvl = entity(K::SENSOR, HK_LEVEL, "input_level", "Input level", "mdi:waveform", "", EsphomeApi::DIAGNOSTIC);
+        lvl.unit = "dBFS";
+        lvl.decimals = 0;
+        lvl.state_class = 1;
+        v.push_back(lvl);
+    }
     if (hw) {
-        v.push_back(entity(K::TEXT_SENSOR, HK_CUR_INPUT, "current_input", "Current input", "mdi:import", "", EsphomeApi::NONE));
-        v.push_back(entity(K::BINARY_SENSOR, HK_HEADPHONES, "headphones", "Headphones", "", "plug", EsphomeApi::DIAGNOSTIC));
-        v.push_back(entity(K::BINARY_SENSOR, HK_CLIPPING, "line_in_clipping", "Line-in clipping", "mdi:waveform",
-                           "problem", EsphomeApi::DIAGNOSTIC));
+        if (in)
+            v.push_back(entity(K::TEXT_SENSOR, HK_CUR_INPUT, "current_input", "Current input", "mdi:import", "",
+                               EsphomeApi::NONE));
+        if (caps.headphones)
+            v.push_back(entity(K::BINARY_SENSOR, HK_HEADPHONES, "headphones", "Headphones", "", "plug",
+                               EsphomeApi::DIAGNOSTIC));
+        if (in)
+            v.push_back(entity(K::BINARY_SENSOR, HK_CLIPPING, "line_in_clipping", "Line-in clipping", "mdi:waveform",
+                               "problem", EsphomeApi::DIAGNOSTIC));
         v.push_back(entity(K::TEXT_SENSOR, HK_BT_STATE, "bluetooth", "Bluetooth", "mdi:bluetooth", "", EsphomeApi::NONE));
         // since the player started (a restart starts them again: total_increasing)
         for (auto [key, id, name] : {std::tuple{HK_UNDERRUNS, "output_underruns", "Output underruns"},
                                      std::tuple{HK_OVERRUNS, "line_in_overruns", "Line-in overruns"}}) {
+            if (key == HK_OVERRUNS && !in) continue;
             E x = entity(K::SENSOR, key, id, name, "mdi:waveform", "", EsphomeApi::DIAGNOSTIC);
             x.decimals = 0;
             x.state_class = 2;

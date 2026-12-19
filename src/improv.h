@@ -48,6 +48,7 @@ struct ImprovHooks {
     // Blocking: join the network, save it once that worked; true with *url (the settings page), else *why
     std::function<bool(const std::string& ssid, const std::string& pass, std::string* url, std::string* why)> join;
     std::string version;
+    std::string model = "Echo Link";         // the device's model (board.h), in the device information
 };
 
 class Improv {

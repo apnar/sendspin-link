@@ -47,9 +47,14 @@
  },
  "settings": {
   "caps": {
+   "absent": [],
+   "board": "string",
    "factory_reset": "bool",
+   "headphones": "bool",
    "hw": "bool",
+   "inputs": "bool",
    "kernel": "string",
+   "model": "string",
    "network": "bool",
    "ssh": "bool",
    "update": "bool",

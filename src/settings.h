@@ -96,6 +96,21 @@ struct SettingDef {
     // decides what Install may put on the Link (where updates come from, how they are checked): changed only where a
     // page password or a press of the action button vouched for it (App::change_settings)
     bool guarded = false;
+    // The hardware it is for (board.h board_offers): a board without it hides the setting on the page and in Home
+    // Assistant, and keeps its value
+    enum Need : uint8_t {
+        ANY,
+        INPUTS,        // line in: the source role and its inputs
+        LINE_OUT,      // line outputs with a fixed level option (the RCA jacks)
+        DIGITAL_OUT,   // S/PDIF outputs
+        HEADPHONES,
+        SUB_OUT,       // a sub out beside the main outputs
+        CROSSOVER,     // the crossover's filter: a sub out, or a speaker that is the subwoofer
+        STEREO,        // a pair of speakers or outputs (not a subwoofer)
+        KNOB,
+        RING,          // an LED ring
+    };
+    Need need = ANY;
     struct Ha {                       // Home Assistant's entity: none when key is 0
         uint32_t key = 0;
         const char* object_id = "";
@@ -105,7 +120,7 @@ struct SettingDef {
         const char* device_class = "";
         float step = 1;               // number
         int mode = 0;                 // number: 1 box, 2 slider
-        bool hw = false;              // the Link's own hardware only (not the PC build)
+        bool hw = false;              // a board's own hardware only (not the PC build's stand-ins)
     } ha;
 };
 const std::vector<SettingDef>& settings_schema();

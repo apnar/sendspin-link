@@ -45,7 +45,7 @@ bool App::is_set_up() {
 // back (the phone that joined reads the answer first) or when the setting goes off.  Its name: the player's, and the
 // end of the MAC, so two Links nearby differ
 void App::ap_tick() {
-    if (!ON_LINK || !net_.enabled()) return;
+    if (!ON_DEVICE || !net_.enabled()) return;
     const int64_t now = sl::mono_ms();
     if (now < ap_next_ms_) return;
     ap_next_ms_ = now + 1000;
@@ -100,7 +100,7 @@ void App::ap_tick() {
         for (char c : name)
             if (std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-') clean += c;
         if (clean.size() > 20) clean.resize(20);
-        if (clean.empty()) clean = "Echo Link";
+        if (clean.empty()) clean = hw_->caps().model;
         std::string mac = sl::net::device_mac();   // "AA:BB:CC:DD:EE:FF"
         std::string tail;
         for (size_t i = mac.size() >= 5 ? mac.size() - 5 : 0; i < mac.size(); i++)
@@ -182,6 +182,7 @@ void App::start_setup() {
         ih.name = cfg_.name;
     }
     ih.version = SENDSPIN_LINK_VERSION;
+    ih.model = hw_->caps().model;
     ih.scan = [this](std::vector<WifiNet>* nets) {
         for (const auto& l : net_.scan()) nets->push_back({l.ssid, l.signal, l.security != "open"});
         return true;

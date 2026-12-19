@@ -10,9 +10,13 @@
 #include <cerrno>
 #include <cmath>
 #include <csignal>
+#include <string_view>
 #include <thread>
 
 #include "button_logic.h"
+#ifdef SL_DEVICE
+#include "link_hw.h"
+#endif
 #include "system_info.h"
 #include "util/clock.h"
 #include "util/fs.h"
@@ -43,13 +47,39 @@ uint8_t volume_load(const std::string& path, uint8_t dflt) {
     long v = sl::fs::read_long(path, dflt);
     return static_cast<uint8_t>(v < 0 || v > 100 ? dflt : v);
 }
+// The board for an id resolve_board gave.  On an Echo: its class (link: LinkHw), or for a board this build has no
+// class for, Board itself (its caps, no hardware).  On a PC: host's stand-ins (host_audio.h) with the id's caps
+std::unique_ptr<Board> make_board(const std::string& id, int verbose) {
+    const BoardCaps* caps = board_caps(id);
+    if (!caps) caps = board_caps("none");
+#ifdef SL_DEVICE
+    if (std::string_view(caps->id) == "link") return std::make_unique<LinkHw>(verbose);
+    LOGW("board", "%s: no hardware support in this build: the network and the player only", caps->model);
+    return std::make_unique<Board>(*caps);
+#else
+    (void)verbose;
+    return std::make_unique<HostHw>(*caps);
+#endif
+}
+
+// The board (board.h) settled before anything is made, and its name and host name where the command line gave none;
+// no line-in on a board without inputs
+Options with_board(Options o) {
+    o.board = resolve_board(o.board);
+    const BoardCaps& caps = *board_caps(o.board);
+    if (o.name.empty()) o.name = caps.model;
+    if (o.mdns_host.empty()) o.mdns_host = caps.host;
+    if (!caps.inputs) o.capdev = -1;
+    return o;
+}
 }  // namespace
 
 void App::quit() { g_quit.store(true); }
 
 App::App(Options o)
-    : opt_(std::move(o)), settings_path_(opt_.state + "/config/settings.conf"), vol_path_(opt_.state + "/config/volume"),
-      net_(ON_LINK, opt_.netconf, opt_.mdns_host, opt_.web_port), hw_(opt_.verbose) {}
+    : opt_(with_board(std::move(o))), settings_path_(opt_.state + "/config/settings.conf"),
+      vol_path_(opt_.state + "/config/volume"), net_(ON_DEVICE, opt_.netconf, opt_.mdns_host, opt_.web_port),
+      hw_(make_board(opt_.board, opt_.verbose)) {}
 
 App::~App() {
     press_join();
@@ -75,7 +105,7 @@ void App::load_settings() {
 // The player's formats and output, the controller, the source and its capture
 void App::make_player() {
     PlayerRoleConfig pc;
-    if (ON_LINK) {
+    if (ON_DEVICE) {
         // The DACs take the stream's own rate (no resampling of a CD's 44.1 kHz), 24 bits.  88.2 and 96 kHz where the
         // kernel's codec drivers run the DACs in double-speed mode (kernel patch 2002; the device says so), listed
         // after 48 kHz: Music Assistant follows a track's own rate when the player lists it and otherwise takes the
@@ -83,7 +113,7 @@ void App::make_player() {
         for (uint32_t rate : {48000u, 44100u})
             for (uint8_t bits : {24, 16}) pc.audio_formats.push_back({SendspinCodecFormat::FLAC, 2, rate, bits});
         pc.audio_formats.push_back({SendspinCodecFormat::PCM, 2, 48000, 16});
-#ifdef SL_LINK_HW
+#ifdef SL_DEVICE
         // (the setting hires=48 keeps them off: an S/PDIF receiver that cannot take 96 kHz, say)
         if (cfg_.hires != "48") {
             if (const uint32_t top = pcm_max_rate("/dev/snd/pcmC0D0p"); top >= 96000) {
@@ -111,10 +141,10 @@ void App::make_player() {
 
     // The audio threads run SCHED_FIFO (pcm_kernel.cpp); with the daemon's pages locked as they are touched, a
     // period is never late for a page the kernel dropped under memory pressure (the daemon is a few MB)
-    if (ON_LINK && mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)) LOGW("main", "mlockall: %s", sl::log::err().c_str());
-    hw_.route_init();
+    if (ON_DEVICE && mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)) LOGW("main", "mlockall: %s", sl::log::err().c_str());
+    hw_->route_init();
     apply_hw(cfg_);
-    hw_.poll_input();
+    hw_->poll_input();
     out_ = std::make_unique<Output>(static_cast<int64_t>(opt_.latency_ms * 1000), played);
     Output* out = out_.get();
     // the stream takes the output from whoever has it (the monitor, the test tone: their buffered frames dropped)
@@ -146,19 +176,20 @@ void App::make_player() {
                                 std::lock_guard<std::mutex> l(out_mu_);
                                 if (owner_.load() == Owner::STREAM) out->clear();
                             }};
-    player_listener_.volume = [this](uint8_t v, bool m) { hw_.set_volume(v, m); };
+    player_listener_.volume = [this](uint8_t v, bool m) { hw_->set_volume(v, m); };
     // a new stream from Music Assistant is newer than a phone that took the output from the old one (a live input
     // has no pause, so the old one may still be flowing: its chunks stay dropped, the new one plays)
     player_listener_.started = [this] { bt_block_stream_.store(false); };
-    hw_.on_sub_trim = [out](int t) { out->set_sub_trim(t); };
-    hw_.on_digital_att = [out](int a) { out->set_digital_att(a); };
+    hw_->on_sub_trim = [out](int t) { out->set_sub_trim(t); };
+    hw_->on_digital_att = [out](int a) { out->set_digital_att(a); };
     player_->set_listener(&player_listener_);
     controller_ = &client_->add_controller();
     controller_->set_listener(&controller_listener_);
-    if (ON_LINK) client_->add_color().set_listener(&colour_);   // (the button's colour: shown when button_color is on)
+    // (the button's colour: shown on the ring when button_color is on)
+    if (ON_DEVICE && hw_->caps().ring) client_->add_color().set_listener(&colour_);
     // the ring's visualizer: loudness and beats (else onsets) from the server, in time with the music (only when set:
     // a role)
-    if (ON_LINK && cfg_.visualizer != "off") {
+    if (ON_DEVICE && hw_->caps().ring && cfg_.visualizer != "off") {
         VisualizerRoleConfig vc;
         vc.support.buffer_capacity = 4096;
         vc.stream.types = {VisualizerDataType::LOUDNESS, VisualizerDataType::BEAT, VisualizerDataType::PEAK};
@@ -243,30 +274,30 @@ int App::run() {
     client_->set_listener(&client_events_);
     make_player();
     if (!start_client()) return 1;
-    if (ON_LINK && opt_.mdns) {
+    if (ON_DEVICE && opt_.mdns) {
         announce_ = std::make_unique<MdnsResponder>(opt_.name, opt_.mdns_host, static_cast<uint16_t>(opt_.port), "/sendspin");
         announce_->start();
     }
-    if (!hw_.start_controls()) LOGI("controls", "none found");
+    if (!hw_->start_controls()) LOGI("controls", "none found");
 
     saved_volume_ = volume_load(vol_path_, 30);
     // the start-up volume at the first start since the Link booted; a restart (new settings, an update, a crash)
     // keeps the volume it had (/run is emptied at boot)
-    const bool first_start = !ON_LINK || !sl::fs::exists("/run/sendspin-link.started");
-    if (std::string why; ON_LINK && sl::fs::read_all("/run/sendspin-link.stop-reason", &why, 256)) {
+    const bool first_start = !ON_DEVICE || !sl::fs::exists("/run/sendspin-link.started");
+    if (std::string why; ON_DEVICE && sl::fs::read_all("/run/sendspin-link.stop-reason", &why, 256)) {
         start_reason_ = sl::trim(why);
         unlink("/run/sendspin-link.stop-reason");
     } else {
         start_reason_ = first_start ? "the Link started" : "after a crash, or killed";
     }
     LOGI("main", "start: %s", start_reason_.c_str());
-    if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.started", "", 0644);
+    if (ON_DEVICE) sl::fs::write_atomic("/run/sendspin-link.started", "", 0644);
     if (cfg_.startup_volume != "last" && first_start)
         saved_volume_ = static_cast<uint8_t>(sl::to_long(cfg_.startup_volume, saved_volume_));
     player_listener_.vol.store(saved_volume_);
     player_listener_.volume(saved_volume_, false);
     player_->update_volume(saved_volume_);
-    hw_.leds_ready(saved_volume_);
+    hw_->leds_ready(saved_volume_);
 
     // Home Assistant (esphome_api.h): the node name is a host name that never changes (Home Assistant matches the
     // device by it and by the MAC): "echo-link-" and the MAC's last three bytes, as ESPHome's name_add_mac_suffix
@@ -289,7 +320,7 @@ int App::run() {
     while (!g_quit.load() && loop_once()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     stop();
     sl::log::flush_deferred();
-    if (ON_LINK) sl::fs::write_atomic("/run/sendspin-link.stop-reason", std::string(stop_reason_.load()) + "\n", 0644);
+    if (ON_DEVICE) sl::fs::write_atomic("/run/sendspin-link.stop-reason", std::string(stop_reason_.load()) + "\n", 0644);
     // (an update on trial: this start ended in order, not in a crash; unless the trial itself failed)
     if (updater_ && !trial_failed_) updater_->stopped();
     return 0;
@@ -366,7 +397,7 @@ void App::apply_settings() {
     tc.balance = c.balance;
     tc.mono = c.rca_mono;
     out_->set_tone(tc);
-    hw_.set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
+    hw_->set_bass(bc);   // the sub's level and the filtered paths' pad on the DAC (crossover.h)
     if (cap_) {
         cap_->set_threshold(c.signal_threshold);
         cap_->set_absent_hold_ms(static_cast<uint32_t>(c.signal_hold) * 1000u);
@@ -375,20 +406,20 @@ void App::apply_settings() {
 
 // The inputs, the outputs' options and the LEDs (also at start, before the first look at the inputs)
 void App::apply_hw(const Settings& c) {
-    hw_.set_input_mode(c.input == "rca" ? Hw::InputMode::RCA : c.input == "optical" ? Hw::InputMode::OPTICAL
-                       : c.input == "coax" ? Hw::InputMode::COAX : Hw::InputMode::AUTO);
-    hw_.set_coax_first(c.auto_priority == "coax");
-    hw_.set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
-    hw_.set_adc_gain(c.line_in_gain);
-    hw_.set_digital_out(c.digital_out == "variable");
-    hw_.set_hp_mutes_rca(c.hp_mutes_rca);
+    hw_->set_input_mode(c.input == "rca" ? Board::InputMode::RCA : c.input == "optical" ? Board::InputMode::OPTICAL
+                       : c.input == "coax" ? Board::InputMode::COAX : Board::InputMode::AUTO);
+    hw_->set_coax_first(c.auto_priority == "coax");
+    hw_->set_output_options(c.line_out == "fixed", c.line_out_level, c.max_volume);
+    hw_->set_adc_gain(c.line_in_gain);
+    hw_->set_digital_out(c.digital_out == "variable");
+    hw_->set_hp_mutes_rca(c.hp_mutes_rca);
     if (c.syslog != syslog_applied_) {
         syslog_applied_ = c.syslog;
         sl::log::set_remote(c.syslog, opt_.mdns_host);
     }
-    hw_.set_led_brightness(c.led_brightness);
-    hw_.set_led_volume(c.led_volume);
-    hw_.set_status_light(c.status_light);
+    hw_->set_led_brightness(c.led_brightness);
+    hw_->set_led_volume(c.led_volume);
+    hw_->set_status_light(c.status_light);
     button_color_.store(c.button_color);
 }
 
@@ -423,13 +454,13 @@ void App::refresh_status() {
         s.underruns = out_->underruns();
         s.out_stalls = out_->stalls();
     }
-    if (ON_LINK) s.input = cap_ ? Hw::name(hw_.input()) : "off";
-    s.headphones = hw_.headphones();
-    s.no_pcm = hw_.digital_no_pcm();
+    if (hw_->caps().inputs) s.input = cap_ ? board_input_name(hw_->input()) : "off";
+    s.headphones = hw_->headphones();
+    s.no_pcm = hw_->digital_no_pcm();
     s.iface = net_.iface();
     s.wifi_signal = net_.wifi_signal();
     s.wifi_security = net_.wifi_security();
-    if (ON_LINK) s.soc_temp = soc_temp();
+    if (ON_DEVICE) s.soc_temp = soc_temp();
     if (bt_) {
         const BtAudio::Status b = bt_->status();
         const std::string who = b.device.empty() ? "" : ": " + b.device;
@@ -441,7 +472,7 @@ void App::refresh_status() {
 // A new host name (a network change confirmed, or reverted back): start again, for the mDNS name.  And the main
 // loop's heartbeat for link-alive (the uptime second: the wall clock jumps when it is set)
 bool App::host_name_same() {
-    if (!ON_LINK) return true;
+    if (!ON_DEVICE) return true;
     const int64_t now = mono_ms();
     if (now < next_host_check_ms_) return true;
     next_host_check_ms_ = now + 5000;
@@ -463,8 +494,8 @@ void App::controls() {
         button = cfg_.button;
         knob_target = cfg_.knob_target;
     }
-    if (hw_.poll_input()) LOGD("input", "now %s", Hw::name(hw_.input()));
-    if (int d = hw_.take_knob()) {
+    if (hw_->poll_input()) LOGD("input", "now %s", board_input_name(hw_->input()));
+    if (int d = hw_->take_knob()) {
         if (player_listener_.muted.load()) set_muted(false);   // turning the knob unmutes
         int gv = controller_listener_.group_volume.load();
         if (knob_target == "group" && gv >= 0 && controller_listener_.can(SendspinControllerCommand::VOLUME)) {
@@ -472,36 +503,36 @@ void App::controls() {
             int v = std::clamp(gv + d * knob_step, 0, 100);
             controller_listener_.group_volume.store(v);   // (turned again before the server's answer: from here)
             controller_->send_command({.command = SendspinControllerCommand::VOLUME, .volume = static_cast<uint8_t>(v)});
-            hw_.leds_volume(static_cast<uint8_t>(v));
+            hw_->leds_volume(static_cast<uint8_t>(v));
         } else {
             int v = std::clamp(static_cast<int>(player_listener_.vol.load()) + d * knob_step, 0, 100);
             player_listener_.vol.store(static_cast<uint8_t>(v));
             player_listener_.volume(static_cast<uint8_t>(v), player_listener_.muted.load());
             player_->update_volume(static_cast<uint8_t>(v));     // the server's view of this player follows
-            hw_.leds_volume(static_cast<uint8_t>(v));
+            hw_->leds_volume(static_cast<uint8_t>(v));
         }
     }
-    if (player_listener_.shown.exchange(false)) hw_.leds_volume(player_listener_.vol.load(), false);   // after a flourish
+    if (player_listener_.shown.exchange(false)) hw_->leds_volume(player_listener_.vol.load(), false);   // after a flourish
     // the button in the music's colour while it plays (the setting), else the status light's green or dark
-    hw_.leds_status_music(button_color_.load() && player_listener_.playing() ? colour_.rgb.load() : -1);
+    hw_->leds_status_music(button_color_.load() && player_listener_.playing() ? colour_.rgb.load() : -1);
     // "connected" once a server session is up and its clock synced (the rising edge: once a connection; a first try
     // keyed to the time bursts fired again with every burst a minute apart)
     if (bool linked = client_->is_connected() && client_->is_time_synced(); linked != was_linked_) {
         was_linked_ = linked;
-        hw_.leds_status_ok(linked);   // the status light (if on) follows it
-        if (linked) hw_.leds_connected();
+        hw_->leds_status_ok(linked);   // the status light (if on) follows it
+        if (linked) hw_->leds_connected();
     }
     // The recovery: the action button held 10 s (the ring fills from 3 s) resets the network to DHCP and "automatic"
     // and clears the settings page's password, for a Link stranded by its settings
-    if (int held = hw_.held_ms(); held >= 3000) hw_.leds_hold(held, 10000);
-    if (hw_.take_long_hold(10000)) {
+    if (int held = hw_->held_ms(); held >= 3000) hw_->leds_hold(held, 10000);
+    if (hw_->take_long_hold(10000)) {
         LOGI("button", "held 10 s: network reset to DHCP and automatic, settings page password cleared");
         {
             std::lock_guard<std::mutex> l(cfg_mu_);
             change_settings({{"web_password", ""}}, nullptr);
         }
         net_.reset();
-        hw_.leds_reset_done();
+        hw_->leds_reset_done();
     }
     // (tests: /run/sendspin-link.improv-press stands for a press while a phone waits; only root can make it)
     if (improv_ && sl::fs::exists("/run/sendspin-link.improv-press")) {
@@ -509,7 +540,7 @@ void App::controls() {
         LOGI("button", "a test press for the phone's setup: %s", improv_->authorize() ? "taken" : "no phone waits");
     }
     const int64_t now = mono_ms();
-    int pressed = hw_.take_presses();
+    int pressed = hw_->take_presses();
     // (tests: /run/sendspin-link.press, on a PC build under test <state>/test-press, holds a number of presses in a
     // row; only root can make the Link's)
     if (const std::string pf = press_file(); !pf.empty() && sl::fs::exists(pf)) {
@@ -531,7 +562,7 @@ void App::controls() {
             client_events_.window_since_ms.store(0);
             client_->confirm_pairing_window();
             LOGI("button", "pairing allowed");
-            hw_.leds_authorized();
+            hw_->leds_authorized();
             continue;
         }
         presses_++;
@@ -555,17 +586,17 @@ void App::controls() {
     bt_tick();
     monitor_tick();
     visual_tick();
-    hw_.leds_muted(player_listener_.muted.load());
+    hw_->leds_muted(player_listener_.muted.load());
     network_light();
     press_tick();
     ap_tick();
     // the setup offered: Bluetooth's state, or the access point's (the slow blue breath)
-    hw_.leds_setup(std::max(improv_ ? improv_->ring() : 0, ap_on_ ? 1 : 0));
+    hw_->leds_setup(std::max(improv_ ? improv_->ring() : 0, ap_on_ ? 1 : 0));
     if (improv_) {
-        if (improv_->take_identify()) hw_.leds_identify();
-        if (improv_->take_authorized()) hw_.leds_authorized();
+        if (improv_->take_identify()) hw_->leds_identify();
+        if (improv_->take_authorized()) hw_->leds_authorized();
     }
-    hw_.leds_tick();
+    hw_->leds_tick();
 }
 
 void App::set_muted(bool m) {
@@ -641,7 +672,7 @@ void App::page_controls() {
             player_listener_.vol.store(static_cast<uint8_t>(v));
             player_listener_.volume(static_cast<uint8_t>(v), false);
             player_->update_volume(static_cast<uint8_t>(v));
-            hw_.leds_volume(static_cast<uint8_t>(v));
+            hw_->leds_volume(static_cast<uint8_t>(v));
         } else if (a == "mute" || a == "unmute") {
             set_muted(a == "mute");
         } else {
@@ -658,7 +689,7 @@ void App::page_controls() {
 // anything plays; a stream that starts meanwhile takes the output (owner_) and ends it at once.  Called from the
 // web server's thread and from Home Assistant's connections: one at a time (tone_mu_)
 std::string App::test_tone() {
-    if (!ON_LINK) return sl::json_fail("no outputs on this build");
+    if (!ON_DEVICE) return sl::json_fail("no outputs on this build");
     std::lock_guard<std::mutex> l(tone_mu_);
     if (stopping_.load()) return sl::json_fail("the player is stopping");
     if (tone_on_.load()) return sl::json_fail("a test tone is playing");
@@ -751,10 +782,10 @@ void App::visual_tick() {
     const bool live = visual_.streaming.load() && !player_listener_.muted.load() &&
                       (beat ? now - visual_.beat_ms.load() < 2000 : now - visual_.loudness_ms.load() < 300);
     if (!live) {
-        hw_.leds_visual_off();
+        hw_->leds_visual_off();
         return;
     }
-    hw_.leds_visual(beat, visual_.loudness.load(), static_cast<long>(now - visual_.beat_ms.load()), visual_.downbeat.load());
+    hw_->leds_visual(beat, visual_.loudness.load(), static_cast<long>(now - visual_.beat_ms.load()), visual_.downbeat.load());
 }
 
 // The local monitor: on when the setting allows (no_server: while no Music Assistant is connected; idle: whenever
@@ -809,11 +840,11 @@ void App::network_light() {
     next_net_look_ms_ = now + 1000;
     if (sl::net::lan_online()) {
         net_down_since_ms_ = -1;
-        hw_.leds_net_down(false);
+        hw_->leds_net_down(false);
         return;
     }
     if (net_down_since_ms_ < 0) net_down_since_ms_ = now;
-    hw_.leds_net_down(now - net_down_since_ms_ >= 5000);
+    hw_->leds_net_down(now - net_down_since_ms_ >= 5000);
 }
 
 // Music Assistant dials the Link.  A connection that dropped without a goodbye (the network, not either end) and
@@ -933,16 +964,16 @@ void App::stop() {
         out_->close();
         owner_.store(Owner::NONE);
     }
-    hw_.leds_setup(0);
-    hw_.leds_bt_pairing(false);
-    hw_.leds_off();
+    hw_->leds_setup(0);
+    hw_->leds_bt_pairing(false);
+    hw_->leds_off();
 }
 
 // The log (the run script points stdout and stderr at <state>/log, appending): past 1 MB, copied to log.1 and the
 // open file emptied, checked once a minute, so a long run does not fill userdata (the run script does the same at
 // each start).  A line written between the copy and the truncation is lost
 void App::rotate_log() {
-    if (!ON_LINK) return;
+    if (!ON_DEVICE) return;
     const int64_t now = mono_ms();
     if (now < next_log_check_ms_) return;
     next_log_check_ms_ = now + 60000;

@@ -780,7 +780,7 @@ void BtAudio::media(const uint8_t* p, size_t n) {
 
 // The feeder: from the FIFO through the resampler to the output, while Bluetooth has it
 void BtAudio::feed() {
-#ifdef SL_LINK_HW
+#ifdef SL_DEVICE
     set_realtime("bt-audio", 58);   // (below the output's 60: it waits on this one's writes)
 #endif
     DriftResampler rs;

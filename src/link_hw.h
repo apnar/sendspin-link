@@ -19,6 +19,7 @@
 //   Controls: link_controls.h (the knob and the action button).
 #pragma once
 
+#include "board.h"
 #include "crossover.h"
 
 #include "alsa_ctl.h"
@@ -33,73 +34,67 @@
 #include <cstdint>
 #include <thread>
 
-class LinkHw {
+class LinkHw final : public Board {
 public:
-    enum class Input { RCA, OPTICAL, COAX };
-    enum class InputMode { AUTO, RCA, OPTICAL, COAX };
-
     explicit LinkHw(int verbose);
-    ~LinkHw();
+    ~LinkHw() override;
     LinkHw(const LinkHw&) = delete;
     LinkHw& operator=(const LinkHw&) = delete;
 
-    void route_init();                                  // the mixer's routing; opens the plug switches
-    void set_volume(uint8_t volume, bool muted);       // any thread
+    void route_init() override;                          // the mixer's routing; opens the plug switches
+    void set_volume(uint8_t volume, bool muted) override;   // any thread
     // Settings (main loop): the RCA outputs at a fixed level (percent of the calibrated 100 %) instead of the
     // player's volume; the player's 100 % played at max_pct (the headphones follow it, never fixed)
-    void set_output_options(bool line_fixed, int line_level_pct, int max_pct);
-    void set_adc_gain(int db) { ctl_.set_int("CS42526 ADC Gain", {db + 15, db + 15}); }   // -15..15 dB (0..30)
+    void set_output_options(bool line_fixed, int line_level_pct, int max_pct) override;
+    void set_adc_gain(int db) override { ctl_.set_int("CS42526 ADC Gain", {db + 15, db + 15}); }   // -15..15 dB (0..30)
     // The sub out (crossover.h): its level on AOUT3's volume, and the 3 dB the crossover pads its filtered paths by
     // made up on AOUT1 (the high-pass on) and AOUT3 (the sub on).  on_sub_trim (set once, before the first call)
     // hears the sub's gain AOUT3 could not give, in 0.5 dB steps, for the crossover to give digitally.
-    void set_bass(const BassConfig& c);
-    std::function<void(int)> on_sub_trim;
+    void set_bass(const BassConfig& c) override;
     // Optical and coax volume-controlled (else the stream as it is); on_digital_att (set once, before the first call)
     // hears the attenuation the output thread gives their samples (alsa_output.h set_digital_att)
-    void set_digital_out(bool variable);
-    void set_hp_mutes_rca(bool on) { hp_mutes_rca_.store(on); apply_volume(); }
-    std::function<void(int)> on_digital_att;
+    void set_digital_out(bool variable) override;
+    void set_hp_mutes_rca(bool on) override { hp_mutes_rca_.store(on); apply_volume(); }
 
     // Main loop: the plug detects once a second; true when the input changed
-    void set_input_mode(InputMode m) { mode_ = m; next_poll_ = {}; }
-    void set_coax_first(bool c) { coax_first_ = c; next_poll_ = {}; }
-    bool poll_input();
-    Input input() const { return input_; }
-    bool headphones() const { return headphones_.load(); }
+    void set_input_mode(InputMode m) override { mode_ = m; next_poll_ = {}; }
+    void set_coax_first(bool c) override { coax_first_ = c; next_poll_ = {}; }
+    bool poll_input() override;
+    Input input() const override { return input_; }
+    bool headphones() const override { return headphones_.load(); }
     // A digital input selected and the receiver hearing no linear PCM (muted at SDOUT1); false on the RCA jacks
-    bool digital_no_pcm() const { return no_pcm_muted_; }
+    bool digital_no_pcm() const override { return no_pcm_muted_; }
     static constexpr int FALLBACK_S = 5;
-    static const char* name(Input i);
 
     // The LEDs (link_leds.h) and the controls (link_controls.h), for the main loop
-    void leds_volume(uint8_t volume, bool now = true) { leds_.volume(volume, now); }
-    void leds_ready(uint8_t volume) { leds_.ready(volume); }
-    void leds_connected() { leds_.connected(); }
-    void leds_tick() { leds_.tick(); }
-    void leds_off() { leds_.off(); }
-    void leds_hold(int held_ms, int full_ms) { leds_.hold(held_ms, full_ms); }
-    void leds_reset_done() { leds_.reset_done(); }
-    void leds_setup(int mode) { leds_.setup(mode); }
-    void leds_bt_pairing(bool on) { leds_.bt_pairing(on); }
-    void leds_confirm(bool on) { leds_.confirm(on); }
-    void leds_muted(bool on) { leds_.muted(on); }
-    void leds_net_down(bool on) { leds_.net_down(on); }
-    void leds_visual(bool beat, uint16_t loudness, long since_beat_ms, bool downbeat) {
+    void leds_volume(uint8_t volume, bool now = true) override { leds_.volume(volume, now); }
+    void leds_ready(uint8_t volume) override { leds_.ready(volume); }
+    void leds_connected() override { leds_.connected(); }
+    void leds_tick() override { leds_.tick(); }
+    void leds_off() override { leds_.off(); }
+    void leds_hold(int held_ms, int full_ms) override { leds_.hold(held_ms, full_ms); }
+    void leds_reset_done() override { leds_.reset_done(); }
+    void leds_setup(int mode) override { leds_.setup(mode); }
+    void leds_bt_pairing(bool on) override { leds_.bt_pairing(on); }
+    void leds_confirm(bool on) override { leds_.confirm(on); }
+    void leds_muted(bool on) override { leds_.muted(on); }
+    void leds_net_down(bool on) override { leds_.net_down(on); }
+    void leds_visual(bool beat, uint16_t loudness, long since_beat_ms, bool downbeat) override {
         leds_.visual(beat, loudness, since_beat_ms, downbeat);
     }
-    void leds_visual_off() { leds_.visual_off(); }
-    void leds_identify() { leds_.identify(); }
-    void leds_authorized() { leds_.authorized(); }
-    void set_led_brightness(int pct) { leds_.set_brightness(pct); }
-    void set_led_volume(bool on) { leds_.set_show_volume(on); }
-    void set_status_light(bool on) { leds_.set_status_light(on); }
-    void leds_status_ok(bool ok) { leds_.set_status_ok(ok); }
-    void leds_status_music(int32_t rgb) { leds_.set_status_music(rgb); }
-    bool start_controls() { return controls_.start(); }
-    int take_knob() { return controls_.take_knob(); }
-    int take_presses() { return controls_.take_presses(); }
-    int held_ms() const { return controls_.held_ms(); }
-    bool take_long_hold(int ms) { return controls_.take_long_hold(ms); }
+    void leds_visual_off() override { leds_.visual_off(); }
+    void leds_identify() override { leds_.identify(); }
+    void leds_authorized() override { leds_.authorized(); }
+    void set_led_brightness(int pct) override { leds_.set_brightness(pct); }
+    void set_led_volume(bool on) override { leds_.set_show_volume(on); }
+    void set_status_light(bool on) override { leds_.set_status_light(on); }
+    void leds_status_ok(bool ok) override { leds_.set_status_ok(ok); }
+    void leds_status_music(int32_t rgb) override { leds_.set_status_music(rgb); }
+    bool start_controls() override { return controls_.start(); }
+    int take_knob() override { return controls_.take_knob(); }
+    int take_presses() override { return controls_.take_presses(); }
+    int held_ms() const override { return controls_.held_ms(); }
+    bool take_long_hold(int ms) override { return controls_.take_long_hold(ms); }
 
 private:
     void apply_input(Input i);

@@ -6,7 +6,7 @@
 using sendspin::SendspinControllerCommand;
 
 void App::start_bluetooth() {
-    if (!ON_LINK || !net_.enabled()) return;   // (the Link's Linux, where link-bt loads the driver)
+    if (!ON_DEVICE || !net_.enabled()) return;   // (the Link's Linux, where link-bt loads the driver)
     radio_ = std::make_unique<BtRadio>();
     Output* out = out_.get();
     BtAudio::Hooks h;
@@ -42,7 +42,7 @@ void App::bt_tick() {
         name = cfg_.name;
     }
     bt_->set_wanted(want, name);   // (its own thread brings the radio up or down: nothing here waits for it)
-    hw_.leds_bt_pairing(bt_->running() && bt_->pairing());
+    hw_->leds_bt_pairing(bt_->running() && bt_->pairing());
     if (bt_->running()) bt_->tick();
 
     // the phone's volume slider sets this player's volume (as the knob does); this player's volume, from anywhere,
@@ -52,7 +52,7 @@ void App::bt_tick() {
         player_listener_.vol.store(u);
         player_listener_.volume(u, player_listener_.muted.load());
         player_->update_volume(u);
-        hw_.leds_volume(u);
+        hw_->leds_volume(u);
         bt_vol_sent_ = u;
     }
     if (const int cur = player_listener_.vol.load(); cur != bt_vol_sent_) {

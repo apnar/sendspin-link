@@ -46,7 +46,7 @@ std::string find_pcm_file() {
 
 }  // namespace
 
-LinkHw::LinkHw(int) { leds_.held_ms = [this] { return controls_.held_ms(); }; }
+LinkHw::LinkHw(int) : Board(*board_caps("link")) { leds_.held_ms = [this] { return controls_.held_ms(); }; }
 
 int LinkHw::read_pcm() const {
     if (pcm_path_.empty()) return -1;
@@ -144,14 +144,6 @@ void LinkHw::apply_volume() {
     }
 }
 
-const char* LinkHw::name(Input i) {
-    switch (i) {
-        case Input::OPTICAL: return "optical";
-        case Input::COAX: return "coax";
-        default: return "RCA";
-    }
-}
-
 bool LinkHw::poll_input() {
     auto now = std::chrono::steady_clock::now();
     if (now < next_poll_) return false;
@@ -197,12 +189,12 @@ bool LinkHw::poll_input() {
                 no_pcm_s_ >= FALLBACK_S) {
                 if (other != Input::RCA) {
                     trying_other_ = true;
-                    LOGI("input", "%s: no PCM for %d s, trying %s", name(digital), FALLBACK_S, name(other));
+                    LOGI("input", "%s: no PCM for %d s, trying %s", board_input_name(digital), FALLBACK_S, board_input_name(other));
                 } else {
                     fallback_from_ = digital;
                     probe_sel_ = digital;
                     probe_ticks_ = 0;
-                    LOGI("input", "%s: no PCM for %d s, the RCA jacks meanwhile", name(digital), FALLBACK_S);
+                    LOGI("input", "%s: no PCM for %d s, the RCA jacks meanwhile", board_input_name(digital), FALLBACK_S);
                 }
             } else if (trying_other_ && input_ == other && no_pcm_s_ >= FALLBACK_S) {
                 trying_other_ = false;
@@ -213,10 +205,10 @@ bool LinkHw::poll_input() {
                 LOGI("input", "no PCM on either digital input: the RCA jacks meanwhile");
             } else if (fallback_from_ != Input::RCA && pcm == 1) {
                 if (other != Input::RCA && probe_sel_ == other) {   // the other one started
-                    LOGI("input", "%s: PCM", name(other));
+                    LOGI("input", "%s: PCM", board_input_name(other));
                     trying_other_ = true;
                 } else {
-                    LOGI("input", "%s: PCM again", name(fallback_from_));
+                    LOGI("input", "%s: PCM again", board_input_name(fallback_from_));
                 }
                 fallback_from_ = Input::RCA;
             } else if (fallback_from_ != Input::RCA && other != Input::RCA && ++probe_ticks_ >= 3) {
@@ -239,7 +231,7 @@ bool LinkHw::poll_input() {
     if (mute != no_pcm_muted_) {
         ctl_.set_bool("CS8422 SDOUT1 Mute", mute);
         no_pcm_muted_ = mute;
-        LOGI("input", "%s: %s", name(input_), mute ? "no PCM: muted" : "PCM: open");
+        LOGI("input", "%s: %s", board_input_name(input_), mute ? "no PCM: muted" : "PCM: open");
     }
     return false;
 }
@@ -256,5 +248,5 @@ void LinkHw::apply_input(Input i) {
     no_pcm_s_ = 0;
     input_ = i;
     input_set_ = true;
-    LOGI("input", "%s", name(i));
+    LOGI("input", "%s", board_input_name(i));
 }

@@ -266,7 +266,7 @@ void Improv::command(const std::string& p, int64_t now, Ask* a) {
             break;
         }
         case CMD_INFO:
-            set_result(CMD_INFO, {"sendspin-link", h_.version, "Echo Link", h_.name});
+            set_result(CMD_INFO, {"sendspin-link", h_.version, h_.model, h_.name});
             break;
         case CMD_SCAN:
             // refused: the error, and an empty list (py-improv-ble-client waits for a result, not for an error)
