@@ -62,8 +62,8 @@ with their way back (tried on the Link: an install and its keep, a rollback, `fa
 |---|---|---|---|
 | Crash kernel (`kexec -p`) at boot | A kernel panic or a hung kernel used to reboot into stock Alexa. | medium | not needed since the unlock (2026-12-18): a panic, a hang the watchdog resets, or a power cut comes back into Linux through the bootloader. The work stays on the local branch `crash-kernel-wip` |
 | Daemon liveness tied to the watchdog | init only respawns on exit; a hung player is never noticed. | small | done: `link-alive` restarts a daemon whose heartbeat is 60 s old (not via the hardware watchdog, whose reset would boot Fire OS); tested with `SIGSTOP` |
-| Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | the player done 145523c (review M1 stage one); the root and the kernel open |
-| Fresh install tested end to end | `install.md` step 4 never run start to finish. | small–medium | the serial-shell install done 2026-12-18 on a fresh, unlocked Link; the release install (release files, TWRP and adb) to run on the spare unit from the first release candidate |
+| Update path | No releases, version check or rollback; updates are `scp` and `dd`. | medium | done: the whole system (boot image, root, player) installs into the other slot, on trial, with *Go back*; releases built by CI and signed offline ([releasing.md](releasing.md)); first pre-release `v0.1.0-rc3` (2026-12-18) |
+| Fresh install tested end to end | `install.md` step 4 never run start to finish. | small–medium | done 2026-12-18 on the spare unit from the release files of `v0.1.0-rc2` (fastboot, TWRP and adb, its data folder wiped first), then updated to `v0.1.0-rc3` through the slots and back. It found the root's files owned by the build machine's user (fixed before rc3) |
 
 ### Should-have
 
