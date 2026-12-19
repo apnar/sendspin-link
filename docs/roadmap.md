@@ -1,8 +1,8 @@
 # Roadmap and review log
 
-Open work, and the findings of the independent reviews (2026-12-10, 2026-12-13, 2026-12-15, and the review
+Open work, and the findings of the independent reviews (2026-12-10, 2026-12-13, 2026-12-15, 2026-12-19, and the review
 rounds between them), kept here so they can be worked through over time. The newest: [Maturity and completeness
-review (2026-12-15)](#maturity-and-completeness-review-2026-12-15). Each item has a status: **open**, **fixed** (with the commit
+review (2026-12-19)](#maturity-and-completeness-review-2026-12-19). Each item has a status: **open**, **fixed** (with the commit
 that fixed it), **declined** (with the reason), or **check** (needs a look on the hardware first).
 
 Items already known and documented elsewhere are not repeated: optical/coax untested with real gear, a WPA2-only
@@ -20,9 +20,9 @@ with their way back (tried on the Link: an install and its keep, a rollback, `fa
 | Item | Why | Size | Status |
 |---|---|---|---|
 | Link R0rt1z2's Echo Link thread | The docs name it but cannot link it before it is published. | small | open |
-| A numbered release | Was held back until the boot was settled. | small | open |
+| A numbered release | Was held back until the boot was settled. | small | done 2026-12-18: v0.1.0, signed, GitHub's latest |
 | Image updates to both slots from the page | `install.md` had them by hand; part of N2. | medium | done 2026-12-18: system bundles through the two slots (link-update, link-slot, the release workflow's `sendspin-link-system.tar`) |
-| The release workflow's bundle | Built and published by the next tag; the kernel and root steps have run in the weekly system build and here, not yet in the release job. | small | check at the first tag |
+| The release workflow's bundle | Built and published by the next tag; the kernel and root steps have run in the weekly system build and here, not yet in the release job. | small | done 2026-12-18: v0.1.0's release job built and published it |
 | `fastboot set_active` by hand | lk has the command; the way back for a slot that neither lk nor link-update can tell is bad (it boots, but wrongly) is *Go back*, or that. Not tried. | small | check |
 
 ## Code findings (review 2026-12-10)
@@ -147,7 +147,7 @@ reset). All items **open** unless marked.
 
 | # | Feature | Value | Size | Suggested approach | Status |
 |---|---|---|---|---|---|
-| M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | stage one done 145523c (the player: release or upload, trial, rollback; release workflow); the A/B root and the kernel open |
+| M1 | Update path (already a must-have) | high | medium | Stage it: daemon self-update from a release URL or upload, with fallback to the rootfs copy after three quick exits; then an A/B rootfs chosen by the initramfs; kernel last. Signed artifacts from CI on tags. Before any new audio feature. | stage one done 145523c (the player: release or upload, trial, rollback; release workflow); the A/B root and the kernel done 2026-12-18 (N2) |
 | M2 | Settings backup/restore (was nice-to-have) | high | small | `GET /api/backup` (Wi-Fi secrets only with a password), `POST /api/restore` through the normal apply and network trial. Should-have. | done 145523c |
 | M3 | Full factory reset | med | small | A page button and a longer hold (30 s, own LED pattern) that clears the state folder and `network.conf`. | done 3b5ca10 (page button; the 10 s hold stays the way back to the page) |
 | M4 | S/PDIF out mute and optional volume | high | medium | Mute through the driver's unused "CS8406 Mute Switch"; a "digital out: fixed / volume-controlled" setting scaling AOUT2 in software (dithered) with the headphone DAC held so headphones aren't attenuated twice. | done 5087348 (mute everywhere; volume-controlled optical/coax as a setting) |
@@ -323,7 +323,7 @@ here. All items **open** unless marked.
 | G11 | low | **The update check needs a correct clock, and the Link has no RTC.** Before NTP or Home Assistant has set the time, TLS certificate checks fail and the page says "GitHub could not be reached". **Fix:** say "the Link's clock is not set yet" when the year is before the build's. *Unverified on a device.* | `link-update:191` | fixed 2026-12-15: a clock earlier than the root's build says so (tested) |
 | G12 | nit | Doc drift: `alsa_output.h:5` still says the card is single-speed (44.1 or 48 kHz); `daemon.md` says the button pauses "while audio arrived in the last 1.5 s" (the code uses the group's state first); `daemon.md`'s options omit `-V`; `mdns_responder.h` "IPv4 only" wants "IPv4 transport". | as named | fixed 2026-12-15 |
 | G13 | nit | `ah.entities` returns a copy of the whole entity list on every state publish (F19 built it once, but it is still copied each time). Return a reference or a `shared_ptr`. | `src/app_ha.cpp:37`, `src/esphome_api.cpp:473` | fixed 2026-12-15: the table shared (`shared_ptr`), never copied |
-| G14 | nit | Hardening: `CONFIG_RANDOMIZE_BASE=n`; no `Content-Security-Policy` on the page; whether the static binary is PIE with stack protection is *unverified*. Worth a look since the daemon stays root (F10, declined). | `kernel/config/link.config:13`, `src/web_ui.cpp` `respond`, `cmake/toolchain-link.cmake` | fixed 2026-12-15: KASLR on (seeded by kexec_file_load at a software reboot; lk gives none at a cold boot), the player with stack canaries (no static PIE from zig 0.13), a Content-Security-Policy and no-referrer on the page. On the Link: KASLR to try |
+| G14 | nit | Hardening: `CONFIG_RANDOMIZE_BASE=n`; no `Content-Security-Policy` on the page; whether the static binary is PIE with stack protection is *unverified*. Worth a look since the daemon stays root (F10, declined). | `kernel/config/link.config:13`, `src/web_ui.cpp` `respond`, `cmake/toolchain-link.cmake` | fixed 2026-12-15: KASLR on (seeded by kexec_file_load at a software reboot; lk gives none at a cold boot), the player with stack canaries (no static PIE from zig 0.13), a Content-Security-Policy and no-referrer on the page. KASLR without effect since 2026-12-18: reboots no longer go through kexec and lk gives no seed. The rest of the kernel's hardening: P7 of 2026-12-19 |
 
 ### Missing or weak features
 
@@ -338,7 +338,7 @@ here. All items **open** unless marked.
 | N7 | Crash evidence | med | small | "after a crash, or killed" is all a crash leaves. A backtrace from a signal handler into the log; pstore/ramoops for kernel panics (replaces the parked crash kernel); the last crash in diagnostics. First check on the hardware that lk leaves a reserved RAM region alone across a warm reboot (see [System ideas](#system-ideas-from-harmony-ng-v4-2026-12-19)) | open |
 | N8 | Soak telemetry | med | small | Counters that survive restarts (restarts by reason, underruns, mDNS cycles used, watchdog actions), a daily line in the log. Makes the beta exit a measurement | open |
 | N9 | Now playing on the page | low-med | small | Title, artist and artwork through the metadata role; the Control section has transport but no state beyond the format | open |
-| N10 | A reset for passing the unit on | low-med | small | The factory reset keeps the logs (Wi-Fi names, addresses), `netloss-*.txt`, the update folder, the SSH host keys and `authorized_keys` | open |
+| N10 | A reset for passing the unit on | low-med | small | The factory reset keeps the logs (Wi-Fi names, addresses), `netloss-*.txt`, the update folder, the SSH host keys and `authorized_keys` | partly done (fa491bb: the reset can remove the SSH keys); the logs, `netloss-*.txt` and the update folder stay |
 | N11 | More than one saved Wi-Fi network | low | small | One network; a second (a phone hotspot, a new router) needs a re-entry | open |
 | N12 | Rollback without the page | low-med | small | A button gesture at start (held during the "ready" animation) that puts the kept player back. Pairs with G3 | open |
 | N13 | 192 kHz; Opus for weak Wi-Fi | low | medium; small | The CS42526 has a quad-speed mode; Opus is built for the PC target only | open |
@@ -459,3 +459,248 @@ system-level changes. Each was weighed for the Link:
 | — | Own GPL drivers in place of vendor code | already so: every driver is a patch in `kernel/patches/`. The exception is the MT7668 Wi-Fi driver (MediaTek's vendor driver, about 217k lines); a clean rewrite is out of scope while it works. Upstreaming the small drivers: [upstream.md](upstream.md) |
 | — | Kernel futexes | already so: `CONFIG_FUTEX=y`, and musl uses them (harmony-ng's 2.6.31 kernel and old C library spun on the CPU instead) |
 | — | ZRAM swap | declined: their Hubs have 32 or 64 MB; the Link has 512 MB with the daemon at about 20 MB, and the daemon locks its memory for the audio thread, so swap would not be used |
+
+## Maturity and completeness review (2026-12-19)
+
+An independent review (Fable) of `f754ae9` (v0.1.0 plus one roadmap commit), read-only. The update path, the web
+server, the settings, the scripts and the initramfs were read in full; Bluetooth, the audio path and core, the
+kernel, build, CI and release tooling, and the docs each by a sub-review whose stronger findings were checked
+against the code. Run: `link-update`'s suite with the scripts under busybox ash (122 of 122 pass), and `link-update
+check`'s parsing against GitHub's real `releases/latest`. Each finding says how far it was checked: **verified**,
+**reproduced** (a scratch test), **by reading** (a sub-review's reading), or ***unverified***. This review's ids are
+P (findings), D (docs) and E (features), so they don't collide with earlier sections. Nothing implemented yet.
+
+### Verdict
+
+**Maturity: beta. The engineering is at release-candidate level; the field exposure is at alpha level.**
+
+No high finding. Nothing found gets round the press gate, the setup network's limits, the signature check or the
+slot logic. Three medium findings are real bugs or gaps in behaviour (P1, P2, P5), two are about how little the
+newest and least-tested parts have run (P3, P4).
+
+The reason it is not more than beta is time, not code. The repository is ten days old (135 commits, 2026-12-09 to
+12-19, one author). The A/B update system, the signing, the userdata layout and the SSH key handling were all
+committed on 2026-12-18 between 12:29 and 22:18, and `v0.1.0` was tagged at 23:02 the same day. That updater is
+the one every v0.1.0 Link carries, and it is what has to deliver every later fix. It has good scripted tests and
+was tried by hand on two units, but it has no soak, and "Check for an update, Install" has never run against a
+published release (v0.1.0 is the first one there is).
+
+**Completeness: 9/10 as a Music Assistant endpoint** (was 8.5), **7/10 against a WiiM-class streamer** (was 6.5).
+Since the last review it gained signed whole-system updates with a way back, a Bluetooth sink, SSH key management
+and a fresh-install path from release files. What is left is the appliance layer around Home Assistant (no update
+entity or background update check, no "amplifier on" signal, no volume entity when Music Assistant is away), the
+TV case (N5), and sources without Music Assistant, which the owner has ruled out.
+
+#### Where it is solid
+
+- **The update path.** The running slot is never written; the other slot is taken out of service before its first
+  write; every way back (lk's tries, three crashes, parts not up in 5 minutes, no player in 10 minutes) has a
+  scripted test with a model of lk. Signatures bind the release to its tag, older releases are refused, the release
+  is a draft until signed offline. `link-update`'s 122 checks pass under busybox as well as dash.
+- **The page as the root boundary.** Host check, the header, per-address lockout, the first password and the update
+  source behind the button, the setup network judged by the client's address. The route tests assert each of them.
+  The page's script builds its HTML through `esc()` or `textContent` everywhere checked.
+- **Parsers.** No memory-safety bug found in SDP, AVDTP, AVRCP, RTP/SBC, GATT, Improv, the ESPHome API, HTTP or
+  the settings files. Everything written to a shell-sourced file is validated field by field.
+- **The output's state machine.** Non-blocking PCM, exactly-once "played" accounting inside `AlsaOutput`, no spin
+  paths, deferred logging, one owner at a time.
+- **Supply chain.** Every download hash-pinned or signature-checked, actions pinned by commit, a package lock, a
+  weekly build of the whole system through the release's own script.
+- **The docs.** All 43 settings, every command-line option, the lights table, the update rules and every internal
+  link match the code. That is rare.
+- **The review habit itself.** Each batch reviewed before it was pushed, each finding recorded with its outcome.
+
+#### Where it is weakest
+
+- **Hours run.** Two units, one phone, no multi-day soak, hand tests still open (an Android phone, the button's
+  Bluetooth keys, the S/PDIF fallback with a real source, a pairing by code).
+- **The layers without tests are where this review's bugs are**: the glue between sendspin-cpp and the output (P1),
+  Bluetooth's policy and persistence layer (P2), the initramfs (P8).
+- **Nothing notices an output that has stopped working** (P6), a kernel that has oopsed (P7), or a confirmed slot
+  whose root is damaged (P8). Each leaves a Link that looks alive.
+- **One maintainer.** The upstream reports are still drafts, the unlock cannot be linked yet, and there is no
+  security contact, changelog or troubleshooting page for the people the release now invites.
+
+### Findings
+
+Counts: **high 0, med 5, low 28, nit 4** (P34 to P37 are groups of nits).
+
+| # | Sev | Finding | Where | Fix | Status |
+|---|---|---|---|---|---|
+| P1 | med | **Chunks the stream drops are counted as written but never as played.** When the output cannot be configured (a phone is taking it, a phone newer than the stream holds it, or an open failed and the 2 s retry runs), `on_audio_output` returns `pcm.size()`. sendspin-cpp adds those frames to its queue estimate; only frames the output took are ever reported played, and the estimate is cleared only between streams. The library's guide says a discarded frame must be reported played. Scenario: a group plays a live input (pause refused) and a phone takes the output for ten minutes; when the phone stops, the stream comes back with a ten-minute phantom queue, so its chunks are judged late and the Link stays silent or out of sync until the stream restarts. A failed open that later succeeds leaves 2 s of the same. Same family as the roadmap's F1 (2026-12-13) and B4. *The contract breach is verified against both sides; the audible effect is derived, not heard.* | `src/player_glue.h:54`, `:61`; `src/app.cpp:108-110`, `:122-135`; `sendspin-cpp/docs/integration-guide.md:288`; `sendspin-cpp/src/sync_task.cpp:466-470`, `:1054-1062` | In both drop paths report the frames as played now. A glue test with a fake `OutputFns` that asserts written equals played over a refused configure, a retry window and a hand-over | open |
+| P2 | med | **A phone forgotten while Bluetooth audio is off comes back after a restart.** `forget()` removes the key in memory and sets `save_pending_`, which only the control thread's `look_after` writes, and only while the radio runs. With Bluetooth audio off the control thread may not exist at all. The page shows *Forget* while off and answers "Forgotten"; the file keeps the phone and its link key. After any restart the phone is paired again. A save pending at `stop()` is lost the same way. *Verified; reproduced in a scratch test.* | `src/bt_audio.cpp:403-420`, `:197`, `:222`, `:247-250`; `src/app_bluetooth.cpp:131-134`; `src/web_page.h:790-792` | Write the file in `forget()` itself when not running; flush a pending save in `stop()` and the destructor. A test (needs P4) | open |
+| P3 | med | **The updater in v0.1.0 was written, reviewed and released within one day, and its GitHub path has never run against a published release.** The A/B scheme (c389a9b, 12:29), signing (788292e, 14:45) and the userdata layout (0754083, 13:48) are all from 2026-12-18; the tag is from 23:02. `releasing.md` step 3 tests a draft by upload, so check, fetch, signature and install from GitHub are first exercised for real when v0.1.1 is offered to users. A fault there cannot be fixed by an update; owners would need an upload or SSH. Checked here: the check's parsing works on GitHub's real answer, and the scripted fetch tests pass. *Verified (history, procedure).* | `docs/releasing.md:44-59`; `link-update` `cmd_check`, `cmd_fetch`; git history of 2026-12-18 | Before each release, run the real path once: publish the candidate as a full release in a scratch repository signed with a test key, point a Link at it with `update_repo` and `update_key`, and install from the page. Make v0.1.1 an early, small release to prove the path on both units. Add a rule: a release candidate runs N days on both units first | open |
+| P4 | med | **The layers that decide who gets in, and who has the output, have no automated test.** `BtAudio` (the pairing window, `allowed()`, guest eviction, the 16-phone limit, persistence, five threads), `BtRadio` and `BlePeripheral` are referenced by no test or fuzzer; `fuzz_bt` re-implements the media loop instead of calling `BtAudio::media`; the TSan run uses the PC build, where `start_bluetooth()` returns at once. `Player::on_audio_output` and the owner hand-overs in `app.cpp` have no test either. P1, P2, B1 and B4 all sit in exactly these places. *Verified.* | `fuzz/fuzz_bt.cpp:50-66`; `src/app_bluetooth.cpp:9`; `tests/` (none for `bt_audio`, `bt_radio`, `ble_peripheral`, `player_glue`) | Give `BtRadio` an interface as `BleIface` has; feed connections through `socketpair(AF_UNIX, SOCK_SEQPACKET)`; assert the gate matrix (window, known phone, key), forget, and a second phone displacing the first, under ASan and TSan. Point the fuzzer at `media()`. The glue test of P1 | open |
+| P5 | med | **The licence texts of the libraries linked into the player are not shipped.** The licence archive and the root hold only this project's LICENSE, THIRD-PARTY.md, the kernel's COPYING and sendspin-cpp's licence. The static binary also contains IXWebSocket, noise-c, ArduinoJson, micro-flac, musl and libc++, whose MIT, BSD and Apache licences ask for their notice with binary copies. `THIRD-PARTY.md:43-45` says the root holds them "beside each Alpine package's own": the root is built without the packages' licence files. *Verified in the scripts; the legal weight is the owner's to judge.* | `tools/release-assets.sh:36-37`; `linux/build-rootfs.sh:77-81`; `THIRD-PARTY.md:9`, `:43-45` | Collect `_deps/*-src/LICENSE*` and musl's and libc++'s texts into the archive and the root; correct the sentence | open |
+| P6 | low | **A lasting output error is never recovered, and nothing shows it.** An errno other than EAGAIN, EPIPE or EINTR is logged, the period dropped, and the loop goes on for ever reporting the stream's frames as played; the stall path ignores `prepare()`'s result; `configure()` returns early for the same format, so nothing reopens. The error count is local to the thread, Home Assistant's sensor counts only underruns and stalls, and `link-alive` watches the main loop. Music Assistant shows "playing", the Link is silent until someone restarts it. The capture has a reopen path already. *Verified.* | `src/alsa_output.cpp:108-112`, `:126-131`, `:34`; `src/alsa_capture.cpp:73-87` | After N failed periods close and reopen with a back-off; export the count; still failing after a minute: exit, so init restarts the player and the reason is in *Last restart* | open |
+| P7 | low | **A kernel oops does not reboot the Link, and the kernel has none of the default hardening.** `PANIC_ON_OOPS` is not set. The hardware watchdog is fed by a bare busybox timer, so it sees a hung kernel but not a damaged one. Scenario: an oops in the vendor Wi-Fi driver while it holds rtnl; every later `ip` call hangs, including the network watchdog's own restart and reboot; the Link stays up, fed and silent. Also: the config starts from `allnoconfig`, which drops default-on options: no stack protector, FORTIFY_SOURCE, hardened usercopy or slab freelist hardening, on a kernel that runs a 218k-line vendor driver parsing frames from anyone in range of the setup network. SysRq and kexec stay in release images. *Config verified in a resolved build `.config`; the scenario unverified.* | `kernel/config/link.config:47-53`; `kernel/build.sh:29-31`; `link-boot:19` | `CONFIG_PANIC_ON_OOPS=y` now (one line; with S1's ramoops it also gives the evidence). Then `STACKPROTECTOR_STRONG`, `FORTIFY_SOURCE`, `HARDENED_USERCOPY`, `SLAB_FREELIST_RANDOM` and `_HARDENED`; no SysRq or kexec with `DEBUG=0` | open |
+| P8 | low | **A confirmed slot whose root is damaged has no way out, and the initramfs has no test.** With `root-X/bin/busybox` gone, a good slot stays in the initramfs for ever, fed, even when the other slot is bootable with a root; a `DEBUG=0` image has no shell there and no SSH. With busybox there but the root otherwise broken, init dies, the kernel panics, and lk boots the same slot again, since it takes no tries from a good slot. Either way the fix is TWRP, with the case open. The root is not read-only: every boot writes into it (`/etc/localtime`, `resolv.conf`, firmware links), on the file system an `e2fsck -y` may have just repaired. The script also turns slots off and is only ever run on hardware. *By reading; not tried on a Link.* | `kernel/initramfs/init:97-104`, `:155-158`, `:167-193`, `:198-206`; `link-slot:127`; `link-boot:28`; `link-net:153`, `:299` | A count of boots that did not reach the player, kept on userdata or in misc, cleared by `link-boot`; a good slot that fails N times, or has no usable root, with the other slot bootable: `link-slot activate <other> good` and reboot. A stub harness as `tests/link-net` has. This is a concrete argument for S2 (a read-only root that can be checked at boot) | open |
+| P9 | low | **`build.sh` only prints kernel options that did not stick.** A kernel version bump that renames `WATCHDOG_OPEN_TIMEOUT` or `LEDS_AW9120` builds, stages and is offered, without the trial's reset or the lights. A latent trap in the same loop: when the fragment's last `CONFIG_` line is a correctly-off `=n`, the loop's status is 1 and `set -e` ends the build without a word (reproduced in scratch; today the last line is `=y`). *Verified.* | `kernel/build.sh:33-37` | Collect the misses and fail (in CI at least); end the loop body with `:` | open |
+| P10 | low | **CI's snapshot covers 10 of the Link's 49 Home Assistant entities.** The 39 hardware entities are Link-only; their snapshot is compared by hand against a unit. `ha_entities(hw, net, soc_temp)` is a pure function. *Verified.* | `tests/snapshots/ha-entities-host.json`; `tests/host-snapshots.sh`; `src/ha_bridge.h:16` | A unit test that dumps `ha_entities(true, true, true)` against the Link snapshot | open |
+| P11 | low | **After a disturbance the Bluetooth buffer can sit far above its mark for a long time.** Prebuffering ends at any fill of 120 ms or more with no trim, the FIFO holds 1 s, and the correction is clamped to 0.3 % (3 ms a second). A 300 ms radio stall followed by the phone's backlog restarts about 180 ms high: some 40 s until a video is in sync again; after a configure retry it can be near 1 s, which takes minutes. The delay is reported once. Music is unaffected. *Verified by reading.* | `src/bt_audio.cpp:841-844`, `:853-855`, `:760` | Leaving the prebuffer, or when the smoothed error passes about 60 ms, drop the excess down to the mark (as the not-granted path does) | open |
+| P12 | low | **One damaged SBC frame empties the buffer and reconfigures the output twice.** The rate filter applies only to frames that decoded (`r > 0`); a frame whose CRC fails carries its damaged header's rate into the "new rate" branch. Only a faulty or hostile paired phone can send one. *Verified; reproduced in a scratch test (44100, 16000, 44100).* | `src/bt_audio.cpp:756-763` | Drop the `r > 0 &&` | open |
+| P13 | low | **SBC decoding runs under `fifo_mu_` on a normal-priority thread while the SCHED_FIFO feeder waits for the same mutex.** No priority inheritance, and that thread also serves SDP for strangers. The output's 80 ms of buffer makes it rarely audible. *Verified.* | `src/bt_audio.cpp:748-775`, `:860` | Decode into a local buffer; lock only for the copy | open |
+| P14 | low | **Unpaired devices can hold every SDP channel and write to the log at will.** Idle is counted from the last packet, so two addresses sending a request every 9 s keep all four channels and a new phone's service query is refused. Each classic connection logs at INFO with a name the peer chose; the LE side was limited to once a link, this side was not. *By reading; the limits verified.* | `src/bt_audio.cpp:35-36`, `:557-568`, `:163-171` | Evict the oldest channel when full and cap a channel's whole life; once per device per minute in the log | open |
+| P15 | low | **Without a page password, opening a Bluetooth pairing window needs no press.** Any LAN client can turn Bluetooth audio on and open the 2-minute "just works" window; whoever is in radio range then holds a pairing for good and can take the output at any time. In line with how the open page treats settings, but below the bar set for the first password and SSH keys, since the result outlives the window. *Verified.* | `src/web_ui.cpp:382`; `src/app_bluetooth.cpp:124-140` | `pair` through `with_press` while the page has no password | open |
+| P16 | low | **A hung Bluetooth controller holds up more than its own thread.** `BtRadio::want()` keeps `cfg_mu_` through `link-bt`, the 15 s wait and ten configure tries; `set_pairable` takes the same mutex, so the page's *Pair a phone* (on the one web thread) and Home Assistant's button wait with it, and `App::stop()` waits in `bt_.reset()`. *By reading; the lock verified.* | `src/bt_radio.cpp:354-400`, `:416` | No waits under `cfg_mu_`; the loops look at the quit flag | open |
+| P17 | low | **mDNS: a peer can forge log lines, make the Link multicast without limit, and read its LAN address from the setup network.** A conflicting SRV target is logged raw, and two alternating targets give a WARN a packet (each a flash write, sent to remote syslog and shown on the page): reproduced with a newline in a label. Any sender is answered, with no per-record rate limit, including unicast queries that arrive on `ap0` or `usb0`. `packet()` is called without `mu_` while `set_txt()` may reassign a service's text from the API thread. *Verified by reading; the log line reproduced.* | `src/mdns_responder.cpp:472-477`, `:350-358`, `:328` | The target through `clean_utf8`, the line once a minute; answer only senders on the announcing interface (`IP_PKTINFO`), one answer a second per record; take the lock | open |
+| P18 | low | **Tone cuts have no headroom and clip.** The pad covers only the largest boost. A bass cut changes phase, so peaks rise although no frequency does: bass -12 dB raises a 30 Hz square's peak by 4.8 dB, -6 dB by 3.5 dB, and padded boosts still pass the input's peak by 0.3 to 0.7 dB; all of it is hard-clamped. Flat stays bit-exact. *Measured in a scratch test by the sub-review; the pad verified.* | `src/crossover.h:133`, `:217-220` | About 3 dB of pad whenever the tone is not flat, made up on AOUT1 as the crossover's is; or a soft clip | open |
+| P19 | low | **A format change cuts up to about 40 ms off the end of the old track.** `configure()` waits for the ring to empty, then closes, and the close drops the four DMA periods already reported played. Heard, if at all, between tracks of different rates. *By reading.* | `src/alsa_output.cpp:39-41`; `src/pcm_kernel.cpp:93` | Wait until the device's delay is a period or less (or drain) before closing | open |
+| P20 | low | **Starvation is invisible.** When the ring runs dry mid-stream the thread pads with silence, so the device never underruns and *Output underruns* stays 0 through the Wi-Fi dropouts it would be read for. *Verified.* | `src/alsa_output.cpp:155-173` | Count periods padded while the stream owns the output and audio arrived in the last 1.5 s; show it beside the underruns | open |
+| P21 | low | **An upload's body is taken before any gate.** Without a page password, any LAN client can post 64 MB to `/api/update/upload` again and again: each is written to eMMC, holds the one web thread for up to 2 minutes, and is deleted only when the press is refused or times out. No code runs, but it is flash wear and a dead page on demand. *Verified.* | `src/web_ui.cpp:361-364`, `:398-429`; `src/app_web.cpp:216-228`, `:549-554` | Refuse before reading the body when the press budget is used up or something already waits; cap unconfirmed uploads per hour | open |
+| P22 | low | **CI runs the Link's scripts under dash and GNU tools, not the busybox they run under.** Tried here: with only the scripts under test moved to busybox ash and applets, `link-update`'s suite passes 122 of 122. `link-net`'s cannot run under Ubuntu's busybox at all (its ash runs applets before the PATH, and link-net's own guard rightly refuses). Nothing would catch a GNU-only option in a later change. *Run in scratch.* | `.github/workflows/ci.yml` (lint job); `tests/link-update/run.sh`; `tests/link-net/run.sh` | A job in an `alpine:3.25` container (the root's own busybox) that runs both suites | open |
+| P23 | low | **Only the player is supervised.** `link-net watch` (cable switching, lease renewal, the network watchdog, log trimming), `link-alive` (the only thing that sees a hung player), dropbear and syslogd are started once by `link-boot`. One that dies is gone until the next reboot, silently. *Verified.* | `linux/overlay/etc/inittab`; `link-boot:33-35`, `:48` | `::respawn:` lines for the watcher, `link-alive` and dropbear (`-F`) | open |
+| P24 | low | **The player forks every 5 s on Wi-Fi from a process with locked memory and real-time threads.** `link-net status` is run through `fork()` (not `posix_spawn` or `vfork`), so each call copies the page tables and write-protects every private page; the audio thread then takes a fault per page it next writes. Each call also starts about ten processes. Small against a 40 ms buffer. ***Impact unverified***: compare underruns and padded periods (P20) on Wi-Fi against Ethernet in the soak. | `src/util/proc.cpp:93`, `:111`; `src/net_control.cpp:251-270`; `src/app.cpp:114` | `posix_spawn` (musl's uses `CLONE_VM`); ask for the signal every 30 s | open |
+| P25 | low | **Both slots share one configuration and nothing versions it.** After a rollback the older player logs newer keys as unknown and drops them at its next save, so going back and then forward again loses settings; a choice value the older version does not know falls to its default. The same holds, unseen, for sendspin-cpp's identity blobs and the Bluetooth key file. *Verified for `settings.conf`.* | `src/settings.cpp:158-166`, `:176-178`, `:258-266` | A `version=` line; unknown keys kept and written back as they were; a note in the changelog whenever a file's format changes | open |
+| P26 | low | **The initramfs's packages are not locked.** `packages.lock` and `LOCK=strict` cover the root only; `fetch.sh` takes whatever busybox-static and e2fsprogs are current. The e2fsck that runs `-y` on userdata can change between a release candidate and the release. *Verified.* | `kernel/fetch.sh:63-74`; `kernel/mkfull.sh:44` | A second lock, compared in `mkfull.sh` | open |
+| P27 | low | **The release job builds everything with the write token in reach.** `contents: write` for the whole job, the checkout keeps its credentials, and the same job then runs the kernel build and `sudo build-rootfs.sh`. `pip install aioesphomeapi` and `zeroconf` are unpinned in jobs that gate every release. The signature step limits the damage (a changed draft is not signed unless it passes the maintainer's test). *Verified.* | `.github/workflows/release.yml:23-24`, `:36-37`; `ci.yml:54`, `:74`, `:94` | Build under `contents: read` with `persist-credentials: false`; a small job that only publishes the artifacts; pin the pip versions | open |
+| P28 | low | **Nobody can confirm that a release was built from its tag.** No fixed build timestamp, user or host for the kernel, and the root's tar carries build-time dates; `releasing.md` says as much. *Verified.* | `kernel/build.sh:39`; `linux/build-rootfs.sh:93`; `docs/releasing.md:18-20` | `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_*`, `tar --sort=name --mtime`; or a build attestation that `sign-release.sh` checks | open |
+| P29 | low | **GPL sources are given by reference only.** The kernel tarball and the GPL packages (busybox, e2fsprogs, alsa-utils, dnsmasq) are pointed to at kernel.org and Alpine's aports and mirror, with no archive and no written offer. The owner chose this (d9f0eaf), and the links are by commit; what stays outside the project's hands is Alpine's mirror keeping the upstream archives. `system.yml` already gathers the tarball and the initramfs packages as an artifact. *Verified; legal weight is the owner's call.* | `THIRD-PARTY.md:31-40`; `tools/release-assets.sh` | Either attach one `sendspin-link-sources.tar` per release, or add a written offer to THIRD-PARTY.md | open |
+| P30 | low | **Nothing tracks upstream fixes.** The kernel version is fixed at 6.18.67; the weekly job rebuilds the same version and shows only Alpine's drift; nothing watches the pinned actions or sendspin-cpp (22 commits past its last release). *Verified.* | `kernel/build.sh:7`; `.github/workflows/system.yml` | A weekly step that compares with kernel.org's latest 6.18.y and says so in the summary; Dependabot for the actions | open |
+| P31 | low | **No compiler warnings beyond the default, and no coverage figure.** Only `-fstack-protector-strong` is added; clang-tidy is strict, but `-Wall -Wextra` would be free. Without coverage, "test coverage against risk" is judged by reading, as P4 was. *Verified.* | `CMakeLists.txt:36-40` | Warnings on the project's own targets; one `llvm-cov` report from the existing clang job | open |
+| P32 | low | **Doc drift where features landed last** (the table below). The one that misleads: someone without Home Assistant is sent to SSH, an API token and `tools/ma-pair.py`, though pairing by code on the page has worked since 2026-12-14. *Verified for D1 to D5.* | [Docs against the code](#docs-against-the-code) | As listed | open |
+| P33 | low | **The roadmap's own status was wrong in four places.** G14 says KASLR fixed: void since reboots stopped going through kexec (the kernel has no seed; `kernel.md` says so). "A numbered release: open" and "check at the first tag": v0.1.0 is out. P1's row says the A/B root and kernel are open; N2 says done. N10 is partly done (the reset can remove the SSH keys since fa491bb; the logs, `netloss-*.txt` and the update folder stay). *Verified.* | `docs/roadmap.md:23`, `:25`, `:150`, G14, N10 | Correct them | fixed 2026-12-19 (with this section) |
+| P34 | nit | **Player and Home Assistant side.** `client_` is declared before its listeners and `persist_`, so they are destroyed first, against sendspin-cpp's rule (safe only because `stop()` runs first). Every Home Assistant command rewrites and fsyncs `settings.conf`. The pairing token is rewritten at each start, not atomically, and an existing file's mode is not tightened. The copied persistence provider replaces the whole identity file with one key after one unreadable read. The crossover's delay line is never cleared across owners or rates. `LinkControls::run` spins on `POLLERR` without `POLLIN`. The local monitor's backlog has no upper bound short of 500 ms (*unverified on hardware*). | `src/app.h:258-276`; `src/app_ha.cpp:135`; `src/app.cpp:211-217`; `src/third_party/file_persistence_provider.cpp:172-186`; `src/crossover.h:264`; `src/link_controls.cpp:69` | As named | open |
+| P35 | nit | **Bluetooth.** `~BtAudio` leaves hooks that capture `this` in `BtRadio`, destroyed two statements later (*unverified* whether an event can arrive in between). The result of Load Link Keys is ignored. `BtRadio::reconfigure()` is unused. A new key for a listed address outside the window is stored without a log line. | `src/app.cpp:926-928`; `src/bt_radio.cpp:331`; `src/bt_audio.cpp:119-146` | As named | open |
+| P36 | nit | **Scripts.** `link-update confirm`, `failed` and `boot` change the boot block without the lock that `rollback` and `stage` take: a *Go back* in the same instant as the trial's confirm can be lost while the page says it worked. The lock's take-over of a dead holder is not atomic. `link-alive` reads `pidof`'s answer as one pid, so a `sendspin-link -V` running at that moment (an install's check) costs it a round. `write_atomic` does not sync the folder. An install does not look at the free space first. | `link-update:247-255`, `:331-341`; `link-slot:70-75`; `link-alive:12-20`; `src/util/fs.cpp:77-86` | `flock` in `link-slot` around load and save; `pidof -s`; as named | open |
+| P37 | nit | **Build and image.** dropbear listens on every interface, the open setup network included (keys only, but pre-auth SSH in radio range). CI never asserts that a `DEBUG=0` image has no `/etc/sl-debug`. `.gitignore` has no rule for secret-key files. The DTS's `volumectrl@0` has a unit address without `reg`. Comments in `link.config` still say "everything built in but the Wi-Fi driver" and Bluetooth "low energy only". | `link-boot:48`; `.gitignore`; `kernel/dts/mt8167-echo-link.dts`; `kernel/config/link.config:2`, `:180-181` | As named | open |
+
+#### Test coverage against risk
+
+| Module or script | Tests and fuzzers | Gap |
+|---|---|---|
+| `link-update`, `link-slot` | `tests/link-update/run.sh` (122 checks), `stage-bundle.sh` on the real bundle | good; not under busybox in CI (P22) |
+| `link-net` | `tests/link-net/run.sh` (63 checks, stubs) | the Wi-Fi driver's paths by hand; P22 |
+| initramfs `init` | shellcheck only | P8 |
+| `sendspin-link-run`, `link-alive`, `link-bt`, `link-boot`, `link-down` | none | the factory reset's `rm -rf` loop is untested (only the route's press gate is) |
+| `web_ui`, `app_web` | `fuzz_http`, `web_api_test.py`, the player under TSan | update, upload and reset are stand-ins on the PC |
+| the page's script | `settings_page_test` (fields against the schema) | no browser test in CI |
+| `esphome_api` | `fuzz_esphome`, `esphome_api_test.py` (no key, key, wrong key) | good |
+| `ha_bridge`, `app_ha` | the host snapshot | P10 |
+| `mdns_responder` | unit, zeroconf interop, fuzzer | no hostile responses (P17) |
+| `settings`, `backup`, `wpa_psk`, `clock_sync`, `ssh_keys`, `util` | unit tests; fuzzers for settings and backup | no `ssh_keys` fuzzer |
+| `updater.cpp` | only `compare()` | check, install and the trial's confirm |
+| `alsa_output`, `alsa_capture`, `pcm_kernel` | `alsa_io_test` (fake PCM) | no rate change, no lasting error (P6, P19) |
+| `player_glue.h`, output ownership in `app.cpp` | indirectly, through the TSan run | P1, P4 |
+| `avdtp`, `avrcp`, `bt_sdp`, `sbc_decoder`, `improv`, `gatt_server` | unit tests, `fuzz_bt`, `fuzz_gatt` | good |
+| `bt_audio`, `bt_radio`, `ble_peripheral` | none | P4 |
+| `link_hw`, `link_leds`, `link_controls`, `alsa_ctl` | the maths only (`dac_volume`, `led_frames`, `crossover`) | hardware by hand |
+| sendspin-cpp | upstream's own tests, not run here | the largest network parser in the root daemon, pinned 22 commits past a release |
+| `mkboot.py`, `make-bundle`, `release-assets`, `release-sources` | the weekly `system.yml` | no unit tests |
+| `sign-release.sh`, `wifi-firmware.py` | none | used for real only |
+
+#### Docs against the code
+
+Checked and right: all 43 settings (names, defaults, ranges, restart flags, the three guarded keys), every
+command-line option, the lights and button table, the update, rollback and signature rules, the factory reset and
+SSH keys, every internal link and anchor.
+
+| # | Sev | Doc | Code | What is wrong | Status |
+|---|---|---|---|---|---|
+| D1 | low | `install.md:98-99`, `daemon.md:176-191`, `README.md:253-254` | `src/app.cpp:239-241`, `:528-535`; `src/web_page.h:334-337` | Without Home Assistant, pairing is described only as SSH, an API token and `tools/ma-pair.py`. Pairing by code is only in `settings.md:124-131`. Lead with the code | open |
+| D2 | low | `settings.md:445`, `README.md:232` | `src/app_setup.cpp:158` | `/api/setup/join` is said to wait for a press on a set-up Link "without a password"; the code asks with or without one (as `setup-from-a-phone.md` says) | open |
+| D3 | low | `home-assistant.md:83-97` | `src/ha_bridge.cpp:69`; snapshot key 49 | The **Bluetooth** text sensor is missing from the status table (49 entities, 48 listed) | open |
+| D4 | low | `README.md:194-195`, `settings.md:16`, `home-assistant.md:99-105` | `src/settings_schema.cpp` (no `.ha`) | "The same settings are entities" overstates it: also page-only are `name`, `startup_volume`, `hires`, `line_in_bits`, `syslog`, `time_source`, `improv`, `setup_ap`, `update_*` | open |
+| D5 | low | `settings.md:429` | `src/updater.cpp:128` | "A download (up to 3 minutes)": 6 minutes | open |
+| D6 | low | `daemon.md:357` | `release.yml:1-17` | Says the workflow builds the player for a tag, "the release the update check finds": it builds the whole system into a draft, seen only once signed | open |
+| D7 | nit | `settings.md:326` | `link-net:73-76` | The example's "default echo-link": the default is `echo-link-<MAC>` | open |
+| D8 | nit | `settings.md:439-462` | `src/settings.cpp:307`; `src/app_web.cpp:80`, `:350-365`, `:486` | API table: `wifi_country`, `update_skipped`, `caps.kernel`/`factory_reset`/`ssh`, `pairing_token` unlisted; the press paragraph omits the guarded update settings | open |
+| D9 | nit | `README.md:233`, `:243-244`; `daemon.md:233-234` | `src/led_frames.cpp:90-104` | The ring's priority list omits Bluetooth pairing; the purple row omits the first password, SSH keys and the update source | open |
+| D10 | nit | `settings.md:398` | `src/web_ui.cpp:215`, `:270-273` | "Anything else gets 421": no `Host` header is accepted, and the setup network answers 302 | open |
+| D11 | nit | `daemon.md:19-41`, `:373-389`; `README.md:318-326` | `CMakeLists.txt:46` | `ssh_keys.cpp`, `latency_probe.cpp` and `ssh_keys_test` missing from the layout and test lists | open |
+| D12 | nit | `THIRD-PARTY.md:9` | `CMakeLists.txt:14-26` | noise-c is fetched from `esphome-libs/noise-c`, not the linked `rweather/noise-c`, and the pins are in this repository's `CMakeLists.txt` | open |
+| D13 | nit | `linux.md` (Bluetooth), `kernel.md` (Building) | `kernel/mkfull.sh` | It is `mkfull.sh`, not `build.sh`, that puts the modules in the image; the initramfs also holds the three Bluetooth modules and `link-slot` | open |
+
+### Feature completeness
+
+What the Link should be: a solid, light, networked streamer and preamp for Music Assistant, at home in Home
+Assistant. Against that:
+
+| | Echo Link (sendspin-link) | WiiM Pro / Ultra | Sonos Port | ESPHome Sendspin players |
+|---|---|---|---|---|
+| Synced multiroom through Music Assistant | yes, at the stream's own rate | through AirPlay or DLNA, not Sendspin | through Sonos or AirPlay | yes |
+| Inputs as a house-wide source | RCA, optical, coax; 24-bit; signal-aware | line and optical in, within WiiM's own groups | line-in with autoplay | none as a rule |
+| Sub out with a crossover | yes (LR4, level, polarity, delay, high-pass) | Ultra and Amp only | no | no |
+| Tone, balance, mono | yes | 10-band and parametric EQ, room correction | bass, treble, loudness | no |
+| Fixed or variable outputs, volume limit | yes, analog and digital separately | yes | yes | varies |
+| Hi-res | 96 kHz | 192 kHz | 48 kHz | 48 kHz as a rule |
+| Bluetooth in | SBC sink (off by default) | yes, with AAC and LDAC, and out | no | no |
+| Sources without a server (AirPlay, Cast, Spotify) | no, by choice | all of them | AirPlay 2 | no |
+| Amplifier trigger | no jack; nothing in Home Assistant either (E2) | 12 V on the Ultra | 12 V | no |
+| TV use (low latency, lip sync) | a 60 ms monitor; no control (N5) | HDMI ARC on the Ultra, sync setting | audio delay setting | no |
+| Updates | signed, two slots, trial and way back, by hand from the page | automatic | automatic | OTA with an update entity in Home Assistant |
+| Home Assistant | 49 entities, pairing handed over, clock from it | an integration, cloud-free | an integration | native |
+| Local control with the server away | knob, button, page; no Home Assistant volume (E3) | app | app | Home Assistant media player |
+| Setup without Ethernet | Improv over BLE, setup network with a captive portal | app | app | Improv |
+
+As a Music Assistant endpoint it is ahead of an ESPHome player in everything but update handling, and ahead of both
+commercial units in what it gives Music Assistant (a synced player at the native rate, three inputs as sources, a
+real sub out). Against a WiiM it lacks what an appliance does by itself: it never looks for an update, it cannot
+tell an amplifier to switch on, and with Music Assistant down Home Assistant cannot set its volume.
+
+Items already open in the roadmap (N3 to N15, S1, S2) are not repeated. Two of them move: **N5** (sync and lip-sync
+controls, a lower-latency monitor) goes up, since optical in plus a sub out makes the TV the Link's most likely
+second use; **N4** (parametric EQ) goes down, since Music Assistant's own per-player DSP covers it for everything
+that comes through Music Assistant.
+
+| # | Feature | Value | Effort | Notes | Status |
+|---|---|---|---|---|---|
+| E1 | An update entity in Home Assistant and a background check | high | small-medium | Today a release is found only when someone opens the page and presses *Check*. A daily check (when the clock is set), "an update is waiting" on the Home tab, and ESPHome's update entity so Home Assistant shows it with the release notes and an Install button. The install stays `link-update`'s signed path. Optional later: install by itself at night while idle. Every ESPHome player has this; it is also what gets fixes onto units once people other than the owner run them | open |
+| E2 | An "amplifier wanted" sensor | high | small | A binary sensor that is on while anything plays on the Link's outputs (Music Assistant, Bluetooth, the monitor, the tone) and for N minutes after, with N a setting. It is the Port's and the Ultra's 12 V trigger through a smart plug or relay. Music Assistant's media player state does not cover Bluetooth or the monitor, and has no hold time | open |
+| E3 | Volume and mute entities in Home Assistant | med | small | With Music Assistant down or away (the preamp case the monitor and Bluetooth serve), Home Assistant cannot set the Link's volume; `ha_keys.h` has none. A number and a switch through the paths the page's Control section already uses | open |
+| E4 | The output idle after N minutes of silence | med | small | After a stream the output stays open playing silence, so the S/PDIF carrier never drops and a receiver with auto-sense or auto-standby never sleeps; the output thread also runs for ever. Close it after a settable time. Sharpens N14 | open |
+| E5 | Health in Home Assistant | med | small | An "audio output problem" sensor (P6), padded periods (P20), write errors, and the format, playing and clock-synced states that only the page has. Counters that survive a restart. Extends N8, and makes the soak a measurement | open |
+| E6 | Button presses as Home Assistant events | med | small | An ESPHome event entity (one, two, three presses, a hold) so a press can start a favourite or a scene; today the button is play/pause, mute or nothing. Gives the Link the presets a WiiM has, through Home Assistant | open |
+| E7 | Bluetooth: pairing from the Link itself, and reconnecting | med | small; medium | A button gesture that opens the pairing window (today only the page or Home Assistant can, and P15 argues for the press anyway). Reconnect to the last phone after a reboot (the Link never initiates). Later: the phone's track title for the page; a cap on the volume a phone may set when it connects | open |
+| E8 | A pre-release channel | med | small | A setting that lets *Check* offer release candidates. It is how P3's soak gets more than two units, and costs one more `case` in `cmd_check` | open |
+| E9 | What a first release owes its readers | med | small each | `SECURITY.md` (a private contact, supported versions; the daemon is root behind plain HTTP). A troubleshooting page by symptom (the pieces are scattered over five docs). `CHANGELOG.md` with upgrade notes (root level bumps, changed settings; v0.1.0's release notes are 86 characters). Issue templates that ask for the diagnostics download. A supported-hardware statement (Echo Link only, two units, which preloaders the unlock covers). `CONTRIBUTING.md` (the MIT and GPL-2.0 split, how to add a setting). And one plain line that nobody else can install it until the unlock thread is public | open |
+| E10 | An install script | med | small-medium | `install.md` step 4 is a dozen `adb shell` lines to run one at a time. `tools/install.sh` doing fastboot's and TWRP's steps with the sums checked and a stop at the first failure would remove the likeliest way to strand a first install. Also a return-to-stock walkthrough (the stock file's address and md5 are already in `install.md`) | open |
+| E11 | Safe mode | low-med | small | A player that crashes at start on a good slot (a settings file it cannot survive) loops for ever, and the 10 s hold that would help runs inside it. After N quick crashes `sendspin-link-run` starts it with the settings set aside. Pairs with P8's slot fallback | open |
+| E12 | The clock kept across reboots | low | small | No RTC: every boot starts at lk's time until NTP or Home Assistant answers, so the first log lines are misdated and an update check right after a power cut fails. Save the time to userdata hourly and at shutdown, restore it in `link-boot` | open |
+| E13 | Settings versioned across the slots | low | small | P25's fix, as a feature: a rollback that loses nothing | open |
+| E14 | Smaller Home Assistant and network items | low | small each | The ESPHome log subscription, so Home Assistant's device log view works (ignored at `esphome_api.cpp:711`); `_http._tcp` announced for the page; release notes on the Updates card | open |
+| E15 | Level trims and a measured volume taper | low | small | A trim per output, and the taper `dac_volume.h:15-16` itself says to refine with a measurement; loudness compensation if wanted | open |
+| E16 | The Echo Link Amp | ? | unknown | The docs never mention it. If it shares the board, it is a much larger audience (it replaces an amplifier, not only a streamer); it needs a unit, the amplifier's control and thermal limits, and its own unlock. At least say in E9's hardware statement that it is not supported | open |
+
+Complete enough for now: first-run setup, network recovery, the inputs and their selection, the sub and tone, the
+update path and its way back, backup and restore, the settings page.
+
+### Reviewer's order
+
+1. **v0.1.1, soon and small, as the release that proves the updater** (P3). In it: P1 and P2 (the two behaviour
+   bugs), P6 (an output that recovers or says so), `PANIC_ON_OOPS` from P7, P5 (the licence texts), P12 (one
+   line), D1. Before publishing it, run *Check* and *Install* once from a scratch repository with a test key; after
+   it, on both units from GitHub. If the path has a fault, it is far better found with two units in the field than
+   with twenty.
+2. **Tests where the bugs were** (P4, P10, P22, P8's harness): the glue test, the Bluetooth harness on socket
+   pairs, the Link's entity snapshot in CI, an Alpine container job, an initramfs stub harness. These are what
+   keep P1 and P2 fixed, and what the next feature in those files will lean on.
+3. **A soak that yields numbers**: E5 and N8 first (padded periods, write errors, restarts by reason), then a week
+   on both units, Wi-Fi and Ethernet, with the open hand tests done in it (an Android phone, the button's keys, the
+   S/PDIF fallback with a real source, a pairing by code). P24 is answered by the same numbers. A release-candidate
+   rule from here on, with E8 so others can join.
+4. **A Link that cannot look alive while broken**: P8 (a good slot's way out; decide S2 with it), P23 (supervised
+   helpers), the rest of P7, N7 with S1 (a panic and a crash that leave a reason), E11.
+5. **The appliance layer**: E1 (updates found and shown in Home Assistant), E2 (the amplifier signal), E3, E4; then
+   N5 for the TV. These four small items move the Link further toward "set it up and forget it" than any audio
+   feature left on the list.
+6. **The project around the code**: E9, the upstream reports filed (the roadmap's F20 of 2026-12-13; still drafts), the unlock linked when it
+   is public, P27 to P30.
+
+Batch with any of these: P9, P11, P13 to P21, P25, P26, P31 to P37, the docs table.
+
+### Earlier items to close, cut or re-rank
+
+| Item | Suggestion | Status |
+|---|---|---|
+| G14 (KASLR) | Reword: built in, without effect since real reboots; the rest of the hardening is P7 | done 2026-12-19 (the rows above corrected) |
+| "A numbered release", "The release workflow's bundle" | Close: v0.1.0 | done 2026-12-19 (the rows above corrected) |
+| M1 of 2026-12-13 (update path) | Close: N2 says done | done 2026-12-19 (the rows above corrected) |
+| N10 (a reset for passing the unit on) | Partly done (SSH keys); what stays is the logs, `netloss-*.txt` and the update folder | done 2026-12-19 (the rows above corrected) |
+| N5 (sync and lip-sync, a faster monitor) | Re-rank up: the TV case | open |
+| N4 (parametric EQ) | Re-rank down: Music Assistant's DSP covers streams; only the monitor and Bluetooth would gain | open |
+| N7, S1 (crash evidence, panic log) | Keep, with P7's `PANIC_ON_OOPS` first: without it an oops leaves nothing to log and no reboot | open |
+| N8 (soak telemetry) | Re-rank up, with E5: needed before the soak, not after | open |
+| S2 (read-only root per slot) | P8 gives it a reason: the root is written at every boot and shares userdata's fate | open |
+| F10 of 2026-12-13 (everything as root), the suggested cuts | Leave as decided | open |
+| F20 of 2026-12-13 (upstream reports) | Still drafts; with a public release, others will meet the same Music Assistant redial problem | open |
