@@ -7,8 +7,9 @@ How an Echo Link boots sendspin-link: its bootloader unlocked, our kernel in its
 The Link's boot ROM only starts an Amazon-signed preloader, and Amazon's lk only boots Amazon-signed boot images.
 The unlock is R0rt1z2's **kamakiri for the Echo Link** (the BROM exploit by xyzz and chaosmaster, his TEE payload
 with Ben Grisdale, and his kaeru), with its procedure in [his Echo Link thread on XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/).
-Run it by hand, exactly as the thread says: the thread is where the steps, the
-revisions it applies to and the help are. This project does not ship, wrap, repeat or automate any of it.
+[bboe's firebreak](https://github.com/bboe/firebreak), the installer R0rt1z2 has approved for it, downloads and runs it, and backs the
+Link up and puts Fire OS back too ([install.md](install.md)); the thread is where the steps by hand, the revisions it
+applies to and the help are. This project does not ship, wrap, repeat or automate any of it.
 
 What an unlocked Link has, as far as this project is concerned:
 
@@ -16,10 +17,11 @@ What an unlocked Link has, as far as this project is concerned:
   `androidboot.unlocked_kernel=true` on the command line. Fire OS's system partitions stay where they are, unused.
 - **TWRP** is the recovery, and lives in the **`swdl`** partition (TWRP's `recovery`).
 - **Fastboot** (kaeru's, unlocked): the action button at power-up ([hardware.md](hardware.md#the-action-button-at-power-up);
-  the thread has the details). From fastboot, `fastboot reboot recovery` starts TWRP. It has `flash`, `erase`, `getvar`, `reboot` and kaeru's `oem` commands
+  firebreak's `fastboot` command from TWRP or Fire OS). From fastboot, `fastboot reboot recovery` starts TWRP. It has `flash`, `erase`, `getvar`, `reboot` and kaeru's `oem` commands
   (`fastboot oem help`), but **no `fastboot boot`**: a kernel is tried by flashing it (or with kexec from a running
   Link, [kernel.md](kernel.md)).
-- Stock Fire OS can be put back through TWRP (the thread says how); the unlock survives it.
+- Stock Fire OS can be put back: firebreak's `restore` (the backup, still unlocked) or `stock` (Fire OS 5411, locked
+  again) ([install.md](install.md#undo)).
 
 `fastboot getvar all` prints the unit's unlock and TU codes among the rest: device-unique values, best left out of
 anything posted.
@@ -109,7 +111,6 @@ through the bootloader, which boots the active slot's image: on Ethernet the Lin
   `boot_a`, so this always works.
 - What happened on a boot that did not reach the network: `fastboot reboot recovery`, then from TWRP
   `adb shell cat /data/sendspin-link/system/init.log` (and `boot-diag.txt`).
-- Back to Fire OS: the stock update through TWRP, as the unlock's thread describes; then remove
-  `/data/sendspin-link` (a data wipe does it). A stock update writes both slots and
-  marks them as Fire OS wants.
-- Keep a backup of the unit's own partitions (the thread's tools can read them) before changing anything.
+- Back to Fire OS: firebreak's `restore` or `stock`, from fastboot ([install.md](install.md#undo)). Both write
+  both slots and mark them as Fire OS wants.
+- Keep a backup of the unit's own partitions (`firebreak backup`, install.md's step 1) before changing anything.

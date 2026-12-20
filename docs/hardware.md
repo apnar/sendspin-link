@@ -147,7 +147,8 @@ mean the rest are off; `solid 0` is all off; `pulsing` is the boot pulse; `off` 
 ## The action button at power-up
 
 - On an unlocked Link, the button held at power-up sends the bootloader to fastboot, for recovery (when to press it
-  and for how long: [the unlock's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/)). Pressed too early, the Link stays dark and shows only on USB: unplug the
+  and for how long: [the unlock's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/); firebreak's `fastboot` command
+  gets there from TWRP or Fire OS without it). Pressed too early, the Link stays dark and shows only on USB: unplug the
   power and try again.
 - The Link is powered over its internal micro-USB too: to reset it, pull both that and the barrel power.
 

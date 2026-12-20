@@ -39,9 +39,9 @@ written down in [`docs/`](docs/).
 
 > [!WARNING]
 > This is a development project, brought up on two Echo Links. It needs the Link's case open (its USB port is
-> inside) and the Link's **bootloader unlocked** with R0rt1z2's kamakiri for the Echo Link, which this project does
-> not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the Sendspin and Music
-> Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
+> inside) and the Link's **bootloader unlocked** with R0rt1z2's kamakiri for the Echo Link, which bboe's firebreak
+> runs and this project does not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the
+> Sendspin and Music Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
 ## Why yet another replacement Echo firmware?
 
@@ -104,11 +104,13 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 The Link only boots Amazon-signed bootloaders and images. The unlock is **R0rt1z2's kamakiri for the Echo Link**,
 with its procedure in [his Echo Link thread on XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/). Built
 on the MediaTek boot ROM exploit (xyzz and chaosmaster), it leaves the Link with an unlocked bootloader, fastboot and
-TWRP. *This project does not ship, wrap or repeat it*: run it by hand, as the
-thread says, and ask there if something goes wrong.
+TWRP. [bboe's firebreak](https://github.com/bboe/firebreak), the installer R0rt1z2 has approved for it, downloads and runs it
+in one command, `uvx firebreak@latest backup`, which also backs the Link up first ([docs/install.md](docs/install.md)).
+*This project does not ship, wrap or repeat the unlock*: ask in the thread if it goes wrong, and about firebreak in
+its own repository.
 
 On an unlocked Link our image goes into the boot partition (`boot_a`, and `boot_b`) from fastboot, and the Link
-boots it by itself from then on; Fire OS stays on its system partitions, unused, and can be put back through TWRP.
+boots it by itself from then on; Fire OS stays on its system partitions, unused, and firebreak can put it back.
 How the boot works and what had to be found for it (the bootloader hands the kernel no ramdisk; every Link seen has the
 same factory Ethernet MAC; updates go through the Link's two slots, with a way back by itself):
 [docs/boot-chain.md](docs/boot-chain.md).
@@ -247,8 +249,8 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 
 ## Installing
 
-Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as [R0rt1z2's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/) says
-(back it up first); take the boot image and the Linux root from a
+Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link and back it up with
+[firebreak](https://github.com/bboe/firebreak) (`uvx firebreak@latest backup`); take the boot image and the Linux root from a
 [release](https://github.com/apnar/sendspin-link/releases) (or build them); write the image to `boot_a` and
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
 pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
@@ -370,6 +372,8 @@ own system partition (or extracted by `tools/wifi-firmware.py` from Amazon's upd
   [Music Assistant](https://github.com/music-assistant), for the protocol, the library and the server.
 - R0rt1z2, for the Echo Link's unlock (kamakiri for the Echo Link, kaeru, and the TEE payload with Ben Grisdale),
   and xyzz and chaosmaster, for the MediaTek boot ROM exploit it is built on (amonet, kamakiri).
+- [bboe's firebreak](https://github.com/bboe/firebreak), which runs that unlock, backs a Link up and puts Fire OS
+  back.
 - [TECHO5](https://github.com/HuskerMinion/techo5) and [techo5-dot](https://github.com/HuskerMinion/techo5-dot),
   whose Alpine-on-Echo design for the Echo Dot 3 confirmed the approach and saved several dead ends.
 - [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) and [pinna](https://github.com/elsbrock/pinna),

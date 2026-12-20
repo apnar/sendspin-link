@@ -7,20 +7,33 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 - An Echo Link with its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for
   the setup from a phone, once Linux runs: below).
-- A Linux computer connected to that micro-USB, with `fastboot` and `adb`.
-- The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from [his Echo Link thread on XDA
-  Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/). It is not part of this project; the thread has the files, the
-  steps, the revisions it applies to and the help.
+- A Linux computer connected to that micro-USB, with `adb`, `fastboot` and [uv](https://docs.astral.sh/uv/), for
+  [firebreak](https://github.com/bboe/firebreak) ([its install section](https://github.com/bboe/firebreak#install)
+  has them for each system).
+- The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, which bboe's firebreak downloads and runs
+  (the one installer R0rt1z2 has approved for it). Neither is part of this project. [R0rt1z2's Echo Link thread on
+  XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/) has the unlock itself, the steps by hand, the revisions it
+  applies to and the help.
 - This project's files for the Link, from a [release](https://github.com/apnar/sendspin-link/releases):
   `sendspin-link-boot.img` (the boot image) and `sendspin-link-rootfs.tar.gz` (the Linux root with the player),
   checked against the release's `SHA256SUMS`. Or your own build: [Building it yourself](#building-it-yourself).
 - [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
   *Sendspin Source* plugin for the line input.
 
-## 1. Unlock
+## 1. Unlock and back up
 
-Follow the thread, by hand, to the end: the Link ends up with an unlocked bootloader, fastboot and TWRP. Back it up
-first, as the thread says.
+Keep a stock Link off Wi-Fi until it is unlocked: Amazon can update it to a build the unlock does not know. Then:
+
+```sh
+uvx firebreak@latest backup
+```
+
+firebreak finds the Link on USB and, since it is locked, asks before it unlocks it. It says when to hold the action
+button as the power goes in (that reaches the Link's boot ROM), runs kamakiri for the Echo Link, starts TWRP and
+copies the Link's whole eMMC into a new folder (keep it: `uvx firebreak@latest restore <folder>` puts every byte
+back). About 10 minutes in all, most of it the backup. The Link ends up unlocked, with fastboot and TWRP, and with
+Fire OS still on its system partitions, which is all this project needs from it.
+[firebreak's README](https://github.com/bboe/firebreak) has its other commands; the thread has the unlock itself.
 
 ## 2. Get the files
 
@@ -35,7 +48,8 @@ Optionally check the release's signature first: [Checking a release's signature]
 
 ## 3. Write the boot image
 
-In fastboot (the action button held about 1 s after power goes in, or `adb reboot bootloader` from TWRP):
+In fastboot (`uvx firebreak@latest fastboot` from TWRP or Fire OS, `adb reboot bootloader` from TWRP, or the action
+button held about 1 s after power goes in):
 
 ```sh
 fastboot getvar current-slot          # a, as a rule: the slot whose root step 4 fills
@@ -189,5 +203,9 @@ from the two, for the settings page's update.
 
 ## Undo
 
-Fire OS goes back through TWRP with Amazon's update, as the unlock's thread describes (it writes both slots); then
-remove `/data/sendspin-link` (a data wipe in TWRP does it).
+Fire OS goes back with firebreak, from fastboot (the action button at power-up), since a Link running Linux has no
+adb for it to find:
+
+- `uvx firebreak@latest restore <folder>` puts back exactly what step 1 copied: Fire OS as it was, still unlocked.
+- `uvx firebreak@latest stock` installs Amazon's Fire OS 5411 in both slots and erases the Link, `/data/sendspin-link`
+  with it, and locks it again (firebreak unlocks it again from its boot ROM).
