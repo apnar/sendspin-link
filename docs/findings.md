@@ -8,7 +8,7 @@ A log of what was learned bringing the Echo Link up, including what did not work
   modified TEE. The Link's current preloader (2023-11-03) carries a different `BL_SEC_KEY` in its GFH, so the
   Input's preloader cannot boot on a Link. No old Link preloader was in public firmware archives.
 - **A factory-fresh Link had one.** A second, never-updated unit still carried a 2018 preloader (built 2018-10-19)
-  signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link (his XDA thread). A stock Fire OS
+  signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link ([his XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/)). A stock Fire OS
   install through TWRP keeps the unlock.
 - **The preloader's fastboot shortcut** (its AT-command handler recognises `FASTBOOT`, `METAMETA`, `FACTFACT`, …
   in the brief USB window after power-up): sending `FASTBOOT` did not take on a stock Link; it booted normally.

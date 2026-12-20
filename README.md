@@ -102,7 +102,7 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 ## Unlocking
 
 The Link only boots Amazon-signed bootloaders and images. The unlock is **R0rt1z2's kamakiri for the Echo Link**,
-with its procedure in his Echo Link thread on XDA Developers (the link follows once the thread is published). Built
+with its procedure in [his Echo Link thread on XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/). Built
 on the MediaTek boot ROM exploit (xyzz and chaosmaster), it leaves the Link with an unlocked bootloader, fastboot and
 TWRP. *This project does not ship, wrap or repeat it*: run it by hand, as the
 thread says, and ask there if something goes wrong.
@@ -247,7 +247,7 @@ against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#le
 
 ## Installing
 
-Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as R0rt1z2's thread says
+Installing from scratch: [docs/install.md](docs/install.md). In short: unlock the Link as [R0rt1z2's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/) says
 (back it up first); take the boot image and the Linux root from a
 [release](https://github.com/apnar/sendspin-link/releases) (or build them); write the image to `boot_a` and
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant

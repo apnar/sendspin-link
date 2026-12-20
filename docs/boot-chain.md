@@ -6,8 +6,8 @@ How an Echo Link boots sendspin-link: its bootloader unlocked, our kernel in its
 
 The Link's boot ROM only starts an Amazon-signed preloader, and Amazon's lk only boots Amazon-signed boot images.
 The unlock is R0rt1z2's **kamakiri for the Echo Link** (the BROM exploit by xyzz and chaosmaster, his TEE payload
-with Ben Grisdale, and his kaeru), with its procedure in his Echo Link thread on XDA Developers (the link follows
-once the thread is published). Run it by hand, exactly as the thread says: the thread is where the steps, the
+with Ben Grisdale, and his kaeru), with its procedure in [his Echo Link thread on XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/).
+Run it by hand, exactly as the thread says: the thread is where the steps, the
 revisions it applies to and the help are. This project does not ship, wrap, repeat or automate any of it.
 
 What an unlocked Link has, as far as this project is concerned:

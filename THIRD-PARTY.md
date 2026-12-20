@@ -48,4 +48,4 @@ No proprietary file of Amazon's or MediaTek's (firmware, Fire OS) is in a releas
 stays on each Link, copied from its own Fire OS partition. (The kernel's codec, LED and thermal drivers ported from
 Amazon's GPL source are in it, as their source is here.)
 
-The Link's bootloader unlock (R0rt1z2's kamakiri for the Echo Link, from his XDA thread) is not part of this project, in any form: it is run by hand, as his thread says.
+The Link's bootloader unlock (R0rt1z2's kamakiri for the Echo Link, from [his XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/)) is not part of this project, in any form: it is run by hand, as his thread says.

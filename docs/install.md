@@ -8,8 +8,8 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 - An Echo Link with its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for
   the setup from a phone, once Linux runs: below).
 - A Linux computer connected to that micro-USB, with `fastboot` and `adb`.
-- The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from his Echo Link thread on XDA
-  Developers (the link follows once it is published). It is not part of this project; the thread has the files, the
+- The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, from [his Echo Link thread on XDA
+  Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/). It is not part of this project; the thread has the files, the
   steps, the revisions it applies to and the help.
 - This project's files for the Link, from a [release](https://github.com/apnar/sendspin-link/releases):
   `sendspin-link-boot.img` (the boot image) and `sendspin-link-rootfs.tar.gz` (the Linux root with the player),
