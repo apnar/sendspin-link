@@ -36,13 +36,6 @@ void SubHw::apply_volume() {
             line_out_warned_ = true;
         }
     }
-    const auto o = dac::woofer::level(volume_.load() * max_volume_.load() / 100.0, muted_.load(), level_db_.load());
-    // (silent_ only follows what the output was told: before the output is there, route_init, nothing was)
-    const int silent = o.silent ? 1 : 0;
-    if (silent && silent_ != 1 && on_silence) { on_silence(true); silent_ = 1; }
-    if (!o.silent) {
-        if (on_digital_att) on_digital_att(o.att);
-        if (on_sub_trim) on_sub_trim(o.trim);
-    }
-    if (!silent && silent_ != 0 && on_silence) { on_silence(false); silent_ = 0; }
+    teller_.tell(dac::woofer::level(volume_.load() * max_volume_.load() / 100.0, muted_.load(), level_db_.load()),
+                 on_silence, on_digital_att, on_sub_trim);
 }

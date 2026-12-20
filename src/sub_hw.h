@@ -14,6 +14,7 @@
 
 #include "alsa_ctl.h"
 #include "crossover.h"
+#include "dac_volume.h"
 #include "echo_board.h"
 
 #include <atomic>
@@ -40,5 +41,5 @@ private:
     std::atomic<int> max_volume_{100}, level_db_{0};
     bool line_out_set_ = false;        // the line out's gain set (under mu_)
     bool line_out_warned_ = false;
-    int silent_ = -1;                  // the silence as last told (-1: not yet; under mu_)
+    dac::woofer::Teller teller_;       // (under mu_)
 };

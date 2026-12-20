@@ -39,9 +39,15 @@ case "$(tr '\0' ' ' 2> /dev/null < /proc/device-tree/compatible)" in
     *amzn,pablo*) NAME="Echo Sub" HOST=echo-sub ;;
     *) NAME="Echo Link" HOST=echo-link ;;
 esac
-MAC=$(tr -d ':' 2> /dev/null < /sys/class/net/eth0/address)
-[ -n "$MAC" ] || MAC=$(tr -d '\000\n\r ' 2> /dev/null < /proc/device-tree/idme/mac_addr/value)
-HOSTNAME=$HOST${MAC:+-$(echo "$MAC" | tail -c 7 | tr 'A-F' 'a-f')}
+# (12 hex digits, not all zeros or all ones, as link-net, the initramfs and the player judge it)
+mac12() {
+    m=$(tr -d ':\000\n\r\t ' | tr 'A-F' 'a-f')
+    case "$m" in 000000000000|ffffffffffff) return 0 ;; esac
+    echo "$m" | grep -x '[0-9a-f]\{12\}'
+}
+MAC=$(mac12 2> /dev/null < /sys/class/net/eth0/address)
+[ -n "$MAC" ] || MAC=$(mac12 2> /dev/null < /proc/device-tree/idme/mac_addr/value)
+HOSTNAME=$HOST${MAC:+-$(echo "$MAC" | cut -c 7-12)}
 # shellcheck source=/dev/null
 [ -f $C/network.conf ] && . $C/network.conf
 # Tests of the setup from a phone: its times, shortened (improv.h: "<oobe> <lost> <auth> <provisioned> <online>

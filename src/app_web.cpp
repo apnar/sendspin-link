@@ -355,7 +355,8 @@ std::string App::settings_json(bool on_ap) {
             if (!board_offers(bc, d)) absent += (absent.empty() ? "" : ",") + sl::json_str(d.key);
     j.raw("caps", sl::Json().add("hw", bc.hardware).add("network", net_.enabled())
                       .add("board", bc.id).add("model", bc.model).add("inputs", bc.inputs)
-                      .add("headphones", bc.headphones).raw("absent", "[" + absent + "]")
+                      .add("headphones", bc.headphones).add("ethernet", bc.ethernet)
+                      .raw("absent", "[" + absent + "]")
                       .add("kernel", un.release).add("update", updater_ && updater_->enabled())
                       .add("factory_reset", ON_DEVICE && net_.enabled()).add("ssh", ON_DEVICE)
                       .add("version", SENDSPIN_LINK_VERSION).str());

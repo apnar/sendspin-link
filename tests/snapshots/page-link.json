@@ -76,6 +76,7 @@
   "caps": {
    "absent": [],
    "board": "string",
+   "ethernet": "bool",
    "factory_reset": "bool",
    "headphones": "bool",
    "hw": "bool",

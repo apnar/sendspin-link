@@ -42,10 +42,11 @@ constexpr uint8_t BDADDR_BREDR = 0;
 
 uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
 
-// The unit's own static random address: the Ethernet MAC's bytes, the two top bits set (Core Vol 6 Part B 1.3.2.1)
+// The unit's own static random address: its MAC's bytes (the Link's Ethernet MAC, an Echo Sub's IDME Wi-Fi MAC), the
+// two top bits set (Core Vol 6 Part B 1.3.2.1)
 bool static_address(uint8_t a[6]) {
     uint8_t m[6];
-    if (!sl::net::mac("eth0", m)) return false;
+    if (!sl::net::unit_mac(m)) return false;
     for (int i = 0; i < 5; i++) a[i] = m[5 - i];   // least significant octet first
     a[5] = static_cast<uint8_t>(0xc0 | (m[0] & 0x3f));
     return true;

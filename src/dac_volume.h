@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "crossover.h"
 
@@ -102,6 +103,26 @@ inline Level level(double player_pct, bool muted, int level_db) {
     o.trim = static_cast<int>(std::clamp(half, 0L, 24L));
     return o;
 }
+
+// Telling the output a level (SubHw): silence before the level goes down to it and after it comes up from it, never
+// a moment louder than either.  The hooks may be empty (the output not made yet): then nothing was told, and the
+// first call with them set tells everything, the silence included.  Not thread-safe (SubHw holds its lock)
+class Teller {
+public:
+    void tell(const Level& o, const std::function<void(bool)>& silence, const std::function<void(int)>& att,
+              const std::function<void(int)>& trim) {
+        const int s = o.silent ? 1 : 0;
+        if (s && silent_ != 1 && silence) { silence(true); silent_ = 1; }
+        if (!o.silent) {
+            if (att) att(o.att);
+            if (trim) trim(o.trim);
+        }
+        if (!s && silent_ != 0 && silence) { silence(false); silent_ = 0; }
+    }
+
+private:
+    int silent_ = -1;   // the silence as last told (-1: not yet)
+};
 
 }  // namespace woofer
 

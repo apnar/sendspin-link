@@ -62,7 +62,10 @@ else
     mac=$(sed -n 's/.*star_eth\.default_eth_mac=\([0-9A-Fa-f]\{12\}\).*/\1/p' /proc/cmdline)
     log "no Wi-Fi MAC in IDME: Ethernet keeps lk's MAC"
 fi
-for _ in $(seq 50); do [ -e /sys/class/net/eth0 ] && break; sleep 0.2; done
+# (an Echo Sub has no Ethernet: no 10 s wait for one)
+SUB=
+case "$(tr '\000' ' ' 2>/dev/null < /proc/device-tree/compatible)" in *amzn,pablo*) SUB=1 ;; esac
+[ -n "$SUB" ] || for _ in $(seq 50); do [ -e /sys/class/net/eth0 ] && break; sleep 0.2; done
 if [ -e /sys/class/net/eth0 ]; then
     [ -n "$mac" ] && ip link set eth0 address "$(echo "$mac" | sed 's/../&:/g; s/:$//')"
     ip link set eth0 up && log "eth0 up ($(cat /sys/class/net/eth0/address))"
@@ -134,8 +137,12 @@ fsck_userdata() {
 fsck_userdata
 
 if [ -z "$UD" ] || ! mount -t ext4 -o noatime "$UD" /data; then
-    log "userdata not mounted: staying in the initramfs (DHCP on eth0)"
-    udhcpc -i eth0 -b -S 2>/dev/null &
+    if [ -e /sys/class/net/eth0 ]; then
+        log "userdata not mounted: staying in the initramfs (DHCP on eth0)"
+        udhcpc -i eth0 -b -S 2>/dev/null &
+    else
+        log "userdata not mounted: staying in the initramfs (no eth0: reachable on the USB link only)"
+    fi
     save_log; save_later
     stay
 fi
@@ -169,7 +176,11 @@ if grep -q link.stay /proc/cmdline || [ -e $LX/stay ] || [ ! -x "$RT"/bin/busybo
     # the network settings' static address if there is one (only the plain KEY=value lines), else DHCP
     conf() { sed -n "s/^$1=//p" $CF/network.conf 2>/dev/null | tr -d '"'"'"; }
     ADDRESS=$(conf ADDRESS); GATEWAY=$(conf GATEWAY)
-    if [ -n "$ADDRESS" ]; then
+    # (Ethernet only: Wi-Fi needs the root's driver and tools, so a unit without Ethernet, an Echo Sub, is reached
+    # here over the USB gadget alone)
+    if [ ! -e /sys/class/net/eth0 ]; then
+        log "no eth0: reachable on the USB link only"
+    elif [ -n "$ADDRESS" ]; then
         ip addr add "$ADDRESS" dev eth0 && { [ -z "$GATEWAY" ] || ip route add default via "$GATEWAY"; } && log "eth0 $ADDRESS"
         arping -U -c 2 -I eth0 "${ADDRESS%/*}" >/dev/null 2>&1 &
     else

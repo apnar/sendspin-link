@@ -1,10 +1,12 @@
 // The boards (src/board.cpp): the device tree's compatible to a board, each board's settings (board_offers), and the
 // table itself: every id known, the Link offering every setting (it is the board every setting was written for)
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
 #include "board.h"
 #include "settings.h"
+#include "util/netinfo.h"
 
 static int fails = 0;
 static void check(bool ok, const std::string& what) {
@@ -56,6 +58,20 @@ int main() {
     check(offers("host", "line_in") && offers("host", "signal_threshold"), "the PC offers its line in");
     check(!board_caps("host")->hardware && board_caps("link")->hardware && board_caps("sub")->hardware,
           "hardware: the boards, not the PC");
+
+    check(board_caps("link")->ethernet && !board_caps("sub")->ethernet, "Ethernet: the Link's, not the Sub's");
+
+    // an IDME mac_addr (netinfo.h parse_idme_mac): as the initramfs and link-net take it
+    uint8_t m[6];
+    check(sl::net::parse_idme_mac(std::string("689A87D4E5F6\0", 13), m) && m[0] == 0x68 && m[5] == 0xf6,
+          "IDME MAC: 12 hex digits, the NUL ignored");
+    check(sl::net::parse_idme_mac("689a87d4e5f6\n", m), "IDME MAC: lower case, a newline ignored");
+    check(!sl::net::parse_idme_mac("000000000000", m), "IDME MAC: all zeros refused (an empty record)");
+    check(!sl::net::parse_idme_mac("FFFFFFFFFFFF", m), "IDME MAC: all ones refused (erased flash)");
+    check(!sl::net::parse_idme_mac("689A87D4E5", m), "IDME MAC: too short refused");
+    check(!sl::net::parse_idme_mac("689A87D4E5F6AA", m), "IDME MAC: too long refused");
+    check(!sl::net::parse_idme_mac("689A87D4E5G6", m), "IDME MAC: not hex refused");
+    check(!sl::net::parse_idme_mac("", m), "IDME MAC: empty refused");
 
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;

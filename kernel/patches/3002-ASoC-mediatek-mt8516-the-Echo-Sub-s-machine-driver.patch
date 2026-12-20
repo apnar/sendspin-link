@@ -1,6 +1,6 @@
 Subject: ASoC: mediatek: mt8516: the Amazon Echo Sub's machine driver
 
-The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the MT8167's internal codec, its line out into the woofer's amplifier (enable GPIO105, mute GPIO106: on, unmuted 56 ms later, as Fire OS), 48 kHz only.  Fire OS 8888 plays the woofer so (mixer_paths.xml: LINEOUT Mux = VOICE_AMP, the I2S output off; the HAL's QuantumAudioStreamOutLidarLineout).  Amazon's tree also names a TLV320AIC32x4 on I2C2: production units have none (nothing answers there, under Fire OS's own kernel either).  From Amazon's GPL release for the Sub (pablo.c, pablo.dtsi).  Played on an Echo Sub 2026-12-19.
+The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the MT8167's internal codec, its line out into the woofer's amplifier (enable GPIO105, mute GPIO106), 48 kHz only.  The amplifier as Fire OS runs it: enabled muted at DAPM's power-up and unmuted only at the stream's start (a stream prepared and never started keeps it muted); muted at the stop; muted for 56 ms before it is disabled at power-down and, as a second guard, before the DAC's own hw_free; muted and disabled at a shutdown that runs the devices' (reboot -f too), before the AFE stops.  The mute and the amplifier's readiness under one lock, so a start never unmutes after a shutdown or power-down cleared it.  Fire OS 8888 plays the woofer so (mixer_paths.xml: LINEOUT Mux = VOICE_AMP, the I2S output off; the HAL's QuantumAudioStreamOutLidarLineout).  Amazon's tree also names a TLV320AIC32x4 on I2C2: production units have none (nothing answers there, under Fire OS's own kernel either).  From Amazon's GPL release for the Sub (pablo.c, pablo.dtsi).  Played on an Echo Sub 2026-12-19; the amplifier's order measured on one 2026-12-20.
 
 ---
 --- a/sound/soc/mediatek/Kconfig
@@ -28,7 +28,7 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +obj-$(CONFIG_SND_SOC_MT8516_AMAZON_PABLO) += mt8516-amazon-pablo.o
 --- a/sound/soc/mediatek/mt8516/mt8516-amazon-pablo.c
 +++ b/sound/soc/mediatek/mt8516/mt8516-amazon-pablo.c
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,342 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Amazon Echo Sub ("pablo") ALSA SoC machine driver, MT8167 (MT8516 AFE).
@@ -42,18 +42,25 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 + *
 + * The amplifier: GPIO105 enables it and GPIO106 mutes it (high: muted), Fire OS's Ext_Speaker_Amp_Switch and
 + * Ext_Speaker_Amp_Mute (pablo.c's pin states extamp-on/off, -unmute/-mute).  Fire OS, as a stream opens:
-+ * enable, then unmute 56 ms later; as it closes: mute, then disable 56 ms later.  Here the same when DAPM powers
-+ * the woofer up and down, and the back end's stop mutes it at once (before its hw_free stops the DAC), its start
-+ * unmutes it again.
++ * enable, then unmute 56 ms later; as it closes: mute, then disable 56 ms later.  Here: DAPM's power-up (at the
++ * back end's prepare) enables it, muted, and waits the 56 ms; only the back end's start unmutes it, so a stream
++ * that is prepared and closed without ever starting (no trigger, no stop) never has it unmuted.  The stop mutes it
++ * at once, and the back end's hw_free, which runs before the DAC's own, mutes it too and waits until it has been
++ * muted for 56 ms: the DAC and its clocks never stop under an unmuted amplifier (Amazon's driver notes the device
++ * reboots then).  DAPM's power-down disables it.  A shutdown, power-off or reboot that runs the devices' shutdown
++ * (reboot -f too) mutes and disables it before the AFE stops; an emergency restart or a watchdog reset runs no
++ * shutdown at all, the AFE's included.
 + *
 + * Written for mainline from Amazon's GPL release for the Sub (pablo.c, pablo.dtsi, mt8167-afe-pcm.c's INT ADDA,
 + * mt8167-codec.c) and modelled on mt8516-amazon-sapphire.c.
 + */
 +#include <linux/delay.h>
 +#include <linux/gpio/consumer.h>
++#include <linux/ktime.h>
 +#include <linux/module.h>
 +#include <linux/of.h>
 +#include <linux/platform_device.h>
++#include <linux/spinlock.h>
 +#include <sound/pcm_params.h>
 +#include <sound/soc.h>
 +
@@ -68,8 +75,70 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +struct pablo_priv {
 +	struct gpio_desc *amp_enable;
 +	struct gpio_desc *amp_mute;
++	spinlock_t lock;	/* amp_ready and the mute together: a start never unmutes after it was cleared */
 +	bool amp_ready;		/* enabled and settled: a stream's start may unmute it */
++	bool muted;		/* the mute is set (from probe on) */
++	ktime_t muted_at;	/* since when */
 +};
++
++/* The mute set, and when it was set if it was not already (priv->lock held: any context, the trigger's is atomic) */
++static void pablo_mute_locked(struct pablo_priv *priv)
++{
++	gpiod_set_value(priv->amp_mute, 1);
++	if (!priv->muted) {
++		priv->muted_at = ktime_get();
++		priv->muted = true;
++	}
++}
++
++static void pablo_mute(struct pablo_priv *priv)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	pablo_mute_locked(priv);
++	spin_unlock_irqrestore(&priv->lock, flags);
++}
++
++/* Unmuted only while the amplifier is enabled and settled */
++static void pablo_unmute(struct pablo_priv *priv)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	if (priv->amp_ready) {
++		priv->muted = false;
++		gpiod_set_value(priv->amp_mute, 0);
++	}
++	spin_unlock_irqrestore(&priv->lock, flags);
++}
++
++static void pablo_set_ready(struct pablo_priv *priv, bool ready)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	priv->amp_ready = ready;
++	if (!ready)
++		pablo_mute_locked(priv);
++	spin_unlock_irqrestore(&priv->lock, flags);
++}
++
++/* Muted, and until it has been for the settle time (none left when the stop muted it long enough ago) */
++static void pablo_mute_settled(struct pablo_priv *priv)
++{
++	unsigned long flags;
++	ktime_t at;
++	s64 left;
++
++	spin_lock_irqsave(&priv->lock, flags);
++	pablo_mute_locked(priv);
++	at = priv->muted_at;
++	spin_unlock_irqrestore(&priv->lock, flags);
++	left = PABLO_AMP_SETTLE_MS - ktime_ms_delta(ktime_get(), at);
++	if (left > 0)
++		msleep(left);
++}
 +
 +static int pablo_woofer_event(struct snd_soc_dapm_widget *w, struct snd_kcontrol *kcontrol, int event)
 +{
@@ -77,15 +146,14 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +	struct pablo_priv *priv = snd_soc_card_get_drvdata(card);
 +
 +	if (SND_SOC_DAPM_EVENT_ON(event)) {
-+		gpiod_set_value(priv->amp_mute, 1);
++		/* enabled muted; the back end's start unmutes it */
++		pablo_mute(priv);
 +		gpiod_set_value_cansleep(priv->amp_enable, 1);
 +		msleep(PABLO_AMP_SETTLE_MS);
-+		WRITE_ONCE(priv->amp_ready, true);
-+		gpiod_set_value(priv->amp_mute, 0);
++		pablo_set_ready(priv, true);
 +	} else {
-+		WRITE_ONCE(priv->amp_ready, false);
-+		gpiod_set_value(priv->amp_mute, 1);
-+		msleep(PABLO_AMP_SETTLE_MS);
++		pablo_set_ready(priv, false);
++		pablo_mute_settled(priv);
 +		gpiod_set_value_cansleep(priv->amp_enable, 0);
 +	}
 +	return 0;
@@ -101,20 +169,29 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +	case SNDRV_PCM_TRIGGER_START:
 +	case SNDRV_PCM_TRIGGER_RESUME:
 +	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
-+		if (READ_ONCE(priv->amp_ready))
-+			gpiod_set_value(priv->amp_mute, 0);
++		pablo_unmute(priv);
 +		break;
 +	case SNDRV_PCM_TRIGGER_STOP:
 +	case SNDRV_PCM_TRIGGER_SUSPEND:
 +	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
-+		gpiod_set_value(priv->amp_mute, 1);
++		pablo_mute(priv);
 +		break;
 +	}
 +	return 0;
 +}
 +
++/* Before the DAC's own hw_free stops it (soc_pcm_hw_clean calls the link's first): muted, and settled */
++static int pablo_be_hw_free(struct snd_pcm_substream *substream)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++
++	pablo_mute_settled(snd_soc_card_get_drvdata(rtd->card));
++	return 0;
++}
++
 +static const struct snd_soc_ops pablo_be_ops = {
 +	.trigger = pablo_be_trigger,
++	.hw_free = pablo_be_hw_free,
 +};
 +
 +/* 48 kHz only, as Fire OS plays it: a woofer gains nothing from more, and the server resamples */
@@ -218,6 +295,8 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 +	if (!priv)
 +		return -ENOMEM;
++	spin_lock_init(&priv->lock);
++	priv->muted = true;	/* (muted_at 0: settled long ago) */
 +
 +	/* muted and off until DAPM powers the woofer */
 +	priv->amp_mute = devm_gpiod_get(dev, "amp-mute", GPIOD_OUT_HIGH);
@@ -255,6 +334,24 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +	return devm_snd_soc_register_card(dev, card);
 +}
 +
++/*
++ * A reboot or power-off that skips userspace (reboot -f) closes no stream: the AFE's own shutdown would stop the DAC
++ * under a playing amplifier.  This device was added after the AFE, so its shutdown runs first: muted, settled,
++ * disabled.  (An emergency restart or a watchdog reset runs no device's shutdown.)
++ */
++static void pablo_shutdown(struct platform_device *pdev)
++{
++	struct snd_soc_card *card = platform_get_drvdata(pdev);
++	struct pablo_priv *priv;
++
++	if (!card || !snd_soc_card_is_instantiated(card))
++		return;
++	priv = snd_soc_card_get_drvdata(card);
++	pablo_set_ready(priv, false);
++	pablo_mute_settled(priv);
++	gpiod_set_value_cansleep(priv->amp_enable, 0);
++}
++
 +static const struct of_device_id pablo_dt_match[] = {
 +	{ .compatible = "amazon,pablo-sound" },
 +	{ }
@@ -268,6 +365,7 @@ The Echo Sub (pablo): DL1 into the AFE's internal-DAC back end (INT ADDA), the M
 +		.pm = &snd_soc_pm_ops,
 +	},
 +	.probe = pablo_probe,
++	.shutdown = pablo_shutdown,
 +};
 +module_platform_driver(pablo_driver);
 +

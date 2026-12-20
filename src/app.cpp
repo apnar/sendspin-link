@@ -153,7 +153,12 @@ void App::make_player() {
     hw_->poll_input();
     out_ = std::make_unique<Output>(static_cast<int64_t>(opt_.latency_ms * 1000), played);
     Output* out = out_.get();
-    if (hw_->caps().woofer) out->set_layout(Output::Layout::WOOFER);
+    // (a woofer's only volume is in the samples, and nothing has set it yet: silent until the saved volume is
+    // restored after the client starts, not at full level for a stream that comes in first)
+    if (hw_->caps().woofer) {
+        out->set_layout(Output::Layout::WOOFER);
+        out->set_muted(true);
+    }
     // the stream takes the output from whoever has it (the monitor, the test tone: their buffered frames dropped)
     player_listener_.out = {[this, out](uint32_t r, uint8_t c, uint8_t b) {
                                 if (out_yield_.load()) return false;   // (a phone is taking it: bt_tick)

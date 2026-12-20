@@ -303,16 +303,81 @@ printf '02:11:22:a1:b2:c3\n' > "$R/sys/class/net/eth0/address"
 "$LN" up > /dev/null 2>&1
 check "$(grep -q 'hostname echo-link-a1b2c3' "$R/calls"; echo $?)" "default host name: echo-link-a1b2c3"
 
-# An Echo Sub: no Ethernet at all, so Wi-Fi, and echo-sub- with the unit's own Wi-Fi MAC from its IDME record
-fresh
-rm "$R/data/sendspin-link/config/network.conf"
-rm -r "$R/sys/class/net/eth0"
-mkdir -p "$R/proc/device-tree/idme/mac_addr"
-printf 'amzn,pablo-pvt\0amzn,pablo\0mediatek,mt8167\0' > "$R/proc/device-tree/compatible"
-printf '689A87D4E5F6\0' > "$R/proc/device-tree/idme/mac_addr/value"
+# An Echo Sub: no Ethernet at all, so Wi-Fi, and echo-sub- with the unit's own Wi-Fi MAC from its IDME record.
+# SETTINGS: network.conf's lines ("" for none)
+subroot() {
+    fresh
+    rm -r "$R/sys/class/net/eth0"
+    if [ -n "$1" ]; then printf '%b' "$1" > "$R/data/sendspin-link/config/network.conf"
+    else rm "$R/data/sendspin-link/config/network.conf"; fi
+    mkdir -p "$R/proc/device-tree/idme/mac_addr"
+    printf 'amzn,pablo-pvt\0amzn,pablo\0mediatek,mt8167\0' > "$R/proc/device-tree/compatible"
+    printf '689A87D4E5F6\0' > "$R/proc/device-tree/idme/mac_addr/value"
+}
+calls() { grep -c "^$1" "$R/calls" 2>/dev/null; }
+subroot ""
 "$LN" up > /dev/null 2>&1
 check "$(grep -q 'hostname echo-sub-d4e5f6' "$R/calls"; echo $?)" "a Sub's default host name: echo-sub- and its IDME Wi-Fi MAC"
 check "$(is "$(cat "$R/run/link-net.iface" 2>/dev/null)" wlan0)" "a Sub (no eth0): Wi-Fi"
+# not set up: no wpa_supplicant (an empty SSID with no key joins any open network) and no DHCP, but wlan0 up for the
+# scan and the setup access point
+check "$(is "$(calls wpa_supplicant)" 0)" "a Sub without Wi-Fi settings: no wpa_supplicant"
+check "$(is "$(calls udhcpc)" 0)" "a Sub without Wi-Fi settings: no DHCP"
+check "$(grep -q 'ip link set wlan0 up' "$R/calls"; echo $?)" "a Sub without Wi-Fi settings: wlan0 up (scan, access point)"
+check "$(grep -q 'eth0' "$R/calls"; is $? 1)" "a Sub: nothing done to an eth0 it does not have"
+
+# a Link on Wi-Fi by choice with no network chosen: the same (no wildcard join)
+fresh
+printf 'CONNECTION=wifi\n' > "$R/data/sendspin-link/config/network.conf"
+"$LN" up > /dev/null 2>&1
+check "$(is "$(calls wpa_supplicant)" 0)" "a Link on Wi-Fi with no network chosen: no wpa_supplicant"
+
+# set up: joins, without the 5 s wait for a cable it cannot have
+subroot 'WIFI_SSID=6e6574\nWIFI_PSK=-\n'
+t0=$(date +%s)
+"$LN" up > /dev/null 2>&1
+took=$(( $(date +%s) - t0 ))
+check "$(is "$(calls wpa_supplicant)" 1)" "a Sub with Wi-Fi settings: wpa_supplicant"
+check "$(grep -q 'udhcpc -i wlan0' "$R/calls"; echo $?)" "a Sub with Wi-Fi settings: DHCP on wlan0"
+check "$( [ "$took" -le 3 ] && echo 0 || echo 1)" "a Sub: no wait for an Ethernet carrier (${took} s)"
+check "$(grep -q 'eth0' "$R/calls"; is $? 1)" "a Sub with Wi-Fi settings: nothing done to eth0"
+
+# Ethernet asked for (an old setting, a mistake): still Wi-Fi
+subroot 'CONNECTION=ethernet\nWIFI_SSID=6e6574\nWIFI_PSK=-\n'
+"$LN" up > /dev/null 2>&1
+check "$(is "$(cat "$R/run/link-net.iface" 2>/dev/null)" wlan0)" "a Sub asked for Ethernet: Wi-Fi"
+
+# the Wi-Fi driver does not load (no firmware here): no Ethernet stand-in, the failure marked for the watcher's retry
+subroot 'WIFI_SSID=6e6574\nWIFI_PSK=-\n'
+rm -r "$R/sys/class/net/wlan0"
+"$LN" up > /dev/null 2>&1
+check "$(is "$(cat "$R/run/link-net.iface" 2>/dev/null)" wlan0)" "a Sub whose Wi-Fi fails: still wlan0, not Ethernet"
+check "$(is "$(calls udhcpc)" 0)" "a Sub whose Wi-Fi fails: no DHCP"
+check "$( [ -f "$R/run/link-net.wifi-failed" ]; echo $?)" "a Sub whose Wi-Fi fails: marked for the retry"
+
+# the watcher on a Sub whose Wi-Fi failed to load at boot, and whose wlan0 came up since (a scan, the access point):
+# the next retry brings its network up (no Ethernet: the interface in use was already wlan0)
+subroot 'WIFI_SSID=6e6574\nWIFI_PSK=-\n'
+echo wlan0 > "$R/run/link-net.iface"
+echo 0 > "$R/run/link-net.wifi-failed"   # (failed at uptime 0: long enough ago)
+LINK_NET_TICK=0.2 "$LN" watch > "$R/watch.log" 2>&1 &
+W=$!
+sleep 3
+kill $W 2> /dev/null; wait $W 2> /dev/null
+check "$(is "$(calls wpa_supplicant)" 1)" "watch: a Sub's Wi-Fi retried once wlan0 is there: it joins"
+check "$( [ ! -f "$R/run/link-net.wifi-failed" ]; echo $?)" "watch: ... and the failure mark is gone"
+
+# a wifi-test on a Sub not set up yet: refused, and says so
+subroot ""
+echo wlan0 > "$R/run/link-net.iface"
+check "$(is "$("$LN" wifi-test 6e6574 - 2>/dev/null)" "fail Wi-Fi is not set up yet: apply the network instead (it goes back if it fails)")" \
+    "wifi-test on a Sub not set up: refused, not \"in use for another network\""
+
+# an erased IDME record: no suffix of zeros (echo-sub, as the player's own name check)
+subroot ""
+printf '000000000000\0' > "$R/proc/device-tree/idme/mac_addr/value"
+"$LN" up > /dev/null 2>&1
+check "$(grep -qx 'hostname echo-sub' "$R/calls"; echo $?)" "an erased IDME MAC: no echo-sub-000000"
 
 echo
 [ $fails = 0 ] && echo "all passed" || echo "$fails failed"

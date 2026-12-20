@@ -75,10 +75,21 @@ uptime_s() { cut -d. -f1 $R/proc/uptime; }
 default_host() {
     host=echo-link
     case "$(tr '\0' ' ' 2> /dev/null < $R/proc/device-tree/compatible)" in *amzn,pablo*) host=echo-sub ;; esac
-    mac=$(tr -d ':' 2> /dev/null < $R/sys/class/net/eth0/address)
-    [ -n "$mac" ] || mac=$(idme mac_addr 2> /dev/null)
-    echo "$host${mac:+-$(echo "$mac" | tail -c 7 | tr 'A-F' 'a-f')}"
+    mac=$(mac12 2> /dev/null < $R/sys/class/net/eth0/address)
+    [ -n "$mac" ] || mac=$(idme mac_addr 2> /dev/null | mac12)
+    echo "$host${mac:+-$(echo "$mac" | cut -c 7-12)}"
 }
+
+# A MAC on stdin as 12 lowercase hex digits (colons, NULs and whitespace dropped), nothing when it is not one or is
+# all zeros or all ones (an empty IDME record, erased flash): as the initramfs and the player (netinfo.cpp) judge it
+mac12() {
+    m=$(tr -d ':\000\n\r\t ' | tr 'A-F' 'a-f')
+    case "$m" in 000000000000|ffffffffffff) return 0 ;; esac
+    echo "$m" | grep -x '[0-9a-f]\{12\}'
+}
+
+# Whether the unit has Ethernet (an Echo Sub has none)
+has_eth() { [ -e $R/sys/class/net/eth0 ]; }
 
 load() {
     HOSTNAME=$(default_host) NTP="pool.ntp.org" ADDRESS="" GATEWAY="" DNS="" CONNECTION=auto IPV6=on WIFI_SSID="" WIFI_PSK="" WIFI_PASS="" WIFI_COUNTRY=US
@@ -89,10 +100,10 @@ load() {
 # The interface the settings and the cable ask for
 wanted() {
     case "$CONNECTION" in
-        ethernet) echo eth0 ;;
+        # (a unit with no Ethernet at all, an Echo Sub: Wi-Fi, whatever the settings say)
+        ethernet) if has_eth; then echo eth0; else echo wlan0; fi ;;
         wifi) echo wlan0 ;;
-        # (a unit with no Ethernet at all, an Echo Sub: Wi-Fi)
-        *) if [ ! -e $R/sys/class/net/eth0 ]; then echo wlan0
+        *) if ! has_eth; then echo wlan0
            elif [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" = 1 ] || [ -z "$WIFI_SSID" ]; then echo eth0
            else echo wlan0; fi ;;
     esac
@@ -162,7 +173,7 @@ wifi_load() {
     [ -s $M ] || { echo "wifi: no driver for kernel $(uname -r)" >&2; return 1; }
     # the driver cannot change its address once up, and would use a placeholder shared by every unit: the unit's
     # own (IDME mac_addr, the one Fire OS uses) goes in through wifi.cfg
-    mac=$(idme mac_addr | tr A-F a-f | sed -n 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/p')
+    mac=$(idme mac_addr | mac12 | sed 's/../&:/g; s/:$//')
     if [ -n "$mac" ]; then
         { cat $W/firmware/wifi.cfg; echo; echo "MacOverride 1"; echo "MacAddr $mac"; } > $R/run/wifi.cfg
         ln -sf $R/run/wifi.cfg $R/lib/firmware/wifi.cfg
@@ -263,17 +274,25 @@ up() {
     hostname "$HOSTNAME"
     echo "$HOSTNAME" > $R/run/hostname
     ip link set lo up
-    ip link set eth0 up                       # also for its carrier (auto mode reads it)
+    has_eth && ip link set eth0 up            # also for its carrier (auto mode reads it)
     # a cable needs ~2-3 s to negotiate after the port comes up: in auto mode with Wi-Fi set, wait for its
     # carrier (up to 5 s) before choosing, or a boot with the cable in picks Wi-Fi
-    if [ "$CONNECTION" = auto ] && [ -n "$WIFI_SSID" ]; then
+    if [ "$CONNECTION" = auto ] && [ -n "$WIFI_SSID" ] && has_eth; then
         i=0; while [ $i -lt 25 ] && [ "$(cat $R/sys/class/net/eth0/carrier 2>/dev/null)" != 1 ]; do sleep 0.2; i=$((i + 1)); done
     fi
     IF=$(wanted)
     if [ "$IF" = wlan0 ]; then
         if wifi_load; then rm -f $WIFI_FAILED
-        else echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; wifi_failed_mark; fi
+        elif has_eth; then echo "network: Wi-Fi unavailable, Ethernet instead"; IF=eth0; wifi_failed_mark
+        else echo "network: Wi-Fi unavailable (no Ethernet to stand in): tried again in 5 min"; wifi_failed_mark; fi
     fi
+    # Nothing to join: Wi-Fi with no network chosen (an Echo Sub before its setup), or no Wi-Fi at all on a unit
+    # without Ethernet.  wlan0 stays up for the scan and the setup access point, but no wpa_supplicant runs: one with
+    # an empty SSID and no key is a wildcard that joins any open network in range (the unit would then sit on a
+    # stranger's network, unset, and never offer its setup access point), and its endless scanning would take the
+    # radio from Bluetooth and the access point
+    idle=""
+    if [ "$IF" = wlan0 ] && { [ -z "$WIFI_SSID" ] || [ ! -e $R/sys/class/net/wlan0 ]; }; then idle=1; fi
     # the interface in use from here on (scan and wifi-test read it under the same lock; DHCP below can take long)
     echo $IF > $IFACE
     # the regulatory country, when it changed while the driver was loaded (at load wifi_load sets it)
@@ -292,7 +311,9 @@ up() {
         # (IPv6 only on the interface in use: one left up beside it, Ethernet always is, would answer there too)
         if [ "$i" = "$IF" ]; then ipv6_set $i; else ipv6_set $i off; fi
     done
-    if [ "$IF" = wlan0 ]; then
+    if [ -n "$idle" ]; then
+        [ -e $R/sys/class/net/wlan0 ] && ip link set wlan0 up
+    elif [ "$IF" = wlan0 ]; then
         ip link set wlan0 up
         ( umask 077; { wpa_head $R/run/wpa_supplicant; wpa_net "$WIFI_SSID" "$WIFI_PSK" "$WIFI_PASS"; } > $R/run/wpa_supplicant.conf )
         wpa_supplicant -B -s -i wlan0 -D nl80211 -c $R/run/wpa_supplicant.conf -P $R/run/wpa_supplicant.pid 9>&- ||
@@ -300,7 +321,9 @@ up() {
     elif [ -e $R/sys/class/net/wlan0 ]; then
         ip link set wlan0 down
     fi
-    if [ -n "$ADDRESS" ]; then
+    if [ -n "$idle" ]; then
+        echo "network: no network to join on wlan0 (Wi-Fi not set up, or not loaded)"
+    elif [ -n "$ADDRESS" ]; then
         ip addr add "$ADDRESS" dev $IF
         [ -n "$GATEWAY" ] && ip route add default via "$GATEWAY" dev $IF
         echo "nameserver ${DNS:-$GATEWAY}" > $R/etc/resolv.conf
@@ -503,12 +526,17 @@ watch)
             pkill -USR1 -x udhcpc 2>/dev/null
         fi
         carrier_was=$carrier changes_was=$changes
-        # Wi-Fi failed to load and Ethernet stands in: retry every 5 minutes, and then only the driver load first
-        # (a full up flushes the addresses of the connection that works); up follows once the driver is there
-        if [ "$want" = wlan0 ] && [ "$have" = eth0 ] && [ -f $WIFI_FAILED ]; then
+        # Wi-Fi failed to load and Ethernet stands in (or, without Ethernet, nothing does): retry every 5 minutes,
+        # and then only the driver load first (a full up flushes the addresses of the connection that works); up
+        # follows once the driver is there
+        # (without Ethernet the mark alone decides: wlan0 may have come up meanwhile by a scan or the access point,
+        # and then the load below returns at once and up follows)
+        if [ "$want" = wlan0 ] && [ -f $WIFI_FAILED ] && { [ "$have" = eth0 ] || ! has_eth; }; then
             if [ "$(wifi_failed_age)" -lt 300 ]; then last=$want; continue; fi
             if ( timeout 60 flock 9 || exit 1; wifi_load ) 9> $LOCK > /dev/null 2>&1; then
                 rm -f $WIFI_FAILED
+                # (no Ethernet: the interface in use was already wlan0, so the switch below would not run)
+                [ "$have" = wlan0 ] && { echo "link-net: Wi-Fi loaded"; locked_up; last=$want; continue; }
             else
                 wifi_failed_mark; last=$want; continue
             fi
@@ -651,7 +679,11 @@ wifi-test)
     ( timeout 60 flock 9 || { echo "fail the Link is busy with a network change: try again in a minute"; exit 0; }
     load                                    # the country for a first driver load (sets WIFI_*, not SSID/PSK/PASS)
     if [ "$(cat $IFACE 2>/dev/null)" = wlan0 ]; then
-        if [ "$SSID" = "$WIFI_SSID" ]; then
+        # (a unit without Ethernet and no network yet, an Echo Sub before its setup: wlan0 is its only interface,
+        # kept up for the access point, so no test beside it)
+        if [ -z "$WIFI_SSID" ]; then
+            echo "fail Wi-Fi is not set up yet: apply the network instead (it goes back if it fails)"
+        elif [ "$SSID" = "$WIFI_SSID" ]; then
             st=$(wpa $R/run/wpa_supplicant status)
             echo "$st" | grep -q wpa_state=COMPLETED || { echo "fail not joined yet ($(echo "$st" | sed -n 's/^wpa_state=//p'))"; exit 0; }
             sig=$(wifi_signal)

@@ -51,8 +51,13 @@ bool lan_online();
 
 // An interface's MAC as six bytes (false: none, or all zero)
 bool mac(const std::string& iface, uint8_t out[6]);
+// An IDME mac_addr value (12 hex digits; NULs and whitespace ignored, all zeros or all ones refused) as six bytes
+bool parse_idme_mac(std::string v, uint8_t out[6]);
+// The unit's own MAC: Ethernet's (a Link), else the IDME record's Wi-Fi MAC (an Echo Sub has no Ethernet), else
+// wlan0's; false for none (the PC build)
+bool unit_mac(uint8_t out[6]);
 // The Ethernet MAC ("AA:BB:CC:DD:EE:FF"): Home Assistant's unique id for the device and the end of its node name.
-// eth0 on the Link; elsewhere the first interface with one; a fixed local address as the last resort
+// unit_mac(); on a PC the first interface with one; a fixed local address as the last resort
 std::string device_mac();
 
 long uptime_s();

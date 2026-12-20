@@ -31,7 +31,7 @@ USB gadget and the woofer work, and it plays in a Music Assistant group with a L
 | Part | What | Where |
 |---|---|---|
 | the MT8167's **internal codec** | the woofer's source: DL1 → O03/O04 → the AFE's internal DAC (INT ADDA) → the left DAC → the voice amplifier → the line out (mono). Fire OS plays it so ("normal-playback speaker": `LINEOUT Mux` = `VOICE_AMP`, the I2S output off). Its analog gain stays at Fire OS's +4 dB (`Voice Amp Playback Volume` 11); the volume is in the samples | digital half: the AFE's `ABB_AFE` registers; analog half: APMIXEDSYS `0x700-0x713` (patches 2003, 3003) |
-| the woofer's amplifier | enable GPIO105, mute GPIO106 (high: muted); on, unmuted 56 ms later, as Fire OS; muted at the stream's stop | `mt8516-amazon-pablo.c` (patch 3002) |
+| the woofer's amplifier | enable GPIO105, mute GPIO106 (high: muted). As Fire OS runs it: enabled muted and settled 56 ms when the stream is prepared, unmuted only when it starts; muted at its stop, and before the DAC stops it has been muted 56 ms (the DAC never stops under an unmuted amplifier: Amazon's driver notes the Sub reboots then); disabled at power-down; muted and disabled at a shutdown or reboot | `mt8516-amazon-pablo.c` (patch 3002) |
 | Awinic **AW9110** | one RGB LED (OUT0 blue, OUT1 red, OUT2 green): the multicolor LED `sub:rgb` | I²C `2-005b`, reset GPIO4 (patch 4002) |
 | Richtek RT5738 | the CPU supply, its VSEL pin GPIO2 (the Link's: GPIO3), held low as on the Link: the driver programs NSEL0, which the low pin selects. On the Sub NSEL0 follows the frequency (598 MHz 0xaa = 1.15 V, 1.3 GHz 0xc8 = 1.30 V, Fire OS's OPP table) and NSEL1 stays at the boot loader's 1.15 V | I²C `1-0057` |
 | MediaTek MT7668 | Wi-Fi and Bluetooth on MSDC2, power GPIO35, as the Link | |
@@ -41,6 +41,10 @@ Amazon's tree also names a TI TLV320AIC32x4 at `2-0018` (reset GPIO10): producti
 there, under Amazon's own kernel either (its driver never checks a write, so its card registers anyway). No
 Ethernet (Amazon's tree disables the MAC), no headphone or input jacks, no knob. The board is 48 kHz only (the
 machine driver's constraint): the server resamples.
+
+Without Ethernet the Sub is on the network by Wi-Fi alone: until a network is chosen (the setup access point, Improv,
+the page) it joins none, not even an open one. A Sub that stays in the initramfs (`link.stay`, no root) has no Wi-Fi
+there (the driver and its tools are the root's): it is reached on the internal micro-USB's gadget alone.
 
 ## eMMC partitions (GPT on `mmcblk0`, A/B)
 

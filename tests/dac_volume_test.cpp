@@ -4,6 +4,8 @@
 #include "dac_volume.h"
 
 #include <cstdio>
+#include <functional>
+#include <string>
 
 static int fails = 0;
 static void check(bool ok, const char* what) {
@@ -122,6 +124,35 @@ int main() {
         check(level(1, false, -12).att == 184, "woofer: 1 % at -12 dB is -92 dB");
         check(level(0.0001, false, 0).att == dac::woofer::FLOOR_HALFDB, "woofer: the taper's bottom is -100 dB");
         check(level(0, false, 0).silent && level(80, true, 0).silent, "woofer: 0 % and muted are silence");
+    }
+    // The order SubHw tells the output in (dac::woofer::Teller): silence before going down to it, after coming up
+    // from it, and nothing told until the output's hooks are set (the first call with them tells the silence too)
+    {
+        using dac::woofer::level;
+        std::string log;
+        const std::function<void(bool)> silence = [&](bool s) { log += s ? "S" : "s"; };
+        const std::function<void(int)> att = [&](int a) { log += "a" + std::to_string(a); };
+        const std::function<void(int)> trim = [&](int t) { log += "t" + std::to_string(t); };
+        const std::function<void(bool)> no_silence;
+        const std::function<void(int)> no_int;
+        dac::woofer::Teller t;
+        t.tell(level(100, false, 0), no_silence, no_int, no_int);
+        check(log.empty(), "teller: nothing told before the hooks are set");
+        t.tell(level(50, false, 0), silence, att, trim);
+        check(log == "a24t0s", "teller: the first call tells the level, then the silence off");
+        log.clear();
+        t.tell(level(100, false, 0), silence, att, trim);
+        check(log == "a0t0", "teller: a change of level alone");
+        log.clear();
+        t.tell(level(100, true, 0), silence, att, trim);
+        check(log == "S", "teller: muted is silence, the level left as it was");
+        log.clear();
+        t.tell(level(25, false, 0), silence, att, trim);
+        check(log == "a48t0s", "teller: unmuted, the new level before the silence comes off");
+        log.clear();
+        dac::woofer::Teller m;
+        m.tell(level(0, false, 0), silence, att, trim);
+        check(log == "S", "teller: a first call at 0 % tells the silence");
     }
 
     std::printf(fails ? "%d failed\n" : "all passed\n", fails);

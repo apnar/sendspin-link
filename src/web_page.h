@@ -653,7 +653,8 @@ function syncShown() {
   show($("#gain-row"), li && ($("#input").value === "auto" || $("#input").value === "rca"));
   if (caps.hw) show($("#input-sec"), li);
   $$(".static-only").forEach(e => show(e, $("#mode").value === "static"));
-  const wifi = $("#connection").value !== "ethernet";
+  // (no Ethernet: Wi-Fi whatever an old setting or a Link's restored backup says)
+  const wifi = caps.ethernet === false || $("#connection").value !== "ethernet";
   $$(".wifi-row").forEach(e => show(e, wifi));
   if (wifi) show($("#wifi-pw-row"), $("#wifi_open").value !== "on");
   const fixed = $("#startup_volume_mode").value === "fixed";
@@ -718,6 +719,8 @@ async function loadSettings() {
   // without any, out of sight, whatever else would show them (nocap, beside hidden)
   $$(".nocap").forEach(e => e.classList.toggle("nocap", false));
   for (const k of caps.absent || []) { const el = $("#" + k); const r = el && el.closest(".row"); if (r) r.classList.add("nocap"); }
+  // (no Ethernet port, an Echo Sub: Wi-Fi only, no choice of connection)
+  if (caps.ethernet === false) $("#connection").closest(".row").classList.add("nocap");
   $$("section.hw, details").forEach(box => {
     const rows = [...box.querySelectorAll(".row")];
     if (rows.length && rows.every(r => r.classList.contains("nocap"))) box.classList.add("nocap");
