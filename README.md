@@ -5,7 +5,8 @@
 
 The Echo Link (2018, codename `sapphire`) is a well-built little streaming preamp: a Cirrus Logic DAC with RCA
 line outputs and a headphone amplifier, optical and coax outputs, RCA/optical/coax inputs, Ethernet, a nice
-volume knob. Amazon discontinued it, and without Alexa it does nothing. This project makes it:
+volume knob. Amazon discontinued it, and without Alexa it does nothing. [Sendspin](https://github.com/Sendspin)
+is the open protocol Music Assistant uses to play in sync on many speakers at once. This project makes the Link:
 
 - a **Sendspin player**: Music Assistant streams to it in sync with your other speakers; it plays **at the
   stream's own sample rate, straight to the DAC, bit for bit** (a CD-quality library arrives as 44.1 kHz/24-bit
@@ -42,6 +43,17 @@ written down in [`docs/`](docs/).
 > inside) and the Link's **bootloader unlocked** with R0rt1z2's kamakiri for the Echo Link, which bboe's firebreak
 > runs and this project does not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the
 > Sendspin and Music Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
+
+**Which devices.** The Echo Link (2018, `sapphire`) only. The Echo Link Amp is different hardware, and the unlock
+is not for it. The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
+for a retail Sub, so it cannot be installed on one ([docs/hardware.md](docs/hardware.md#which-devices)).
+
+**Getting started.** You need an Echo Link with its case open ([docs/disassembly.md](docs/disassembly.md): a Torx
+driver and a few minutes), a micro-USB data cable to a Linux computer, Ethernet for the first boot (or a phone),
+and Music Assistant 2.10.9 or later; Home Assistant is optional. [bboe's firebreak](https://github.com/bboe/firebreak)
+unlocks the Link and backs it up in one command, then fastboot and TWRP install this project's release: about half an
+hour in all, following [docs/install.md](docs/install.md). After that the case can be closed: updates come from the
+settings page.
 
 ## Why yet another replacement Echo firmware?
 
@@ -91,11 +103,11 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 | Volume knob, action button, LED ring | **work**: volume (this player's or the group's), play/pause (or mute), two presses for the next track and three for the previous, a 10 s hold to reset the network, lights for start-up, volume, muted, no network, the reset and the phone setup ([The lights](#the-lights)) |
 | Headphone detection | **works**: the headphone output is muted while nothing is plugged in |
 | Home Assistant | **works**: discovered and adopted as an ESPHome device (encrypted), settings and status as entities, Music Assistant pairs through it by itself, the Link's clock and timezone from it |
-| Settings page (`http://<link>/`) | **works**, in six tabs (Home, Sound, Inputs, Device, Network, System; a menu on the left on a wide screen), with rarely needed fields folded under *Advanced*, unsaved changes marked, and tone and sub changes applied as you move them: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed), inputs (gain, local monitor), Bluetooth audio (on or off, pairing, forgetting a phone), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the highest sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
+| Settings page (`http://<link>/`) | **works**, in six tabs (Home, Sound, Inputs, Device, Network, System; a menu on the left on a wide screen), with rarely needed fields folded under *Advanced*, unsaved changes marked, and tone and sub changes applied as you move them: volume, mute and playback controls, pairing with Music Assistant by a code (no Home Assistant needed; not yet tried against Music Assistant itself), inputs (gain, local monitor), Bluetooth audio (on or off, pairing, forgetting a phone), RCA fixed/variable, optical/coax fixed/variable, sub out, tone, a test tone, volume limits, the maximum sample rate, knob/button/LEDs (visualizer, status light, button colour), network with automatic revert (IPv6 on or off), Wi-Fi scan, test and country, the phone setup (Bluetooth and the setup Wi-Fi network) on or off, remote syslog, optional password; CPU, temperature and throttling readings; the line-in's level; audio glitch counts; why the player last restarted; a diagnostics download |
 | Updates and backup | **work** (tested on the Link, 2026-12-18): the whole system (the kernel image, the Alpine root and the player) through the Link's two slots: a release's system bundle, or an uploaded bundle or player, goes into the slot that does not run (the unit's own configuration, SSH keys included, stays on userdata, shared by both slots); the Link reboots into it on trial and keeps it once it has run a minute with its parts up (the page, Home Assistant's API, the sound card, and the network when it had one). It goes back to the old slot by itself when the player keeps crashing, when its parts never come up (checked: back in one reboot), or when it never gets that far, since the bootloader boots a slot on trial three times at most (checked: a root that never started, reset by the watchdog, back after three tries). *Go back* boots the other slot at any time; without a page password, an install, a rollback, a factory reset or a first page password waits for a press of the action button; the settings as a file and back, the passwords only when asked |
 | Latency | **measured**: 1.745 ms analog round trip, applied to output and input timestamps |
 | Wi-Fi | **works**: MediaTek's MT7668 driver ported to mainline, Alpine's wpa_supplicant (WPA2, WPA3, open; 2.4 and 5 GHz); automatic Ethernet/Wi-Fi switching; scan and test from the settings page |
-| Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Highest rate* can keep everything at 48 kHz |
+| Hi-res (88.2/96 kHz) | **works**: the DACs switch to double-speed mode for a 88.2 or 96 kHz track (kernel patch 2002; checked on the Link: the registers, the line-in unaffected, S/PDIF at 96 kHz through a coax loopback, a 96 kHz tone and chord heard clean on the headphones). Higher rates are resampled to 48 kHz by Music Assistant; *Maximum sample rate* can keep everything at 48 kHz |
 | Setup from a phone | **works** (tested through Home Assistant and a Bluetooth proxy): a Link without a network offers Improv Wi-Fi over Bluetooth LE, open to any phone until it has been set up, then only after a press of its action button; the new network is tried and kept only once the Link has an address on it ([docs/setup-from-a-phone.md](docs/setup-from-a-phone.md)). Also set up with the Home Assistant phone app and a real press of the button (2026-12-13), the app showing the Link by name. The improv-wifi.com web client (Chrome or Edge with Web Bluetooth) is not yet tried. Beside Bluetooth, an open **setup Wi-Fi network** ("Echo Link Setup *xxxx*", a captive portal at 10.94.173.1) whose page joins your network the same way, the button first on a Link that was set up: **works** on the Link (started, scanned, joined a 5 GHz network beside it); from an iPhone (2026-12-16): the captive portal opened by itself on the Link's page, and the Link's other addresses (LAN, USB) answered only with the setup's refusal |
 | Bluetooth audio | **works with an iPhone** (2026-12-16: paired from the page, played, the volume followed both ways; the hand-overs between the phone and Music Assistant made quick the same day; a video's lip sync good; the button's keys and an Android phone not yet tried): an A2DP sink on the kernel's own Bluetooth stack, no BlueZ: SBC at 44.1 or 48 kHz (our own decoder, within a few LSB of BlueZ's in every mode), AVRCP absolute volume both ways and the action button's play, pause, next and previous, delay reporting so a phone's video waits for the sound, a drift-corrected buffer, pairing ("just works") only in a 2-minute window opened from the page or Home Assistant, only paired phones let in. Off by default. Checked on the Link: classic Bluetooth on beside the phone setup's LE (each keeps the radio while the other lets go), the device class and name, the pairing window (discoverable, bondable, its light), the unit's own Bluetooth address from Amazon's factory data (the chip's is a placeholder) kept across power-ups and reboots (kernel patch 7003). The protocols are unit-tested and fuzzed ([docs/daemon.md](docs/daemon.md#bluetooth-audio-bt_audiocpp)) |
 
@@ -103,8 +115,8 @@ Echo Show to talk to, use one of the projects above; if you have an Echo Link, t
 
 The Link only boots Amazon-signed bootloaders and images. The unlock is **R0rt1z2's kamakiri for the Echo Link**,
 with its procedure in [his Echo Link thread on XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/). Built
-on the MediaTek boot ROM exploit (xyzz and chaosmaster), it leaves the Link with an unlocked bootloader, fastboot and
-TWRP. [bboe's firebreak](https://github.com/bboe/firebreak), the installer R0rt1z2 has approved for it, downloads and runs it
+on the MediaTek boot ROM exploit (xyzz and chaosmaster), it leaves the Link with an unlocked bootloader (lk), its
+flashing mode (fastboot) and a recovery system (TWRP). [bboe's firebreak](https://github.com/bboe/firebreak), the installer R0rt1z2 has approved for it, downloads and runs it
 in one command, `uvx firebreak@latest backup`, which also backs the Link up first ([docs/install.md](docs/install.md)).
 *This project does not ship, wrap or repeat the unlock*: ask in the thread if it goes wrong, and about firebreak in
 its own repository.
@@ -193,8 +205,8 @@ Day to day, once installed:
   outputs fixed or volume-controlled, the sub out (crossover, level, polarity, delay, RCA high-pass), tone and
   balance, a test tone, maximum and start-up volume, knob, button and lights, the network (Ethernet or Wi-Fi, with a
   scan and a test join, IPv6; changes revert unless confirmed), the phone setup on or off, remote syslog, a
-  password; updates of the player, a settings backup, a factory reset. The same settings are entities in Home
-  Assistant.
+  password; updates of the player, a settings backup, a factory reset. Most of them are also entities in Home
+  Assistant ([the list](docs/home-assistant.md#entities)).
   See [docs/settings.md](docs/settings.md). Where the line input plays when it hears a signal is Music
   Assistant's setting (the Link player's *Source autostart target*).
 - **SSH**: `ssh root@echo-link-xxxxxx.local` with a key added on the settings page (*System*: *SSH keys*) or put
@@ -214,12 +226,12 @@ something.
 | The ring fills round clockwise, the button teal; a bright flash, then everything fades | "ready": the player has started; the volume follows |
 | Two quick pulses of the ring and the button | Music Assistant connected (and its clock is synced); once each time it connects. If it connects during "ready", the pulses come straight after it, before the volume |
 | **In use** | |
-| The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Light brightness* dims the white lights |
+| The ring lit from 7 o'clock clockwise, for 2 s | the volume, 10 % a light (the last one dimmer for part of it); a faint light at 7 o'clock alone is volume 0. Shown when the knob turns and when Music Assistant changes the volume; *Show the volume* (settings page) turns it off, *Brightness* (*Light brightness* in Home Assistant) dims the white lights |
 | Everything dark | the normal state, playing or not |
 | A soft bar on the ring moving with the music, or the ring pulsing on the beat | the *Ring visualizer* (settings page, off by default), while the Link plays |
 | The whole ring breathes together, slowly (every 3 s) | muted (the button, Home Assistant or Music Assistant); a press of the button or a turn of the knob unmutes |
 | Alternate lights of the ring on, swapping every second (a tick-tock) | no network: for 5 s the Link has had no address on a live link (the cable out with no Wi-Fi to move to, Wi-Fi lost). It stops when the network comes back |
-| The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Light brightness* dims it |
+| The button dim green, the ring dark | the same, with *Status light* on (settings page or Home Assistant, off by default): all is well, Music Assistant connected and its clock synced. It goes dark when the connection is lost; the other lights show over it, and *Brightness* dims it |
 | The button dimly in a colour, the ring dark | *Button colour* on (off by default): the dominant colour of what plays, from its cover art (Music Assistant's colour role), while it plays; then the status light again |
 | **The action button held** | |
 | From 3 s: the button blinks amber, the ring fills round | keep holding for the network reset at 10 s; let go before then and nothing happens |
@@ -231,8 +243,8 @@ something.
 | The button pulses blue once a second, a light runs round the ring | a phone is connected and the Link waits for a press of its action button: press only if **your** app asks for it |
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
-| **The settings page waits for the button** (only while the page has no password) | |
-| The whole ring and the button (purple) blink together, twice a second | the page asked for something that hands the Link over (an update, a factory reset, forgetting Home Assistant's key, joining a Wi-Fi network from the setup access point: up to 30 s), or a Sendspin server asks to pair by code (up to a minute), and a press confirms it: press only if **you** asked for it. Two green flashes take the press |
+| **The Link waits for the button** | |
+| The whole ring and the button (purple) blink together, twice a second | something asks to take the Link over, and a press confirms it: press only if **you** asked for it. Without a page password: an update, going back, a factory reset, forgetting Home Assistant's key, a first password, an SSH key, the update source (up to 30 s). Always: joining a network from the setup access point (up to 30 s), and a Sendspin server pairing by code (up to a minute). Two green flashes take the press |
 
 Not from this project:
 
@@ -242,8 +254,8 @@ Not from this project:
   stock Fire OS, put back through TWRP.
 
 The ring faces the room and the button is on the back, so the ring carries everything that matters; the button
-repeats what it can. Several states at once: the ring shows the page's wait first, then a phone waiting, then no
-network, then muted. With the status light off, nothing shows that Music Assistant isn't connected: the settings
+repeats what it can. Several states at once: the ring shows the wait for the button first, then a phone waiting,
+then Bluetooth pairing, then no network, then muted. With the status light off, nothing shows that Music Assistant isn't connected: the settings
 page and Home Assistant show that. The patterns are drawn in `src/led_frames.cpp` (and tested
 against this table); the LED layout is in [docs/hardware.md](docs/hardware.md#leds).
 
@@ -253,7 +265,7 @@ Installing from scratch: [docs/install.md](docs/install.md). In short: unlock th
 [firebreak](https://github.com/bboe/firebreak) (`uvx firebreak@latest backup`); take the boot image and the Linux root from a
 [release](https://github.com/apnar/sendspin-link/releases) (or build them); write the image to `boot_a` and
 `boot_b` from fastboot; put the root on userdata from TWRP; reboot; add the Link in Home Assistant (Music Assistant
-pairs through it), or pair by hand with `tools/ma-pair.py`. After that, updates come from the settings page.
+pairs through it), or pair by hand ([docs/daemon.md](docs/daemon.md#pairing-with-music-assistant)). After that, updates come from the settings page.
 Releases are built by CI from the tagged source and signed offline with the project's release key
 (`keys/`), which a Link checks before it installs one ([docs/releasing.md](docs/releasing.md)); where
 each binary's source is: [THIRD-PARTY.md](THIRD-PARTY.md).
@@ -272,13 +284,14 @@ ZIG=/path/to/zig cmake --build build-link          # -> build-link/sendspin-link
 # the Alpine root (downloads Alpine's minirootfs and packages, checks their hashes and signatures)
 sudo linux/build-rootfs.sh
 
-# the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, make, flex, bison, bc, libssl-dev;
+# the kernel and its boot image, on an x86_64 host (aarch64-linux-gnu-gcc, a host gcc, make, flex, bison, bc, patch, libssl-dev;
 # downloads and checks Linux, busybox, e2fsprogs and kexec-tools)
 cd kernel && ./fetch.sh && ./build.sh && ./mkfull.sh && cd ..
                                                     # -> kernel/out/boot-mainline-full.img
 # (DEBUG=0 ./mkfull.sh leaves out the bring-up aid: the root shell on the USB serial port)
 
-# a system bundle for the settings page's update (what a release publishes: DEBUG=0 above)
+# a system bundle for the settings page's update (what a release publishes: DEBUG=0 above; it runs the root's ARM
+# player for its version, so on an x86 host it needs qemu-arm, or VERSION=...)
 tools/make-bundle.sh sendspin-link-system.tar
 ```
 
@@ -324,12 +337,13 @@ src/                    sendspin-link: app (the parts and the main loop), settin
                         led_frames + link_controls (the Link's hardware), web_ui + web_page.h (the settings
                         page), esphome_api, mdns_responder, improv + gatt_server + ble_peripheral (the setup
                         from a phone), bt_radio (the Bluetooth controller, shared), bt_audio + bt_sdp + avdtp +
-                        avrcp + sbc_decoder + drift_resampler.h (Bluetooth audio), util/ (shared helpers),
+                        avrcp + sbc_decoder + drift_resampler.h (Bluetooth audio), board + sub_hw (which Echo
+                        it runs on; the Sub's hardware), ssh_keys, options, util/ (shared helpers),
                         host_audio.h (PC stand-ins):
                         docs/daemon.md#source-layout
 sendspin-cpp/           the Sendspin library (submodule, Apache-2.0)
 cmake/                  zig cross toolchain for the Link
-kernel/                 the mainline kernel: fetch.sh, build.sh, patches/, dts/, config/, initramfs/, mkfull.sh +
+kernel/                 the mainline kernel: fetch.sh, build.sh, patches/ (+ mkpatch.sh), dts/, config/, initramfs/, mkfull.sh +
                         mkboot.py (the boot_a/boot_b image), dev/ (porting tools: kexec-into.sh, register tools)
 linux/build-rootfs.sh   builds the Alpine root (linux/packages.lock: the packages it should install)
 linux/overlay/          inittab, link-boot, link-down, link-net (network, trial and revert, the setup access
@@ -370,7 +384,7 @@ own system partition (or extracted by `tools/wifi-firmware.py` from Amazon's upd
 
 - [Sendspin](https://github.com/Sendspin) and [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp), and
   [Music Assistant](https://github.com/music-assistant), for the protocol, the library and the server.
-- R0rt1z2, for the Echo Link's unlock (kamakiri for the Echo Link, kaeru, and the TEE payload with Ben Grisdale),
+- [R0rt1z2](https://github.com/R0rt1z2), for the Echo Link's unlock (kamakiri for the Echo Link, kaeru, and the TEE payload with Ben Grisdale),
   and xyzz and chaosmaster, for the MediaTek boot ROM exploit it is built on (amonet, kamakiri).
 - [bboe's firebreak](https://github.com/bboe/firebreak), which runs that unlock, backs a Link up and puts Fire OS
   back.

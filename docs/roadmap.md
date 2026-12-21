@@ -19,7 +19,7 @@ with their way back (tried on the Link: an install and its keep, a rollback, `fa
 
 | Item | Why | Size | Status |
 |---|---|---|---|
-| Link R0rt1z2's Echo Link thread | The docs name it but cannot link it before it is published. | small | open |
+| Link R0rt1z2's Echo Link thread | The docs name it but cannot link it before it is published. | small | done 2026-12-19: linked (`f41e9c0`); install through firebreak since 2026-12-20 |
 | A numbered release | Was held back until the boot was settled. | small | done 2026-12-18: v0.1.0, signed, GitHub's latest |
 | Image updates to both slots from the page | `install.md` had them by hand; part of N2. | medium | done 2026-12-18: system bundles through the two slots (link-update, link-slot, the release workflow's `sendspin-link-system.tar`) |
 | The release workflow's bundle | Built and published by the next tag; the kernel and root steps have run in the weekly system build and here, not yet in the release job. | small | done 2026-12-18: v0.1.0's release job built and published it |
@@ -519,7 +519,7 @@ TV case (N5), and sources without Music Assistant, which the owner has ruled out
   Bluetooth's policy and persistence layer (P2), the initramfs (P8).
 - **Nothing notices an output that has stopped working** (P6), a kernel that has oopsed (P7), or a confirmed slot
   whose root is damaged (P8). Each leaves a Link that looks alive.
-- **One maintainer.** The upstream reports are still drafts, the unlock cannot be linked yet, and there is no
+- **One maintainer.** The upstream reports are still drafts, the unlock cannot be linked yet (done 2026-12-19/20: linked, install through firebreak), and there is no
   security contact, changelog or troubleshooting page for the people the release now invites.
 
 ### Findings
@@ -598,19 +598,19 @@ SSH keys, every internal link and anchor.
 
 | # | Sev | Doc | Code | What is wrong | Status |
 |---|---|---|---|---|---|
-| D1 | low | `install.md:98-99`, `daemon.md:176-191`, `README.md:253-254` | `src/app.cpp:239-241`, `:528-535`; `src/web_page.h:334-337` | Without Home Assistant, pairing is described only as SSH, an API token and `tools/ma-pair.py`. Pairing by code is only in `settings.md:124-131`. Lead with the code | open |
-| D2 | low | `settings.md:445`, `README.md:232` | `src/app_setup.cpp:158` | `/api/setup/join` is said to wait for a press on a set-up Link "without a password"; the code asks with or without one (as `setup-from-a-phone.md` says) | open |
-| D3 | low | `home-assistant.md:83-97` | `src/ha_bridge.cpp:69`; snapshot key 49 | The **Bluetooth** text sensor is missing from the status table (49 entities, 48 listed) | open |
-| D4 | low | `README.md:194-195`, `settings.md:16`, `home-assistant.md:99-105` | `src/settings_schema.cpp` (no `.ha`) | "The same settings are entities" overstates it: also page-only are `name`, `startup_volume`, `hires`, `line_in_bits`, `syslog`, `time_source`, `improv`, `setup_ap`, `update_*` | open |
-| D5 | low | `settings.md:429` | `src/updater.cpp:128` | "A download (up to 3 minutes)": 6 minutes | open |
-| D6 | low | `daemon.md:357` | `release.yml:1-17` | Says the workflow builds the player for a tag, "the release the update check finds": it builds the whole system into a draft, seen only once signed | open |
-| D7 | nit | `settings.md:326` | `link-net:73-76` | The example's "default echo-link": the default is `echo-link-<MAC>` | open |
-| D8 | nit | `settings.md:439-462` | `src/settings.cpp:307`; `src/app_web.cpp:80`, `:350-365`, `:486` | API table: `wifi_country`, `update_skipped`, `caps.kernel`/`factory_reset`/`ssh`, `pairing_token` unlisted; the press paragraph omits the guarded update settings | open |
-| D9 | nit | `README.md:233`, `:243-244`; `daemon.md:233-234` | `src/led_frames.cpp:90-104` | The ring's priority list omits Bluetooth pairing; the purple row omits the first password, SSH keys and the update source | open |
+| D1 | low | `install.md:98-99`, `daemon.md:176-191`, `README.md:253-254` | `src/app.cpp:239-241`, `:528-535`; `src/web_page.h:334-337` | Without Home Assistant, pairing is described only as SSH, an API token and `tools/ma-pair.py`. Pairing by code is only in `settings.md:124-131`. Lead with the code | part 2026-12-21: pairing by code documented first; the hand test still open |
+| D2 | low | `settings.md:445`, `README.md:232` | `src/app_setup.cpp:158` | `/api/setup/join` is said to wait for a press on a set-up Link "without a password"; the code asks with or without one (as `setup-from-a-phone.md` says) | done 2026-12-21 |
+| D3 | low | `home-assistant.md:83-97` | `src/ha_bridge.cpp:69`; snapshot key 49 | The **Bluetooth** text sensor is missing from the status table (49 entities, 48 listed) | done 2026-12-21 |
+| D4 | low | `README.md:194-195`, `settings.md:16`, `home-assistant.md:99-105` | `src/settings_schema.cpp` (no `.ha`) | "The same settings are entities" overstates it: also page-only are `name`, `startup_volume`, `hires`, `line_in_bits`, `syslog`, `time_source`, `improv`, `setup_ap`, `update_*` | done 2026-12-21 (README, settings.md) |
+| D5 | low | `settings.md:429` | `src/updater.cpp:128` | "A download (up to 3 minutes)": 6 minutes | done 2026-12-21 |
+| D6 | low | `daemon.md:357` | `release.yml:1-17` | Says the workflow builds the player for a tag, "the release the update check finds": it builds the whole system into a draft, seen only once signed | done 2026-12-21 |
+| D7 | nit | `settings.md:326` | `link-net:73-76` | The example's "default echo-link": the default is `echo-link-<MAC>` | done 2026-12-21 |
+| D8 | nit | `settings.md:439-462` | `src/settings.cpp:307`; `src/app_web.cpp:80`, `:350-365`, `:486` | API table: `wifi_country`, `update_skipped`, `caps.kernel`/`factory_reset`/`ssh`, `pairing_token` unlisted; the press paragraph omits the guarded update settings | part 2026-12-21: `wifi_country` listed |
+| D9 | nit | `README.md:233`, `:243-244`; `daemon.md:233-234` | `src/led_frames.cpp:90-104` | The ring's priority list omits Bluetooth pairing; the purple row omits the first password, SSH keys and the update source | done 2026-12-21 |
 | D10 | nit | `settings.md:398` | `src/web_ui.cpp:215`, `:270-273` | "Anything else gets 421": no `Host` header is accepted, and the setup network answers 302 | open |
-| D11 | nit | `daemon.md:19-41`, `:373-389`; `README.md:318-326` | `CMakeLists.txt:46` | `ssh_keys.cpp`, `latency_probe.cpp` and `ssh_keys_test` missing from the layout and test lists | open |
-| D12 | nit | `THIRD-PARTY.md:9` | `CMakeLists.txt:14-26` | noise-c is fetched from `esphome-libs/noise-c`, not the linked `rweather/noise-c`, and the pins are in this repository's `CMakeLists.txt` | open |
-| D13 | nit | `linux.md` (Bluetooth), `kernel.md` (Building) | `kernel/mkfull.sh` | It is `mkfull.sh`, not `build.sh`, that puts the modules in the image; the initramfs also holds the three Bluetooth modules and `link-slot` | open |
+| D11 | nit | `daemon.md:19-41`, `:373-389`; `README.md:318-326` | `CMakeLists.txt:46` | `ssh_keys.cpp`, `latency_probe.cpp` and `ssh_keys_test` missing from the layout and test lists | part 2026-12-21: the README layout |
+| D12 | nit | `THIRD-PARTY.md:9` | `CMakeLists.txt:14-26` | noise-c is fetched from `esphome-libs/noise-c`, not the linked `rweather/noise-c`, and the pins are in this repository's `CMakeLists.txt` | done 2026-12-21 |
+| D13 | nit | `linux.md` (Bluetooth), `kernel.md` (Building) | `kernel/mkfull.sh` | It is `mkfull.sh`, not `build.sh`, that puts the modules in the image; the initramfs also holds the three Bluetooth modules and `link-slot` | done 2026-12-21 |
 
 ### Feature completeness
 
@@ -686,7 +686,7 @@ update path and its way back, backup and restore, the settings page.
    N5 for the TV. These four small items move the Link further toward "set it up and forget it" than any audio
    feature left on the list.
 6. **The project around the code**: E9, the upstream reports filed (the roadmap's F20 of 2026-12-13; still drafts), the unlock linked when it
-   is public, P27 to P30.
+   is public (done 2026-12-19), P27 to P30.
 
 Batch with any of these: P9, P11, P13 to P21, P25, P26, P31 to P37, the docs table.
 

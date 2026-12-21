@@ -4,6 +4,16 @@ Found on a running Echo Link (2018, codename `sapphire`), first under its firmwa
 7.1.2, August 2024), its audio HAL and Amazon's GPL kernel source, then confirmed under the mainline kernel
 ([kernel.md](kernel.md)). The interfaces below are the mainline kernel's.
 
+## Which devices
+
+- **Echo Link** (2018, `sapphire`): what this project is for, and the one device it installs on.
+- **Echo Link Amp**: different hardware (an amplifier, its own board), and the Echo Link's unlock is not for it:
+  not supported.
+- **Echo Sub** (`pablo`): a port in progress ([below](#the-echo-sub-pablo-a-work-in-progress)). There is no public
+  unlock for a retail Sub, so it cannot be installed on one.
+
+How to open the Link and where its micro-USB is: [disassembly.md](disassembly.md).
+
 ## SoC and boards
 
 | Part | What | Where it shows |
@@ -15,7 +25,7 @@ Found on a running Echo Link (2018, codename `sapphire`), first under its firmwa
 | Awinic **AW9120** | LED driver: the action button's RGB and the ten white LEDs around the knob | I²C `2-002d` |
 | Richtek RT5738 | the CPU supply (vproc) | I²C `1-0057` |
 | `star-eth` (KSZ8081 PHY, RMII) | Ethernet | `eth0` |
-| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO on MSDC2, `037a:7608` Wi-Fi, `037a:7668` Bluetooth) | Wi-Fi on MediaTek's driver ([linux.md](linux.md#wi-fi)), also as the setup access point (`ap0`); Bluetooth LE on mainline's `btmtksdio`, for the setup from a phone |
+| MediaTek MT7668 | Wi-Fi/Bluetooth (SDIO on MSDC2, `037a:7608` Wi-Fi, `037a:7668` Bluetooth) | Wi-Fi on MediaTek's driver ([linux.md](linux.md#wi-fi)), also as the setup access point (`ap0`); Bluetooth (LE and classic) on mainline's `btmtksdio`, for the setup from a phone and Bluetooth audio |
 
 There is no MediaTek PMIC: Fire OS leaves the PMIC wrapper disabled too.
 
@@ -25,8 +35,9 @@ The same SoC, boot chain and partition table as the Link, and its own kernel tre
 appended after the Link's: lk takes the one whose compatible names its board; a Link boots that image on its own
 tree; the daemon's side is `src/sub_hw.cpp`). From the DTB a retail Sub boots with, Amazon's GPL release (`pablo.c`,
 `pablo.dtsi`, `mt8167-codec.c`, `mt8167-afe-pcm.c`) and Fire OS 8888's audio (`mixer_paths.xml`,
-`libalexaaudiohal.so`). Support for the Sub is a work in progress: the LED, the button, the CPU supply, Wi-Fi, the
-USB gadget and the woofer work, and it plays in a Music Assistant group with a Link, in sync.
+`libalexaaudiohal.so`). Support for the Sub is a work in progress: on a Sub unlocked for development, the LED, the
+button, the CPU supply, Wi-Fi, the USB gadget and the woofer work, and it plays in a Music Assistant group with a
+Link, in sync. There is no public unlock for a retail Sub, so it cannot be installed on one.
 
 | Part | What | Where |
 |---|---|---|
@@ -150,10 +161,11 @@ mean the rest are off; `solid 0` is all off; `pulsing` is the boot pulse; `off` 
 
 ## The action button at power-up
 
-- On an unlocked Link, the button held at power-up sends the bootloader to fastboot, for recovery (when to press it
-  and for how long: [the unlock's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/); firebreak's `fastboot` command
-  gets there from TWRP or Fire OS without it). Pressed too early, the Link stays dark and shows only on USB: unplug the
-  power and try again.
+- On an unlocked Link, the button sends the bootloader to fastboot, for recovery: pull the power, plug it in again,
+  press the action button about 1 s later and hold it about 5 s (firebreak's `fastboot` command gets there from
+  TWRP or Fire OS without it; [the unlock's thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/)
+  has the details). Held from the very start, the Link lands in its boot ROM instead: it stays dark and shows only
+  on USB; unplug the power and try again.
 - The internal micro-USB carries no power: the Link runs from its barrel power alone, so pulling that resets it,
   with the USB cable left in (as the button holds at power-up above need).
 

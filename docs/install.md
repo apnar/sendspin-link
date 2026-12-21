@@ -5,11 +5,16 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 ## What you need
 
-- An Echo Link with its case open to reach the internal micro-USB, and Ethernet for the first boot (or a phone for
-  the setup from a phone, once Linux runs: below).
-- A Linux computer connected to that micro-USB, with `adb`, `fastboot` and [uv](https://docs.astral.sh/uv/), for
-  [firebreak](https://github.com/bboe/firebreak) ([its install section](https://github.com/bboe/firebreak#install)
-  has them for each system).
+- An **Echo Link** (2018, `sapphire`): not the Echo Link Amp, and not the Echo Sub
+  ([hardware.md](hardware.md#which-devices)).
+- **Its case open**, to reach the micro-USB inside: [disassembly.md](disassembly.md) shows how, a Torx driver
+  and a few minutes. It can be closed again once Linux runs: updates go over the network.
+- **Its own power adapter**, plugged in throughout: the micro-USB carries no power, only data.
+- **A micro-USB cable that carries data** (not a charge-only one) to a **Linux computer** with `adb`, `fastboot`
+  and [uv](https://docs.astral.sh/uv/), for [firebreak](https://github.com/bboe/firebreak) 1.14.0 or later
+  ([its install section](https://github.com/bboe/firebreak#install) has them for each system; this project's
+  steps were run from Linux).
+- **Ethernet** for the first boot, or a phone for the setup without a network once Linux runs (below).
 - The Link's **bootloader unlock**: R0rt1z2's kamakiri for the Echo Link, which bboe's firebreak downloads and runs
   (the one installer R0rt1z2 has approved for it). Neither is part of this project. [R0rt1z2's Echo Link thread on
   XDA Developers](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/) has the unlock itself, the steps by hand, the revisions it
@@ -19,6 +24,8 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
   checked against the release's `SHA256SUMS`. Or your own build: [Building it yourself](#building-it-yourself).
 - [Music Assistant](https://www.music-assistant.io/) 2.10.9 or later with its Sendspin player provider, and its
   *Sendspin Source* plugin for the line input.
+- Optionally [Home Assistant](https://www.home-assistant.io/) 2026.11 or later: with it, the Link is a device
+  with its settings as entities, and Music Assistant pairs with it by itself.
 
 ## 1. Unlock and back up
 
@@ -31,15 +38,18 @@ uvx firebreak@latest backup
 firebreak finds the Link on USB and, since it is locked, asks before it unlocks it. It says when to hold the action
 button as the power goes in (that reaches the Link's boot ROM), runs kamakiri for the Echo Link, starts TWRP and
 copies the Link's whole eMMC into a new folder (keep it: `uvx firebreak@latest restore <folder>` puts every byte
-back). About 10 minutes in all, most of it the backup. The Link ends up unlocked, with fastboot and TWRP, and with
-Fire OS still on its system partitions, which is all this project needs from it.
+back, as unlocked). About 10 minutes in all, most of it the backup. The Link ends up unlocked and in TWRP (a
+recovery system), with fastboot (the bootloader's flashing mode) a command away, and with Fire OS still on its
+system partitions, which is all this project needs from it. **Keep the backup private**: it holds the Link's
+serial number, its unique keys and, for a Link that was set up, its Amazon registration and Wi-Fi password.
 [firebreak's README](https://github.com/bboe/firebreak) has its other commands; the thread has the unlock itself.
 
 ## 2. Get the files
 
 ```sh
 U=https://github.com/apnar/sendspin-link/releases/latest/download
-#  (a release candidate, a pre-release: U=https://github.com/apnar/sendspin-link/releases/download/v0.2.0-rc1)
+#  (one particular release instead: U=https://github.com/apnar/sendspin-link/releases/download/<tag>, the tag from
+#   the releases page)
 for f in sendspin-link-boot.img sendspin-link-rootfs.tar.gz SHA256SUMS; do curl -fLO "$U/$f"; done
 sha256sum -c --ignore-missing SHA256SUMS          # both files: OK
 ```
@@ -48,14 +58,18 @@ Optionally check the release's signature first: [Checking a release's signature]
 
 ## 3. Write the boot image
 
-In fastboot (`uvx firebreak@latest fastboot` from TWRP or Fire OS, `adb reboot bootloader` from TWRP, or the action
-button held about 1 s after power goes in):
+Put the Link into fastboot. Step 1 left it in TWRP, so:
 
 ```sh
+uvx firebreak@latest fastboot         # from TWRP (or Fire OS); "adb reboot bootloader" from TWRP does the same
+fastboot devices                      # the Link is listed
 fastboot getvar current-slot          # a, as a rule: the slot whose root step 4 fills
 fastboot flash boot_a sendspin-link-boot.img
 fastboot flash boot_b sendspin-link-boot.img
 ```
+
+By hand instead: pull the power, plug it in again, press the action button about 1 s later and hold it about 5 s.
+Held from the very start, the Link lands in its boot ROM instead (dark, on USB only): pull the power and try again.
 
 The image goes into both slots. At its first good boot the initramfs turns the other slot off while that slot has
 no root of its own, so lk never falls back into it; the first update fills it. Fire OS's system partitions stay as
@@ -71,16 +85,18 @@ The root goes on userdata, into the folder of the slot that boots: `/data/sendsp
 fastboot reboot recovery && adb wait-for-recovery
 S=a                                                   # fastboot's current-slot
 D=/data/sendspin-link
-adb shell "grep -q ' /data ' /proc/mounts" && echo "userdata mounted"     # if not: mount Data in TWRP's Mount menu
+adb shell "grep -q ' /data ' /proc/mounts || mount /data; grep -q ' /data ' /proc/mounts" && echo "userdata mounted"
+                                                      # must print "userdata mounted": stop if it does not
 adb shell "mkdir -p $D/system $D/config/ssh"
 adb push sendspin-link-rootfs.tar.gz $D/system/
-adb shell "sha256sum $D/system/sendspin-link-rootfs.tar.gz"               # the sum in SHA256SUMS
+[ "$(adb shell sha256sum $D/system/sendspin-link-rootfs.tar.gz | cut -d' ' -f1)" = \
+  "$(grep rootfs.tar.gz SHA256SUMS | cut -d' ' -f1)" ] && echo "copied intact"   # must print "copied intact"
 adb shell "cd $D/system && rm -rf root-$S root-$S.new && mkdir root-$S.new && cd root-$S.new &&
            gzip -dc ../sendspin-link-rootfs.tar.gz | tar -xf - && cd .. && mv root-$S.new root-$S &&
            rm sendspin-link-rootfs.tar.gz && sync"
 adb shell "ls -l $D/system/root-$S/bin/busybox $D/system/root-$S/usr/local/bin/sendspin-link"   # both there
-# SSH from the first boot: your public key into the Link's own key file (the settings page's System: SSH keys edits
-# the same file, so this can also wait until the page is up)
+# optional, SSH from the first boot: your public key into the Link's own key file (ssh-keygen -t ed25519 makes one;
+# the settings page's System: SSH keys edits the same file, so this can also wait until the page is up)
 adb push ~/.ssh/id_ed25519.pub $D/config/ssh/authorized_keys
 adb shell "chmod 700 $D/config/ssh; chmod 600 $D/config/ssh/authorized_keys; sync"
 adb reboot
@@ -89,28 +105,40 @@ adb reboot
 Optionally also `/data/sendspin-link/config/network.conf` for a static address from the first boot
 ([settings.md](settings.md)); everything else can be set on the settings page afterwards.
 
-Without a working root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, nothing
-else running): `fastboot reboot recovery` and step 4 again. Its log, `/data/sendspin-link/system/init.log`, is
+Without a working root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, asking
+for DHCP on Ethernet, nothing else running): `fastboot reboot recovery` and step 4 again. Its log, `/data/sendspin-link/system/init.log`, is
 readable from TWRP (`adb shell cat ...`); its `eth0 up` line has the Ethernet MAC, whose last three bytes name the
 Link (below).
 
 ## 5. Linux
 
 The action button pulses blue while the kernel starts; the knob's ring shows "ready", then two pulses when Music
-Assistant connects (all the lights: the README's *The lights*). Then:
+Assistant connects (all the lights: the README's *The lights*). Then open its settings page:
 
-```sh
-ssh root@echo-link-xxxxxx.local 'tail /data/sendspin-link/log'
+```
+http://echo-link-xxxxxx.local/
 ```
 
-(`xxxxxx`: the last six hex digits of the Link's Wi-Fi MAC, which its Ethernet MAC is made from
-([boot-chain.md](boot-chain.md#the-ethernet-mac)); the same name is the device's in Home Assistant. Every Link's
-default differs, so two need no renaming. It shows in the router's list of DHCP clients and among Home Assistant's
-discovered devices, or from TWRP in `init.log`, above.)
+`xxxxxx` is the last six hex digits of the Link's Ethernet MAC ([boot-chain.md](boot-chain.md#the-ethernet-mac)),
+so every Link has its own name, also its device name in Home Assistant. Or use the address your router gave it:
+it is in the router's list of DHCP clients and among Home Assistant's discovered devices, or from TWRP in
+`init.log` (above). The banner at the top of the page says it has no password yet: set one under *System* if the
+network is not yours alone. With the key from step 4, SSH works too:
+`ssh root@echo-link-xxxxxx.local 'tail /data/sendspin-link/log'`.
 
 Then add it in Home Assistant (Settings, Devices & services: it is offered as a discovered ESPHome device); Music
 Assistant pairs with the player through Home Assistant by itself ([home-assistant.md](home-assistant.md)). Without
-Home Assistant, pair it by hand ([daemon.md](daemon.md), "Pairing").
+Home Assistant, pair it by hand ([daemon.md](daemon.md#pairing-with-music-assistant)).
+
+If it does not show up:
+
+- The lights say how far it got (the README's *The lights*): no blue pulse at all means the boot image did not
+  start (step 3 again).
+- From TWRP (`fastboot reboot recovery`), `adb shell cat /data/sendspin-link/system/init.log` and `boot-diag.txt`
+  in the same folder say what the boot did.
+- Over the USB cable, network or not: the Link appears as a USB network interface on the computer; give that
+  interface `10.217.46.1/30` (`sudo ip addr add 10.217.46.1/30 dev <it>; sudo ip link set <it> up`, the name
+  from `ip link`), then `ssh root@10.217.46.2` with the key from step 4.
 
 Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's system partition, which stays on the
 Link, the first time Wi-Fi is used. Bluetooth (the setup from a phone, Bluetooth audio) uses one of the same files
@@ -197,14 +225,15 @@ gzip -9 -n < linux/out/rootfs.tar > sendspin-link-rootfs.tar.gz
 cp kernel/out/boot-mainline-full.img sendspin-link-boot.img
 ```
 
-Needs: zig 0.13 and CMake (the daemon); `aarch64-linux-gnu-gcc`, make, flex, bison, bc, libssl-dev (the kernel;
-`fetch.sh` assumes an x86_64 host); `openssl`, `curl`, `xz`, Python 3. `tools/make-bundle.sh` makes a system bundle
-from the two, for the settings page's update.
+Needs: zig 0.13 and CMake (the daemon); `aarch64-linux-gnu-gcc`, a host `gcc`, make, flex, bison, bc, `patch`,
+libssl-dev (the kernel; `fetch.sh` assumes an x86_64 host); `openssl`, `curl`, `xz`, Python 3.
+`tools/make-bundle.sh` makes a system bundle from the two, for the settings page's update (it runs the root's ARM
+player to read its version: `qemu-arm` on an x86 host, or give it `VERSION=`).
 
 ## Undo
 
-Fire OS goes back with firebreak, from fastboot (the action button at power-up), since a Link running Linux has no
-adb for it to find:
+Fire OS goes back with firebreak, from fastboot (the action button at power-up, as in step 3), since a Link
+running Linux has no adb for it to find:
 
 - `uvx firebreak@latest restore <folder>` puts back exactly what step 1 copied: Fire OS as it was, still unlocked.
 - `uvx firebreak@latest stock` installs Amazon's Fire OS 5411 in both slots and erases the Link, `/data/sendspin-link`

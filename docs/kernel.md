@@ -32,8 +32,11 @@ starts it, is in [boot-chain.md](boot-chain.md).
 | 1001, 1002 | from [pinna](https://github.com/elsbrock/pinna): every MT8516 clock reachable, the AFE node and infracfg resets in the dtsi |
 | 2001 | the codecs: CS42526 (DACs, ADC), CS8422 (S/PDIF receiver and sample rate converter), CS8406 (S/PDIF transmitter), from Amazon's GPL source for the Link |
 | 2002 | 88.2 and 96 kHz playback: the CS42526 in double-speed mode (FUNC_MODE CODEC_FMX) with its master clock range (CLK_CTL OMCK FREQX) set from the rate, the CS8406's rates widened |
+| 2003 | the Echo Sub: the MT8167's internal codec, its line out (the woofer's amplifier input) |
 | 3001 | the MT8516 audio front end (lidar-mainline via pinna) with the Link's TDM output on the HDMI memory interface, and the Link's sound card |
+| 3002, 3003 | the Echo Sub: its machine driver, and the internal DAC back end of the audio front end |
 | 4001 | the AW9120 LED driver, with the sysfs interface of Amazon's (`echoux`, `brightness`) and the bootloader's colour calibration |
+| 4002 | the Echo Sub: the AW9110 LED driver, its one RGB LED |
 | 5001, 5002 | MediaTek's gen4 MT7668 Wi-Fi driver as [lidar-mainline](https://github.com/LeagueRaINi/lidar-mainline) ported it, built here (from pinna) |
 | 5003 | `clk-mt8167`: the infracfg reset controller (the SDIO host's probe waited for it forever) |
 | 5004 | the Wi-Fi driver's WPA3 (SAE) path, switched on and ported to 6.18 |
@@ -63,7 +66,8 @@ shell and no SSH (dropbear comes with the root): fastboot and TWRP bring it back
 
 The kernel carries an initramfs of its own ([`kernel/initramfs/init`](../kernel/initramfs/init), built in with
 `CONFIG_INITRAMFS_SOURCE`: lk boots `boot_a`/`boot_b` without handing over a ramdisk; [boot-chain.md](boot-chain.md))
-with busybox, e2fsck and the Wi-Fi module. The init checks userdata with e2fsck, mounts it, copies the module to
+with busybox, e2fsck, the Wi-Fi module, the three Bluetooth modules and `link-slot` (`kernel/mkfull.sh` puts them
+in). The init checks userdata with e2fsck, mounts it, copies the module to
 `/data/sendspin-link/system/modules/` when it differs (so it always matches the kernel that booted), and
 switches to the running slot's Alpine root, `/data/sendspin-link/system/root-a` or `root-b` ([linux.md](linux.md)).
 
@@ -82,9 +86,10 @@ The AFE's HDMI memory interface feeds a TDM output in I2S mode, two channels on 
 |---|---|---|
 | DO1 | 1–2 | CS42526 AOUT1: the RCA outputs |
 | DO2 | 3–4 | CS42526 AOUT2 (headphones) and the CS8406 (optical and coax outputs) |
-| DO3 | 5–6 | CS42526 AOUT3 (no jack found) |
+| DO3 | 5–6 | CS42526 AOUT3: its left channel is the SUB OUT jack, the right unused |
 
-A stereo stream therefore goes out as six channels, the pair copied onto every line (sendspin-link does this).
+A stereo stream therefore goes out as six channels: the pair on DO1 and DO2, and on DO3 the sub out's signal from
+sendspin-link's crossover.
 
 - The TDM clocks run all the time (`mediatek,tdm-out-clk-always-on`): the CS42526's converters, and with them the
   line-in, need MCLK, bit and frame clock whether anything plays or not, as on Fire OS. They change only when a

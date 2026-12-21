@@ -89,6 +89,7 @@ Status:
 | Headphones | binary sensor (plug, diagnostic) | |
 | Line-in clipping | binary sensor (problem, diagnostic) | a sample of the line-in at full scale within the last 2 s: lower the RCA input gain |
 | Connection | text sensor (diagnostic) | Ethernet or Wi-Fi |
+| Bluetooth | text sensor | Bluetooth audio's state: Off, Ready, Pairing, Connected or Playing (with the phone's name) |
 | Wi-Fi signal | sensor, dBm (diagnostic) | while on Wi-Fi; sent when it moved by 2 dB, at most every 30 s |
 | SoC temperature | sensor, °C (diagnostic) | the mainline kernel's thermal zone; sent when it moved by 1 °C, at most every 30 s |
 | Output underruns | sensor, total increasing (diagnostic) | underruns and stalls of the output since the player started; at most every 30 s |

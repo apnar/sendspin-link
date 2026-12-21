@@ -13,7 +13,7 @@ its *management* role only handles pairing. So settings fall in two places:
 |---|---|
 | **Music Assistant**, the Link player's settings | where the line input plays when a signal appears (*Source autostart target*: off, the Link itself, another player or a group); the sync delay (Sendspin's `set_output_delay`, which the library stores on the Link) |
 | **The Link's page** | everything about the device itself: below |
-| **Home Assistant** | the same device settings as entities, both ways ([home-assistant.md](home-assistant.md)); network and password stay page-only |
+| **Home Assistant** | most of the device settings as entities, both ways ([home-assistant.md](home-assistant.md#entities)); the network, the password, the updates and a few more stay page-only |
 
 The page shows the sync delay and points to Music Assistant for both. It does not duplicate them.
 
@@ -213,13 +213,18 @@ network settings and the SSH keys are on userdata, and every slot uses the same 
 other slot's root whole: anything added to a root by hand (packages, files in `/root`) is not carried over. Then the
 other slot is made the one to boot, on trial, and the Link reboots into it (music gone for about 20 s).
 
-**The trial**: once the new version has run for a minute with its parts up (this page, Home Assistant's API, the
-sound card: its output device there, not the line-in, which may be off; and the network, an IPv4 address on Ethernet
-or Wi-Fi, when the Link had one at the install), it is kept: the slot is marked good.
-Until then it goes back to the old slot by itself: when it crashes three times within its first minute (an orderly
-stop, for new settings or a reboot, is not counted), when its parts are still not up after 5 minutes, and when it
-never even gets that far, since the bootloader boots a slot on trial three times at most, and when its player never
-starts at all (10 minutes). The old slot stays as it was: *Go back to …* boots it again (the page shows its version
+**The trial**: the new version is kept (its slot marked good) once it has run for a minute with its parts up: this
+page, Home Assistant's API, the sound card's output (not the line-in, which may be off) and, if the Link was on a
+network at the install, an IPv4 address again on Ethernet or Wi-Fi. Until then the Link goes back to the old slot by
+itself when:
+
+- the player crashes three times within its first minute (an orderly stop, for new settings or a reboot, does not
+  count);
+- its parts are still not up after 5 minutes;
+- the player never starts at all (10 minutes);
+- the system never gets that far: the bootloader boots a slot on trial three times at most.
+
+The old slot stays as it was: *Go back to …* boots it again (the page shows its version
 and state as *The other slot*), and the next update replaces it. A version that failed its trial is not offered to go
 back to. Nothing is installed while the running version is still on trial. The update folder's `log` has what
 happened.
@@ -323,7 +328,7 @@ the command line's `-n`, `-i`, `-t`, `-k` are defaults too, and the file wins ov
 `link-net up` at boot:
 
 ```sh
-HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link)
+HOSTNAME=living-room-link     # host name and mDNS name, <HOSTNAME>.local (default echo-link-xxxxxx: the MAC's end)
 ADDRESS=192.0.2.50/24         # a static address; without it: DHCP. The interface in use gets it
 GATEWAY=192.0.2.1
 DNS=192.0.2.1                 # default: the gateway
@@ -426,7 +431,7 @@ clock against Music Assistant, to well under a millisecond, whatever the system 
 - The server handles one connection at a time; a request has 5 s in all to arrive, with size limits (8 kB of
   headers, 16 kB of body). The slow requests, a Wi-Fi scan or test (up to 90 s and 120 s) and a release check (up to
   40 s), run on threads of their own, two at most (a third gets 503), so the page stays served meanwhile; a stop
-  ends them at once (their scripts killed). A download (up to 3 minutes) runs in the background like a confirmed
+  ends them at once (their scripts killed). A download (up to 6 minutes) runs in the background like a confirmed
   action; an upload holds the server for up to 2 minutes.
 
 ## API
@@ -439,10 +444,10 @@ The page uses a small JSON API, usable from scripts too (`curl -H 'X-Sendspin-Li
 | `GET /api/settings` | the settings (password only as `password_set`), the network's, what this build supports (`caps.hw`, `caps.network`, `caps.update`, `caps.version`), the update state (`update`) |
 | `GET /api/log` | the daemon's log, last 64 kB |
 | `POST /api/settings` | form-encoded `key=value` pairs from the table above; checked, applied, saved; `{"ok", "errors", "restart"}`. A first `web_password` (the page has none) waits for the button, as below |
-| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `ipv6` (`on`/`off`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password); starts a trial; `{"ok", "url", "confirm_within"}` |
+| `POST /api/network` | `hostname`, `mode` (`dhcp`/`static`), `address`, `gateway`, `dns`, `ntp`, `connection` (`auto`/`ethernet`/`wifi`), `ipv6` (`on`/`off`), `wifi_ssid`, `wifi_password` (empty: the saved key), `wifi_open` (`on`: no password), `wifi_country`; starts a trial; `{"ok", "url", "confirm_within"}` |
 | `POST /api/wifi/scan` | networks in range: `{"networks": [{"ssid", "signal", "freq", "security"}]}` |
 | `POST /api/wifi/test` | `wifi_ssid`, `wifi_password`, `wifi_open`: a test join beside the connection in use; `{"ok", "text"}` |
-| `POST /api/setup/join` | `wifi_ssid`, `wifi_password`: the setup access point's join (only while it is on); `{"ok", "job"}` (its answer later in the status' `press_done`), or `{"press": true, ...}` first on a set-up Link without a password |
+| `POST /api/setup/join` | `wifi_ssid`, `wifi_password`: the setup access point's join (only while it is on); `{"ok", "job"}` (its answer later in the status' `press_done`), or `{"press": true, ...}` first on a Link that was set up (with or without a page password) |
 | `POST /api/network/confirm` | keeps the settings on trial |
 | `POST /api/restart`, `POST /api/reboot` | |
 | `POST /api/esphome/forget` | forgets Home Assistant's key: it adopts the Link again |

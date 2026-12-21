@@ -9,7 +9,7 @@ A log of what was learned bringing the Echo Link up, including what did not work
   Input's preloader cannot boot on a Link. No old Link preloader was in public firmware archives.
 - **A factory-fresh Link had one.** A second, never-updated unit still carried a 2018 preloader (built 2018-10-19)
   signed with the Link's key. From it R0rt1z2 built kamakiri for the Echo Link ([his XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-link-2018-sapphire.4813682/)). A stock Fire OS
-  install through TWRP keeps the unlock.
+  install through TWRP keeps the unlock (unlike firebreak's `stock`, which locks the Link again).
 - **The preloader's fastboot shortcut** (its AT-command handler recognises `FASTBOOT`, `METAMETA`, `FACTFACT`, …
   in the brief USB window after power-up): sending `FASTBOOT` did not take on a stock Link; it booted normally.
 - **The preloader's own USB download** (`usbdl`) verifies the DA (SBC on), so it is no way in by itself.
@@ -69,7 +69,8 @@ Details in [kernel.md](kernel.md). What cost time:
 
 ## Linux
 
-- The **watchdog** is armed by the bootloader; the kernel feeds it until `/dev/watchdog` is opened.
+- The **watchdog** is armed by the bootloader; the kernel feeds it until `/dev/watchdog` is opened
+  (for 120 s at most).
 - Amazon's kernel had **no SysV IPC** (busybox `syslogd -C` failed): the logs go to a file in `/run`.
 - The **LED brightness** (the AW9120's global scaling of the white LEDs) must be set, or the ring stays dark.
 - A router may hand the Wi-Fi MAC the same reserved address as the Ethernet MAC: never bring both up with an address.

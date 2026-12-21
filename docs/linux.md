@@ -124,8 +124,7 @@ was lost with the power cycle.
 `reboot` (and the settings page's *Reboot*, Home Assistant's button) is busybox's: `link-down` stops the daemon
 (which says goodbye to Music Assistant), darkens the LEDs, syncs and remounts read-only, and the hardware resets.
 The bootloader boots the active slot's image again: on Ethernet the Link answers in about 15 s and Music Assistant
-is connected again within 20 (2026-12-18). Until then a reboot went through kexec, which skipped the bootloader;
-since the boot no longer needs a tether, a reboot is a real one.
+is connected again within 20 (2026-12-18).
 
 **Recovery**: holding the action button for 10 s (the ring fills from 3 s, the button blinks amber; three green
 flashes when done) resets the network to DHCP and *automatic* (`link-net reset`: no trial, and a change on trial is
@@ -154,7 +153,7 @@ through the page reverts after 90 s unless confirmed from the new address.
 ## Bluetooth
 
 `/usr/local/bin/link-bt up` loads the Bluetooth driver (`bluetooth.ko`, `btmtk.ko`, `btmtksdio.ko` from
-`/data/sendspin-link/system/modules/`, copied there by the initramfs like the Wi-Fi module: `kernel/build.sh` puts all four in the
+`/data/sendspin-link/system/modules/`, copied there by the initramfs like the Wi-Fi module: `kernel/mkfull.sh` puts all four in the
 boot image) and links Fire OS's chip patch as
 `/lib/firmware/mediatek/mt7668pr2h.bin`; sendspin-link runs it the first time it wants the radio (the setup from a
 phone, or Bluetooth audio), and switches the radio on and off itself ([setup-from-a-phone.md](setup-from-a-phone.md),

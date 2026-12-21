@@ -33,7 +33,7 @@ never comes on.
 
 What the ring shows meanwhile:
 
-| Ring | Meaning |
+| Lights | Meaning |
 |---|---|
 | the action button breathes blue, slowly | the Link offers its setup |
 | the button pulses blue and a light runs round the ring | a phone is connected and **waits for the action button** |
@@ -131,8 +131,8 @@ ring and the button show the same slow blue breath.
 - **The password travels unencrypted**: the access point is an open network, and the page is plain HTTP. As with the
   Bluetooth setup, use it where nobody you don't trust is in range, or set the Link up over Ethernet.
 - **It goes away** a minute after the Link has a network again (Ethernet or Wi-Fi), at once when that network uses
-  the access point's own 10.94.173.0/28, or when the setting *Setup Wi-Fi network* (settings page, *Setup from a
-  phone*) is off. The player checks that it really runs: one that failed to start (no Wi-Fi firmware, say) is tried
+  the access point's own 10.94.173.0/28, or when the setting *Setup Wi-Fi network* (settings page, *Setup without a
+  network*) is off. The player checks that it really runs: one that failed to start (no Wi-Fi firmware, say) is tried
   again 5 minutes later, and one running without being wanted is stopped.
 
 It runs on the Wi-Fi chip's own access-point interface (`ap0`, beside `wlan0`), with `wpa_supplicant` in AP mode and
@@ -171,8 +171,8 @@ frame a neighbour sent while it was on (about 15 a second); kernel patch 5005 pu
 - **Capabilities**: identify, device info (`sendspin-link`, its version, `Echo Link`, the name) and the Wi-Fi scan
   (the strongest networks that fit one notification). No host name: the settings page sets that.
 - **The MTU**: every phone and Bluetooth proxy tried so far asks for a large one (517). At the default 23 bytes the
-  device info and the address would not fit in one notification; the Improv apps on phones have not been tried
-  yet.
+  device info and the address would not fit in one notification; the stand-alone Improv apps on phones and the
+  improv-wifi.com web client have not been tried yet (the Home Assistant app has).
 
 Tests use two files on the Link, which only root can make: `/run/sendspin-link.improv-offline` makes the Link look
 offline to the setup alone, and `/run/sendspin-link.improv-press` stands for a press of the button;

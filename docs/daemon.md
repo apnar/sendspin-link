@@ -169,7 +169,7 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
 - **The same after a restart**: a start with no server after 20 s runs the same cycle. It is a fallback now: the
   daemon's stop says goodbye (sendspin-cpp sends `client/goodbye` with reason `shutdown` and a WebSocket close) and
   `link-down` waits for it before a reboot, so after a restart or a reboot Music Assistant dials within seconds
-  with no cycle (2026-12-13: 0.4 s after a restart, 6.6 s into a reboot through kexec; 2026-12-18 a real reboot:
+  with no cycle (2026-12-13: 0.4 s after a restart, 6.6 s into an earlier kexec reboot; 2026-12-18 a real reboot:
   connected 18 s after the command, about 2 s after the Link was back on the network). Music Assistant also redials a
   player it was playing to however it dropped (a `kill -9` while playing: back in 2 s). What still needs the cycle
   is a drop with no goodbye while nothing plays: a crash, a power cut or a network cut when idle. The log says
@@ -180,11 +180,18 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
 ## Pairing with Music Assistant
 
 With Home Assistant (2026.11 or later) and Music Assistant (2.10.9 or later), adding the Link in Home Assistant is
-enough: Music Assistant pairs through it by itself ([home-assistant.md](home-assistant.md)). By hand:
+enough: Music Assistant pairs through it by itself ([home-assistant.md](home-assistant.md)).
+
+Without Home Assistant, add the player in Music Assistant and choose pairing by code: read the code at the top of
+the Link's settings page and press the Link's action button when it blinks purple
+([settings.md](settings.md#device), *Music Assistant*). (Not yet tried against Music Assistant itself; the token
+below always works.)
+
+By hand, with the token:
 
 Sendspin players pair with a token. sendspin-link writes it to `<state>/config/pairing-token` (mode 0600) on first start
 and never logs it (sendspin-cpp logs the Pairing PSK at info level, so the default log level is warnings).
-`tools/ma-pair.py` runs Music Assistant's player setup flow with it:
+`tools/ma-pair.py` runs Music Assistant's player setup flow with it (it needs `pip install websockets`):
 
 ```sh
 ssh root@<link> cat /data/sendspin-link/config/pairing-token | \
@@ -358,7 +365,8 @@ builds the fuzzers, and they are run locally after a major change (below), at le
 parsers it touched; the unit tests, and the
 whole PC daemon driven by the route and API tests, also run under ThreadSanitizer. `system.yml` builds the kernel
 and the Alpine root from scratch weekly (pinned sources; package drift against `linux/packages.lock` shown), and
-`release.yml` builds the Link's player for a `v*` tag, the release the settings page's update check finds.
+`release.yml` builds a `v*` tag's boot image, root, system bundle and player into a draft release, which no Link
+sees until it is signed and published ([releasing.md](releasing.md)).
 
 ```sh
 # the ESPHome API as Home Assistant drives it (aioesphomeapi), against the PC build
