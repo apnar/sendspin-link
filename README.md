@@ -48,8 +48,8 @@ written down in [`docs/`](docs/).
 is not for it. The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
 for a retail Sub, so it cannot be installed on one ([docs/hardware.md](docs/hardware.md#which-devices)).
 
-**Getting started.** You need an Echo Link with its case open ([docs/disassembly.md](docs/disassembly.md): a Torx
-driver and a few minutes), a micro-USB data cable to a Linux computer, Ethernet for the first boot (or a phone),
+**Getting started.** You need an Echo Link with its case open ([docs/disassembly.md](docs/disassembly.md): T8 and T10
+Torx drivers and a few minutes), a micro-USB data cable to a Linux computer, Ethernet for the first boot (or a phone),
 and Music Assistant 2.10.9 or later; Home Assistant is optional. [bboe's firebreak](https://github.com/bboe/firebreak)
 unlocks the Link and backs it up in one command, then fastboot and TWRP install this project's release: about half an
 hour in all, following [docs/install.md](docs/install.md). After that the case can be closed: updates come from the

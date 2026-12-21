@@ -7,8 +7,8 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 - An **Echo Link** (2018, `sapphire`): not the Echo Link Amp, and not the Echo Sub
   ([hardware.md](hardware.md#which-devices)).
-- **Its case open**, to reach the micro-USB inside: [disassembly.md](disassembly.md) shows how, a Torx driver
-  and a few minutes. It can be closed again once Linux runs: updates go over the network.
+- **Its case open**, to reach the micro-USB inside: [disassembly.md](disassembly.md) shows how: T8 and
+  T10 Torx drivers and a few minutes. It can be closed again once Linux runs: updates go over the network.
 - **Its own power adapter**, plugged in throughout: the micro-USB carries no power, only data.
 - **A micro-USB cable that carries data** (not a charge-only one) to a **Linux computer** with `adb`, `fastboot`
   and [uv](https://docs.astral.sh/uv/), for [firebreak](https://github.com/bboe/firebreak) 1.14.0 or later
