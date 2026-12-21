@@ -122,10 +122,10 @@ everything else there anyway ([setup-from-a-phone.md](setup-from-a-phone.md)).
   and the next press unmutes it. Whatever the button does, holding it 10 s is the
   recovery: the network back to DHCP and automatic, the password cleared ([linux.md](linux.md#shutdown-and-reboot)).
 - **Music Assistant**: whether the session is a paired one, and how the last attempt ended. Without Home
-  Assistant (which hands Music Assistant the pairing token by itself), add the player in Music Assistant and choose
-  pairing by code: the Link offers a six-digit code (Sendspin's dynamic pairing code), which this page shows while
-  the attempt runs; a press of the action button opens the pairing window that admits it (the ring and the button
-  blink while a server waits). The press admits whichever server asks: the wait ends after a minute, at most three
+  Assistant (which hands Music Assistant the pairing token by itself), add the player in Music Assistant: it pairs by
+  code. The ring and the button blink purple while the server waits: a press of the action button opens the pairing
+  window, and the Link then offers a six-digit code (Sendspin's dynamic pairing code), which this page shows while
+  the attempt runs, for Music Assistant (hand-tested 2026-12-21). The press admits whichever server asks: the wait ends after a minute, at most three
   asks in 10 minutes are offered to the button, and while music plays here a press stays play/pause. Without a page
   password the code is on the open page too, so there the press is the whole protection. With a page password, the
   page also shows the pairing token, for Music Assistant's token pairing.

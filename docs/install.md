@@ -5,7 +5,7 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 ## What you need
 
-- An **Echo Link** (2018, `sapphire`): not the Echo Link Amp (untested) and not the Echo Sub
+- An **Echo Link** (2018, `sapphire`): not the Echo Link Amp (the unlock is not for it) and not the Echo Sub
   ([hardware.md](hardware.md#which-devices)).
 - **Its case open**, to reach the micro-USB inside: [disassembly.md](disassembly.md) shows how: T8 and
   T10 Torx drivers and a few minutes. It can be closed again once Linux runs: updates go over the network.
@@ -29,7 +29,8 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 ## 1. Unlock and back up
 
-Keep a stock Link off Wi-Fi until it is unlocked: Amazon can update it to a build the unlock does not know. Then:
+Keep a stock Link off the network (no Wi-Fi set up, no Ethernet cable) until it is unlocked: Amazon can update it to
+a build the unlock does not know. Then:
 
 ```sh
 uvx firebreak@latest backup
@@ -61,14 +62,15 @@ Optionally check the release's signature first: [Checking a release's signature]
 Put the Link into fastboot. Step 1 left it in TWRP, so:
 
 ```sh
-uvx firebreak@latest fastboot         # from TWRP (or Fire OS); "adb reboot bootloader" from TWRP does the same
+uvx firebreak@latest fastboot         # from TWRP (or Fire OS); "adb reboot bootloader" from TWRP works too
 fastboot devices                      # the Link is listed
 fastboot getvar current-slot          # a, as a rule: the slot whose root step 4 fills
 fastboot flash boot_a sendspin-link-boot.img
 fastboot flash boot_b sendspin-link-boot.img
 ```
 
-By hand instead: pull the power, plug it in again, press the action button about 1 s later and hold it about 5 s.
+By hand instead: pull the power, plug it in again, press the action button (the round button on the back panel,
+beside the jacks) about 1 s later and hold it about 5 s.
 Held from the very start, the Link lands in its boot ROM instead (dark, on USB only): pull the power and try again.
 
 The image goes into both slots. At its first good boot the initramfs turns the other slot off while that slot has
@@ -82,8 +84,8 @@ The root goes on userdata, into the folder of the slot that boots: `/data/sendsp
 (a Link rebooted without a working root can only be put right from TWRP again):
 
 ```sh
+S=$(fastboot getvar current-slot 2>&1 | sed -n 's/^current-slot: *//p'); echo "slot $S"   # a or b
 fastboot reboot recovery && adb wait-for-recovery
-S=a                                                   # fastboot's current-slot
 D=/data/sendspin-link
 adb shell "grep -q ' /data ' /proc/mounts || mount /data; grep -q ' /data ' /proc/mounts" && echo "userdata mounted"
                                                       # must print "userdata mounted": stop if it does not
@@ -91,6 +93,7 @@ adb shell "mkdir -p $D/system $D/config/ssh"
 adb push sendspin-link-rootfs.tar.gz $D/system/
 [ "$(adb shell sha256sum $D/system/sendspin-link-rootfs.tar.gz | cut -d' ' -f1)" = \
   "$(grep rootfs.tar.gz SHA256SUMS | cut -d' ' -f1)" ] && echo "copied intact"   # must print "copied intact"
+                                    # (your own build has no SHA256SUMS: compare with sha256sum of your file)
 adb shell "cd $D/system && rm -rf root-$S root-$S.new && mkdir root-$S.new && cd root-$S.new &&
            gzip -dc ../sendspin-link-rootfs.tar.gz | tar -xf - && cd .. && mv root-$S.new root-$S &&
            rm sendspin-link-rootfs.tar.gz && sync"
@@ -106,7 +109,8 @@ Optionally also `/data/sendspin-link/config/network.conf` for a static address f
 ([settings.md](settings.md)); everything else can be set on the settings page afterwards.
 
 Without a working root the boot image's initramfs stays put after mounting userdata (fed by the watchdog, asking
-for DHCP on Ethernet, nothing else running): `fastboot reboot recovery` and step 4 again. Its log, `/data/sendspin-link/system/init.log`, is
+for DHCP on Ethernet, nothing else running): fastboot (the button, as in step 3), `fastboot reboot recovery` and
+step 4 again. Its log, `/data/sendspin-link/system/init.log`, is
 readable from TWRP (`adb shell cat ...`); its `eth0 up` line has the Ethernet MAC, whose last three bytes name the
 Link (below).
 
@@ -134,11 +138,12 @@ If it does not show up:
 
 - The lights say how far it got (the README's *The lights*): no blue pulse at all means the boot image did not
   start (step 3 again).
-- From TWRP (`fastboot reboot recovery`), `adb shell cat /data/sendspin-link/system/init.log` and `boot-diag.txt`
+- From TWRP (fastboot with the button, as in step 3, then `fastboot reboot recovery`), `adb shell cat /data/sendspin-link/system/init.log` and `boot-diag.txt`
   in the same folder say what the boot did.
 - Over the USB cable, network or not: the Link appears as a USB network interface on the computer; give that
   interface `10.217.46.1/30` (`sudo ip addr add 10.217.46.1/30 dev <it>; sudo ip link set <it> up`, the name
-  from `ip link`), then `ssh root@10.217.46.2` with the key from step 4.
+  from `ip link`). Then the settings page answers at `http://10.217.46.2/`, and `ssh root@10.217.46.2` works with
+  the key from step 4.
 
 Wi-Fi needs Amazon's MT7668 firmware: link-net copies it once from Fire OS's system partition, which stays on the
 Link, the first time Wi-Fi is used. Bluetooth (the setup from a phone, Bluetooth audio) uses one of the same files
@@ -161,6 +166,7 @@ project was built against is Fire OS 6.5.6.4 (`NS6564`, build 10705249156), on A
 curl -fLO https://d1s31zyz7dcc2d.cloudfront.net/2024/8/24/0b1471f8-0398-4f58-8ccc-599eccf00594/update-kindle-sapphire-NS6564_user_5411_0010705249156.bin
 md5sum update-kindle-sapphire-NS6564_user_5411_0010705249156.bin    # a1c2ae55fb83fd72c34b9eb3f7fe8f26 (341 MB)
 python3 tools/wifi-firmware.py update-kindle-sapphire-NS6564_user_5411_0010705249156.bin wifi-fw/   # needs debugfs
+# <link>: its address, or 10.217.46.2 over the USB cable (above) when it has no network yet
 ssh root@<link> mkdir -p /data/sendspin-link/system/wifi/firmware
 scp -O wifi-fw/*7668* wifi-fw/*76x8* wifi-fw/wifi.cfg root@<link>:/data/sendspin-link/system/wifi/firmware/
 ```

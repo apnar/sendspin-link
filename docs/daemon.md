@@ -240,8 +240,8 @@ What each pattern looks like and means is the README's table, [The lights](../RE
 - "connected": two pulses once a server session is up and its clock synced (after "ready" if it comes during it).
 - The volume: a bar filling clockwise from 7 o'clock to 5 o'clock, the last LED dimmed by the remainder, for 2 s
   after each change (the knob's at once; a server's after a running flourish).
-- States held on the ring, most important first: the settings page waiting for the button (ring and button purple,
-  blinking), a phone waiting for it, no network (a tick-tock), muted (the ring breathes). Optional: the *Ring
+- States held on the ring, most important first: the Link waiting for the button (ring and button purple,
+  blinking), a phone waiting for it, Bluetooth pairing open (two lights circling), no network (a tick-tock), muted (the ring breathes). Optional: the *Ring
   visualizer* (level or beat) while playing, the *Status light* (button dim green while Music Assistant is
   connected), *Button colour* (the colour role's colour while playing).
 - The knob: clockwise is up, `-k` points per step, reported to the server as this player's volume, or the group's

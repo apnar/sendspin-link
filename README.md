@@ -44,8 +44,9 @@ written down in [`docs/`](docs/).
 > runs and this project does not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the
 > Sendspin and Music Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
-**Which devices.** The Echo Link (2018, `sapphire`) only. The Echo Link Amp is likely very similar, but it is
-unsupported and untested: no unit has been to hand (if you can send one, the maintainer is happy to work on support). The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
+**Which devices.** The Echo Link (2018, `sapphire`) only. The Echo Link Amp (`kyanite`) is unsupported and
+untested: likely similar hardware, but with its own bootloader and TEE, so **the Link's unlock is not for it: do not
+run it on an Amp**. No unit has been to hand; if you can send one, the maintainer is happy to work on support. The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
 for a retail Sub, so it cannot be installed on one ([docs/hardware.md](docs/hardware.md#which-devices)).
 
 **Getting started.** You need an Echo Link with its case open ([docs/disassembly.md](docs/disassembly.md): T8 and T10
@@ -244,7 +245,7 @@ something.
 | Two green flashes of the button | the press was taken for the phone |
 | A bright light spins round the ring for 3 s, the button white | "identify": the phone or Home Assistant asked which device this is |
 | **The Link waits for the button** | |
-| The whole ring and the button (purple) blink together, twice a second | something asks to take the Link over, and a press confirms it: press only if **you** asked for it. Without a page password: an update, going back, a factory reset, forgetting Home Assistant's key, a first password, an SSH key, the update source (up to 30 s). Always: joining a network from the setup access point (up to 30 s), and a Sendspin server pairing by code (up to a minute). Two green flashes take the press |
+| The whole ring and the button (purple) blink together, twice a second | something asks to take the Link over, and a press confirms it: press only if **you** asked for it. Without a page password: an update, going back, a factory reset, forgetting Home Assistant's key, a first password, an SSH key, the update source (up to 30 s). Password or not: joining a network from the setup access point on a Link that was set up (up to 30 s), and a Sendspin server pairing by code (up to a minute). Two green flashes take the press |
 
 Not from this project:
 

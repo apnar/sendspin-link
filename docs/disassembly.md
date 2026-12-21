@@ -54,11 +54,12 @@ and right near its back edge, sit in the back panel: lift that edge of the case 
 the knob's shaft from the front to help it start.
 
 <img src="images/disassembly/08-slide-out.jpg" width="600" alt="The inside sliding out of the case, the back panel first">
-<img src="images/disassembly/09-open.jpg" width="600" alt="The inside out of the case, the back panel with its jacks in front">
+<img src="images/disassembly/09-open.jpg" width="600" alt="The inside out of the case, seen from the back: the back panel with its jacks and the action button">
 
 ## 7. The micro-USB
 
-The micro-USB is on the side edge of the main board, near the front, beside a small white connector. Plug the data
+The micro-USB is on the main board's left edge (seen from the front), near the front, beside a small white
+connector. Plug the data
 cable in there. The Link runs out of its case as it is: plug its own power into the barrel jack on the back panel
 too, since the micro-USB carries no power.
 

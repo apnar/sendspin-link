@@ -7,9 +7,10 @@ Found on a running Echo Link (2018, codename `sapphire`), first under its firmwa
 ## Which devices
 
 - **Echo Link** (2018, `sapphire`): what this project is for, and the one device it installs on.
-- **Echo Link Amp**: unsupported and untested. It is likely very similar to the Link, with an amplifier added, but
-  no unit has been to hand, so neither the unlock nor this project's image has been tried on one. If you can send
-  one, the maintainer is happy to work on support.
+- **Echo Link Amp** (`kyanite`): unsupported and untested. It is likely very similar to the Link, with an amplifier
+  added, but it has its own bootloader (lk) and TEE, so **the Link's unlock is not for it: do not run it on an Amp**
+  (firebreak's notes say the same). No unit has been to hand; if you can send one, the maintainer is happy to work on
+  support.
 - **Echo Sub** (`pablo`): a port in progress ([below](#the-echo-sub-pablo-a-work-in-progress)). There is no public
   unlock for a retail Sub, so it cannot be installed on one.
 
