@@ -44,8 +44,8 @@ written down in [`docs/`](docs/).
 > runs and this project does not provide ([Unlocking](#unlocking)). It is not affiliated with Amazon, MediaTek or the
 > Sendspin and Music Assistant projects. You can lose your device; you need a full backup and the skills to recover from mistakes.
 
-**Which devices.** The Echo Link (2018, `sapphire`) only. The Echo Link Amp is different hardware, and the unlock
-is not for it. The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
+**Which devices.** The Echo Link (2018, `sapphire`) only. The Echo Link Amp is likely very similar, but it is
+unsupported and untested: no unit has been to hand (if you can send one, the maintainer is happy to work on support). The tree also holds a port to the Echo Sub (`pablo`), a work in progress: there is no public unlock
 for a retail Sub, so it cannot be installed on one ([docs/hardware.md](docs/hardware.md#which-devices)).
 
 **Getting started.** You need an Echo Link with its case open ([docs/disassembly.md](docs/disassembly.md): T8 and T10

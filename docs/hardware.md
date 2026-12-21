@@ -7,8 +7,9 @@ Found on a running Echo Link (2018, codename `sapphire`), first under its firmwa
 ## Which devices
 
 - **Echo Link** (2018, `sapphire`): what this project is for, and the one device it installs on.
-- **Echo Link Amp**: different hardware (an amplifier, its own board), and the Echo Link's unlock is not for it:
-  not supported.
+- **Echo Link Amp**: unsupported and untested. It is likely very similar to the Link, with an amplifier added, but
+  no unit has been to hand, so neither the unlock nor this project's image has been tried on one. If you can send
+  one, the maintainer is happy to work on support.
 - **Echo Sub** (`pablo`): a port in progress ([below](#the-echo-sub-pablo-a-work-in-progress)). There is no public
   unlock for a retail Sub, so it cannot be installed on one.
 

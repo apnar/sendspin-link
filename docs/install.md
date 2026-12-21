@@ -5,7 +5,7 @@ was brought up on two Echo Links, and every step assumes you can recover from a 
 
 ## What you need
 
-- An **Echo Link** (2018, `sapphire`): not the Echo Link Amp, and not the Echo Sub
+- An **Echo Link** (2018, `sapphire`): not the Echo Link Amp (untested) and not the Echo Sub
   ([hardware.md](hardware.md#which-devices)).
 - **Its case open**, to reach the micro-USB inside: [disassembly.md](disassembly.md) shows how: T8 and
   T10 Torx drivers and a few minutes. It can be closed again once Linux runs: updates go over the network.

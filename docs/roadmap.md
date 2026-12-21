@@ -661,7 +661,7 @@ that comes through Music Assistant.
 | E13 | Settings versioned across the slots | low | small | P25's fix, as a feature: a rollback that loses nothing | open |
 | E14 | Smaller Home Assistant and network items | low | small each | The ESPHome log subscription, so Home Assistant's device log view works (ignored at `esphome_api.cpp:711`); `_http._tcp` announced for the page; release notes on the Updates card | open |
 | E15 | Level trims and a measured volume taper | low | small | A trim per output, and the taper `dac_volume.h:15-16` itself says to refine with a measurement; loudness compensation if wanted | open |
-| E16 | The Echo Link Amp | ? | unknown | The docs never mention it. If it shares the board, it is a much larger audience (it replaces an amplifier, not only a streamer); it needs a unit, the amplifier's control and thermal limits, and its own unlock. At least say in E9's hardware statement that it is not supported | open |
+| E16 | The Echo Link Amp | ? | unknown | The docs never mention it. If it shares the board, it is a much larger audience (it replaces an amplifier, not only a streamer); it needs a unit, the amplifier's control and thermal limits, and its own unlock. At least say in E9's hardware statement that it is not supported | open; 2026-12-21: the docs say unsupported and untested, likely very similar, and that the maintainer would work on support given a unit |
 
 Complete enough for now: first-run setup, network recovery, the inputs and their selection, the sub and tone, the
 update path and its way back, backup and restore, the settings page.
