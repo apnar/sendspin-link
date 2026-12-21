@@ -70,7 +70,7 @@ with their way back (tried on the Link: an install and its keep, a rollback, `fa
 | Item | Why | Size | Status |
 |---|---|---|---|
 | Recovery gesture (long button hold) | Reset network to Ethernet DHCP and clear the web password without SSH. | small | built: 10 s hold → `link-net reset` (DHCP, automatic) + password cleared; checked on the Link 2026-12-11 |
-| Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | done 2026-12-14: a dynamic pairing code shown on the page, the action button opens the window; the token on the page with a password. Hand test open: an actual pairing by code from Music Assistant |
+| Pairing without Home Assistant | Today it needs SSH and a script; show a code or token on the page, or confirm with the button. | small | done 2026-12-14: a dynamic pairing code shown on the page, the action button opens the window; the token on the page with a password. Hand test done 2026-12-21: Music Assistant 2.10.9's setup flow on a Link never paired, the press, then the page's code: paired |
 | Controls | Button uses a 1.5 s audio heuristic for play/pause; use real playback state, add next/previous presses, knob as group volume. | small | done 2026-12-14: the group's state from the server, two presses next, three previous, `knob_target` player/group |
 | Mute and state feedback | Mute doesn't silence fixed-level RCA or S/PDIF; LEDs show nothing for muted or no network; "no server" is covered by the optional status light (2026-12-13: the button dim green while Music Assistant is connected). | small | done: mute silences every output 5087348; the ring breathes when muted and ticks (alternate lights) with no network, 2026-12-14 |
 | Observability in Home Assistant | MA-connected sensor, version, uptime, underrun/overrun counts; optional remote syslog. | small | done: underrun/overrun counts 7dade94; Music Assistant connected, last restart, a reboot button, remote syslog (`syslog`) 2026-12-14 (the version is the device's) |
@@ -353,7 +353,7 @@ here. All items **open** unless marked.
 2. **G3, G4 and N1** before the first tag anyone updates from: a trial that notices a build that does not work, a
    binary that knows which root it needs, a signature.
 3. **The open hand tests, then a soak** (with N8 so it yields numbers): the purple light and a real press, the
-   headphone burst, the access point from a real phone (done 2026-12-16), the S/PDIF fallback with a real source, a pairing by code.
+   headphone burst, the access point from a real phone (done 2026-12-16), the S/PDIF fallback with a real source, a pairing by code (done 2026-12-21).
    Then the second unit and `install.md` end to end.
 4. **File the upstream reports** (drafts 1 and 3) once the owner agrees; the mDNS cycle stays as the fallback.
 5. **G7 and N7**: the web thread never blocked, and a crash that leaves a reason.
@@ -514,7 +514,7 @@ TV case (N5), and sources without Music Assistant, which the owner has ruled out
 #### Where it is weakest
 
 - **Hours run.** Two units, one phone, no multi-day soak, hand tests still open (an Android phone, the button's
-  Bluetooth keys, the S/PDIF fallback with a real source, a pairing by code).
+  Bluetooth keys, the S/PDIF fallback with a real source, a pairing by code (done 2026-12-21)).
 - **The layers without tests are where this review's bugs are**: the glue between sendspin-cpp and the output (P1),
   Bluetooth's policy and persistence layer (P2), the initramfs (P8).
 - **Nothing notices an output that has stopped working** (P6), a kernel that has oopsed (P7), or a confirmed slot
@@ -598,7 +598,7 @@ SSH keys, every internal link and anchor.
 
 | # | Sev | Doc | Code | What is wrong | Status |
 |---|---|---|---|---|---|
-| D1 | low | `install.md:98-99`, `daemon.md:176-191`, `README.md:253-254` | `src/app.cpp:239-241`, `:528-535`; `src/web_page.h:334-337` | Without Home Assistant, pairing is described only as SSH, an API token and `tools/ma-pair.py`. Pairing by code is only in `settings.md:124-131`. Lead with the code | part 2026-12-21: pairing by code documented first; the hand test still open |
+| D1 | low | `install.md:98-99`, `daemon.md:176-191`, `README.md:253-254` | `src/app.cpp:239-241`, `:528-535`; `src/web_page.h:334-337` | Without Home Assistant, pairing is described only as SSH, an API token and `tools/ma-pair.py`. Pairing by code is only in `settings.md:124-131`. Lead with the code | done 2026-12-21: pairing by code documented first, and hand-tested |
 | D2 | low | `settings.md:445`, `README.md:232` | `src/app_setup.cpp:158` | `/api/setup/join` is said to wait for a press on a set-up Link "without a password"; the code asks with or without one (as `setup-from-a-phone.md` says) | done 2026-12-21 |
 | D3 | low | `home-assistant.md:83-97` | `src/ha_bridge.cpp:69`; snapshot key 49 | The **Bluetooth** text sensor is missing from the status table (49 entities, 48 listed) | done 2026-12-21 |
 | D4 | low | `README.md:194-195`, `settings.md:16`, `home-assistant.md:99-105` | `src/settings_schema.cpp` (no `.ha`) | "The same settings are entities" overstates it: also page-only are `name`, `startup_volume`, `hires`, `line_in_bits`, `syslog`, `time_source`, `improv`, `setup_ap`, `update_*` | done 2026-12-21 (README, settings.md) |
@@ -678,7 +678,7 @@ update path and its way back, backup and restore, the settings page.
    keep P1 and P2 fixed, and what the next feature in those files will lean on.
 3. **A soak that yields numbers**: E5 and N8 first (padded periods, write errors, restarts by reason), then a week
    on both units, Wi-Fi and Ethernet, with the open hand tests done in it (an Android phone, the button's keys, the
-   S/PDIF fallback with a real source, a pairing by code). P24 is answered by the same numbers. A release-candidate
+   S/PDIF fallback with a real source, a pairing by code (done 2026-12-21)). P24 is answered by the same numbers. A release-candidate
    rule from here on, with E8 so others can join.
 4. **A Link that cannot look alive while broken**: P8 (a good slot's way out; decide S2 with it), P23 (supervised
    helpers), the rest of P7, N7 with S1 (a panic and a crash that leave a reason), E11.

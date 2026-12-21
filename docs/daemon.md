@@ -182,10 +182,9 @@ carries no PCM, such as Dolby or DTS, which is muted: the rules in [settings.md]
 With Home Assistant (2026.11 or later) and Music Assistant (2.10.9 or later), adding the Link in Home Assistant is
 enough: Music Assistant pairs through it by itself ([home-assistant.md](home-assistant.md)).
 
-Without Home Assistant, add the player in Music Assistant and choose pairing by code: read the code at the top of
-the Link's settings page and press the Link's action button when it blinks purple
-([settings.md](settings.md#device), *Music Assistant*). (Not yet tried against Music Assistant itself; the token
-below always works.)
+Without Home Assistant, add the player in Music Assistant: it pairs by code. The Link's ring and button blink purple:
+press the action button; the Link's settings page then shows a six-digit code, which goes into Music Assistant
+([settings.md](settings.md#device), *Music Assistant*; paired this way on 2026-12-21).
 
 By hand, with the token:
 
