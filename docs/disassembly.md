@@ -28,14 +28,14 @@ tried.)
 
 Undo both T8 screws and put them somewhere safe.
 
-<img src="images/disassembly/03-screws-out.jpg" width="450" alt="The two screws out of the back feet's recesses">
+<img src="images/disassembly/03-screws-out.jpg" width="600" alt="The two screws out of the back feet's recesses">
 
 ## 4. Pull off the knob
 
 Turn the Link the right way up. The knob pulls straight off its splined shaft, but it is a tight fit: work it off
 slowly and evenly with several thin shims slid under it from different sides, rather than prying on one side.
 
-<img src="images/disassembly/04-knob.jpg" width="450" alt="The knob on the front of the Link">
+<img src="images/disassembly/04-knob.jpg" width="600" alt="The knob on the front of the Link">
 <img src="images/disassembly/05-knob-off.jpg" width="600" alt="The knob off: a plastic hub round the splined shaft, held by two Torx screws">
 
 ## 5. Take off the knob's hub
