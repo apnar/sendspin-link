@@ -3,6 +3,11 @@
 **Turn an Amazon Echo Link into a hi-fi [Sendspin](https://github.com/Sendspin) player and line-in source for
 [Music Assistant](https://www.music-assistant.io/), running Linux instead of Fire OS.**
 
+<p align="center">
+  <img src="docs/images/link-front.jpg" width="420" alt="The Echo Link from the front: a black box with a large volume knob">
+  <img src="docs/images/link-back.jpg" width="420" alt="The Echo Link's back panel: Ethernet, coaxial in and out, RCA line in and out, subwoofer out, optical in and out, and the power jack">
+</p>
+
 The Echo Link (2018, codename `sapphire`) is a well-built little streaming preamp: a Cirrus Logic DAC with RCA
 line outputs and a headphone amplifier, optical and coax outputs, RCA/optical/coax inputs, Ethernet, a nice
 volume knob. Amazon discontinued it, and without Alexa it does nothing. [Sendspin](https://github.com/Sendspin)
